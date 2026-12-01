@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 - **Activation des sauvegardes** — `start.sh` propose d'activer les sauvegardes à la fin de l'installation (non par défaut). `bash backup.sh setup` fait la même chose à tout moment : destination, mot de passe, heure et rétention, puis initialisation du dépôt et planification quotidienne. Nouvelles commandes `schedule HH:MM`, `unschedule` et `status`
 - **État des sauvegardes visible** — les sauvegardes ne sont pas activées par défaut, et la plateforme le dit : bandeau pour les administrateurs sur le tableau de bord et dans l'Administration, champ `backups` dans `/api/health` (`disabled`, `stale` ou `ok`), rappel à la fin de `start.sh`, `start.ps1` et `update.sh`. L'état se fonde sur la dernière sauvegarde réussie, pas sur un réglage ; le délai de retard se règle par `BACKUP_MAX_AGE_HOURS` (48 h par défaut)
 - **Tutoriel « Sauvegardes »** dans les deux README
+- **Interface commune pour les fournisseurs d'IA (préparation)** — un dossier `aiProviders` définit l'interface d'un fournisseur d'IA, le connecteur Ollama (qui délègue au routeur actuel) et un registre. Il n'est pas encore branché : l'application continue d'appeler Ollama exactement comme avant. Il prépare l'ajout de serveurs compatibles OpenAI, de Claude et de Gemini, configurés par un administrateur.
 
 ### Changed
 
