@@ -286,6 +286,7 @@ async function runMigrations() {
 async function start() {
   try {
     require('./services/auditChain').assertAuditKeyConfigured();
+    require('./services/ollamaUrl').assertOllamaUrlAllowed();
     await testConnection();
     logger.info('✓ PostgreSQL connecté');
 

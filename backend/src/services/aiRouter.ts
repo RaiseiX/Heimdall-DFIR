@@ -1,5 +1,6 @@
 
 import * as http from 'http';
+import logger from '../config/logger';
 
 const OLLAMA_URL  = process.env.OLLAMA_URL || 'http://ollama:11434';
 const DEFAULT_MODEL = process.env.AI_MODEL || 'qwen2.5:7b';
@@ -8,6 +9,62 @@ const DEFAULT_MODEL = process.env.AI_MODEL || 'qwen2.5:7b';
 const PROBE_TIMEOUT_MS = parseInt(process.env.AI_PROBE_TIMEOUT_MS || '8000', 10);   // /api/tags is fast
 const GEN_TIMEOUT_MS   = parseInt(process.env.AI_GEN_TIMEOUT_MS   || '180000', 10); // generation: generous (slow hosts)
 const STREAM_IDLE_MS   = parseInt(process.env.AI_STREAM_IDLE_MS   || '120000', 10);  // no token for 60s = stalled
+
+const NUM_CTX_MIN = 512;
+const NUM_CTX_MAX = 131072;
+
+function parseNumCtx(raw: string | undefined): number | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    if (n >= NUM_CTX_MIN && n <= NUM_CTX_MAX) return n;
+  }
+  logger.warn(`AI_NUM_CTX ignoré : valeur invalide (entier attendu entre ${NUM_CTX_MIN} et ${NUM_CTX_MAX}).`);
+  return undefined;
+}
+
+function parseKeepAlive(raw: string | undefined): string | number | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  if (raw === '-1') return -1;
+  if (/^\d+$/.test(raw) && Number(raw) > 0) return Number(raw);
+  if (/^\d+(\.\d+)?(ms|s|m|h)$/.test(raw) && parseFloat(raw) > 0) return raw;
+  logger.warn('AI_KEEP_ALIVE ignoré : valeur invalide ou nulle (durée comme 30m, nombre de secondes, ou -1).');
+  return undefined;
+}
+
+const NUM_CTX    = parseNumCtx(process.env.AI_NUM_CTX);
+const KEEP_ALIVE = parseKeepAlive(process.env.AI_KEEP_ALIVE);
+
+function requestSettings(temperature: number) {
+  return {
+    options: { temperature, ...(NUM_CTX !== undefined ? { num_ctx: NUM_CTX } : {}) },
+    ...(KEEP_ALIVE !== undefined ? { keep_alive: KEEP_ALIVE } : {}),
+  };
+}
+
+function logUsage(model: string, j: any): void {
+  if (!j) return;
+  const promptTokens = j.prompt_eval_count;
+  const completionTokens = j.eval_count;
+  if (typeof promptTokens !== 'number' && typeof completionTokens !== 'number') return;
+  const ms = (ns: unknown) => (typeof ns === 'number' ? Math.round(ns / 1e6) : undefined);
+  logger.info('Ollama : utilisation du modèle', {
+    model,
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    prompt_ms: ms(j.prompt_eval_duration),
+    eval_ms: ms(j.eval_duration),
+    total_ms: ms(j.total_duration),
+    num_ctx: NUM_CTX,
+  });
+  if (NUM_CTX !== undefined && typeof promptTokens === 'number' && promptTokens >= NUM_CTX) {
+    logger.warn('Ollama : le prompt a atteint la fenêtre de contexte et a probablement été coupé', {
+      model,
+      prompt_tokens: promptTokens,
+      num_ctx: NUM_CTX,
+    });
+  }
+}
 
 // In-process semaphore: caps concurrent Ollama generations so a modest host
 // doesn't thrash when several chats/reports fire at once.
@@ -143,10 +200,14 @@ export async function selectModel(tier: TaskTier): Promise<string> {
 // Qwen 3 activates chain-of-thought via a /think or /no_think prefix on the
 // system message. Thinking mode emits <think>…</think> blocks before the answer.
 
+const THINKING_DIRECTIVE_MODELS = /(^|\/)qwen3/i;
+
 function applyThinkingMode(
   messages: OllamaMessage[],
-  mode: ThinkingMode
+  mode: ThinkingMode,
+  model: string
 ): OllamaMessage[] {
+  if (!THINKING_DIRECTIVE_MODELS.test(model)) return messages;
   const prefix = mode === 'think' ? '/think\n' : '/no_think\n';
   return messages.map((m, i) =>
     m.role === 'system' && i === 0
@@ -203,12 +264,12 @@ export async function streamChat(config: StreamConfig): Promise<void> {
     onError,
   } = config;
 
-  const messages = applyThinkingMode(config.messages, thinkingMode);
+  const messages = applyThinkingMode(config.messages, thinkingMode, model);
   const body = JSON.stringify({
     model,
     messages,
     stream:  true,
-    options: { temperature },
+    ...requestSettings(temperature),
   });
 
   await acquireAi();
@@ -247,7 +308,7 @@ export async function streamChat(config: StreamConfig): Promise<void> {
             if (!line.trim()) continue;
             try {
               const j = JSON.parse(line);
-              if (j.done) { callDone(); continue; }
+              if (j.done) { logUsage(model, j); callDone(); continue; }
 
               const token: string = j.message?.content ?? '';
               if (!token) continue;
@@ -297,19 +358,20 @@ export async function chat(config: {
   format?:       'json' | string;   // pass 'json' to constrain Ollama to valid JSON output
 }): Promise<string> {
   const { model, thinkingMode = 'no_think', temperature = 0.1, format } = config;
-  const messages = applyThinkingMode(config.messages, thinkingMode);
+  const messages = applyThinkingMode(config.messages, thinkingMode, model);
 
   const body = JSON.stringify({
     model,
     messages,
     stream:  false,
-    options: { temperature },
+    ...requestSettings(temperature),
     ...(format ? { format } : {}),
   });
 
   await acquireAi();
   try {
     const data = await ollamaPost('/api/chat', body);
+    logUsage(model, data);
     const raw: string = (data as any).message?.content ?? '';
     // Strip thinking blocks from non-streaming response
     const out = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
@@ -332,10 +394,11 @@ export async function chatWithTools(config: {
   temperature?: number;
 }): Promise<{ content: string; toolCalls: Array<{ name: string; args: any }> }> {
   const { model, messages, tools, temperature = 0 } = config;
-  const body = JSON.stringify({ model, messages, tools, stream: false, options: { temperature } });
+  const body = JSON.stringify({ model, messages, tools, stream: false, ...requestSettings(temperature) });
   await acquireAi();
   try {
     const data: any = await ollamaPost('/api/chat', body);
+    logUsage(model, data);
     const msg = data.message || {};
     const toolCalls = (msg.tool_calls || [])
       .map((tc: any) => ({
