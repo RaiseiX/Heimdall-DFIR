@@ -25,6 +25,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 - **Copie locale de la base** — le dossier `/app/backups` appartenait à root alors que le backend tourne sous `node` : la copie ne pouvait pas être écrite
 - **Réglages de l'IA ignorés** — `docker-compose.yml` ne transmettait au backend que `OLLAMA_URL` : les variables `AI_MODEL`, `AI_MAX_HISTORY_MESSAGES`, `AI_TEMPERATURE` et les délais du `.env` n'avaient aucun effet. Elles sont maintenant transmises. Sur un hôte lent, le chat IA était coupé après 2 minutes sans réponse et l'interface restait en chargement.
 - **Directive `/no_think` réservée à la famille Qwen 3** — le chat IA ajoutait la ligne `/no_think` en tête du prompt système de tous les modèles, alors que cette directive ne sert que pour Qwen 3. Pour `qwen2.5` ou `llama`, elle n'était qu'un texte parasite : une réponse du chat a même renvoyé cette ligne. Elle n'est maintenant ajoutée qu'aux modèles dont le nom commence par `qwen3`. Le comportement ne change pas pour Qwen 3.
+- **Menu des questions suggérées du chat IA** — le bouton à icône de livre ne refermait pas le menu quand on cliquait dessus : le clic fermait le menu, puis le rouvrait aussitôt. Le même bouton le referme maintenant. Les autres comportements ne changent pas : un clic ailleurs dans la page referme le menu, un clic dans le panneau le laisse ouvert.
 
 ### Security
 
