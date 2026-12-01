@@ -73,6 +73,9 @@
   },
   "overrides": {
     "qs": "^6.16.1",
-    "uuid": "$uuid"
+    "uuid": "$uuid",
+    "nodemon": {
+      "minimatch": "^11.0.1"
+    }
   }
 }
