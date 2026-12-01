@@ -612,4 +612,6 @@ router.get('/logs', authenticate, requireRole('admin'), async (req, res) => {
   }
 });
 
+router.use('/ai', require('./aiProvidersAdmin'));
+
 module.exports = router;

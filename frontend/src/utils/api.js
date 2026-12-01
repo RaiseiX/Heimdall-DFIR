@@ -132,6 +132,11 @@ export const adminAPI = {
   jobs:             (params)     => api.get('/admin/jobs', { params }),
   accessLogs:       (params)     => api.get('/admin/access-logs', { params }),
   serverLogs:       (params)     => api.get('/admin/logs', { params }),
+  aiConfig:         ()           => api.get('/admin/ai/config'),
+  aiProviders:      ()           => api.get('/admin/ai/providers'),
+  createAiProvider: (data)       => api.post('/admin/ai/providers', data),
+  updateAiProvider: (id, data)   => api.put(`/admin/ai/providers/${encodeURIComponent(id)}`, data),
+  deleteAiProvider: (id)         => api.delete(`/admin/ai/providers/${encodeURIComponent(id)}`),
 };
 
 export const casesAPI = {
