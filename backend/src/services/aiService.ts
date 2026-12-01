@@ -73,16 +73,16 @@ async function retrieveRelevant(pool: Pool, caseId: string, query?: string): Pro
        FROM collection_timeline
        WHERE case_id=$1 AND (description ILIKE ANY($2) OR host_name ILIKE ANY($2) OR user_name ILIKE ANY($2)
                               OR artifact_type ILIKE ANY($2) OR mitre_technique_id ILIKE ANY($2))
-       ORDER BY CASE raw->>'level' WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, timestamp DESC NULLS LAST
+       ORDER BY CASE raw->>'level' WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, timestamp DESC NULLS LAST, id DESC
        LIMIT 18`, [caseId, pats]).catch(() => ({ rows: [] })),
     pool.query(
       `SELECT value, ioc_type AS type,
               CASE WHEN is_malicious THEN 'malveillant' ELSE 'inconnu' END AS verdict
-       FROM iocs WHERE case_id=$1 AND value ILIKE ANY($2) ORDER BY severity DESC LIMIT 12`, [caseId, pats]).catch(() => ({ rows: [] })),
+       FROM iocs WHERE case_id=$1 AND value ILIKE ANY($2) ORDER BY severity DESC, id DESC LIMIT 12`, [caseId, pats]).catch(() => ({ rows: [] })),
     pool.query(
       `SELECT an.note AS content, u.username AS author
        FROM artifact_notes an LEFT JOIN users u ON u.id=an.author_id
-       WHERE an.case_id=$1 AND an.note ILIKE ANY($2) ORDER BY an.created_at DESC LIMIT 8`, [caseId, pats]).catch(() => ({ rows: [] })),
+       WHERE an.case_id=$1 AND an.note ILIKE ANY($2) ORDER BY an.created_at DESC, an.id DESC LIMIT 8`, [caseId, pats]).catch(() => ({ rows: [] })),
   ]);
   if (!arts.rows.length && !iocs.rows.length && !notes.rows.length) return null;
   return { artifacts: arts.rows as any, iocs: iocs.rows as any, notes: notes.rows as any };
@@ -108,15 +108,17 @@ export async function getConversationHistory(
   caseId: string,
   limit = MAX_HISTORY
 ): Promise<ChatMessage[]> {
+  const fallback = Number.isInteger(MAX_HISTORY) && MAX_HISTORY >= 1 ? MAX_HISTORY : 30;
+  const bounded = Math.min(Number.isInteger(limit) && limit >= 1 ? limit : fallback, 200);
   const r = await pool.query<ChatMessage>(
     `SELECT id, role, content, created_at, model
      FROM ai_conversations
      WHERE case_id = $1
-     ORDER BY created_at ASC
+     ORDER BY created_at DESC, id DESC
      LIMIT $2`,
-    [caseId, Math.min(limit, 200)]
+    [caseId, bounded]
   );
-  return r.rows;
+  return r.rows.slice().reverse();
 }
 
 export async function saveMessage(
@@ -198,7 +200,8 @@ export async function buildCaseContext(pool: Pool, caseId: string, query?: strin
        AND raw->>'level' IN ('critical', 'high', 'medium')
      ORDER BY
        CASE raw->>'level' WHEN 'critical' THEN 1 WHEN 'high' THEN 2 ELSE 3 END,
-       timestamp DESC NULLS LAST
+       timestamp DESC NULLS LAST,
+       id DESC
      LIMIT 30`,
     [caseId]
   );
@@ -209,7 +212,7 @@ export async function buildCaseContext(pool: Pool, caseId: string, query?: strin
             ELSE 'inconnu' END AS verdict
      FROM iocs
      WHERE case_id = $1
-     ORDER BY severity DESC, is_malicious DESC
+     ORDER BY severity DESC, is_malicious DESC, id DESC
      LIMIT 30`,
     [caseId]
   );
@@ -224,7 +227,8 @@ export async function buildCaseContext(pool: Pool, caseId: string, query?: strin
      WHERE case_id = $1
      ORDER BY
        CASE raw->>'level' WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
-       timestamp DESC NULLS LAST
+       timestamp DESC NULLS LAST,
+       id DESC
      LIMIT 20`,
     [caseId]
   );
@@ -234,7 +238,7 @@ export async function buildCaseContext(pool: Pool, caseId: string, query?: strin
        COALESCE(scan_status, 'pending') AS status
      FROM evidence
      WHERE case_id = $1
-     ORDER BY created_at DESC
+     ORDER BY created_at DESC, id DESC
      LIMIT 20`,
     [caseId]
   );
@@ -244,7 +248,7 @@ export async function buildCaseContext(pool: Pool, caseId: string, query?: strin
      FROM artifact_notes an
      LEFT JOIN users u ON u.id = an.author_id
      WHERE an.case_id = $1
-     ORDER BY an.created_at DESC
+     ORDER BY an.created_at DESC, an.id DESC
      LIMIT 10`,
     [caseId]
   );
@@ -268,6 +272,13 @@ export function buildSystemPrompt(ctx: CaseContext): string {
   const fmt = (arr: unknown[], fn: (x: any) => string) =>
     arr.length ? arr.map(fn).join('\n') : '  (aucune donnée)';
 
+  const pertinents = ctx.relevant ? `
+
+=== ÉLÉMENTS PERTINENTS À LA QUESTION (recherche ciblée) ===
+Ces éléments correspondent directement aux mots-clés de la question — PRIVILÉGIE-les pour répondre précisément et cite-les.
+${ctx.relevant.artifacts.length ? 'Artefacts :\n' + ctx.relevant.artifacts.map((a) => `  [${a.level || '?'}] ${a.artifact_type} | ${a.timestamp} | ${a.host_name || '?'} | ${a.user_name || '?'} | ${(a.description || '').slice(0, 150)}`).join('\n') : ''}${ctx.relevant.iocs.length ? '\nIOCs :\n' + ctx.relevant.iocs.map((i) => `  [${i.type}] ${i.value} — ${i.verdict}`).join('\n') : ''}${ctx.relevant.notes.length ? '\nNotes :\n' + ctx.relevant.notes.map((n) => `  [${n.author}] ${(n.content || '').slice(0, 160)}`).join('\n') : ''}
+` : '';
+
   return `Tu es un analyste DFIR senior intégré dans Heimdall DFIR.
 Tu analyses UNIQUEMENT le cas suivant.
 Ne fais JAMAIS référence à d'autres cas ou d'autres investigations.
@@ -283,32 +294,28 @@ ${ctx.investigatorContext || 'Aucun contexte renseigné par l\'analyste.'}
 
 ⚠ Ce contexte est la priorité. Il oriente toute ton analyse.
   Utilise-le pour interpréter les artifacts et formuler tes hypothèses.
-${ctx.relevant ? `
-=== ÉLÉMENTS PERTINENTS À LA QUESTION (recherche ciblée) ===
-Ces éléments correspondent directement aux mots-clés de la question — PRIVILÉGIE-les pour répondre précisément et cite-les.
-${ctx.relevant.artifacts.length ? 'Artefacts :\n' + ctx.relevant.artifacts.map((a) => `  [${a.level || '?'}] ${a.artifact_type} | ${a.timestamp} | ${a.host_name || '?'} | ${a.user_name || '?'} | ${(a.description || '').slice(0, 150)}`).join('\n') : ''}${ctx.relevant.iocs.length ? '\nIOCs :\n' + ctx.relevant.iocs.map((i) => `  [${i.type}] ${i.value} — ${i.verdict}`).join('\n') : ''}${ctx.relevant.notes.length ? '\nNotes :\n' + ctx.relevant.notes.map((n) => `  [${n.author}] ${(n.content || '').slice(0, 160)}`).join('\n') : ''}
-` : ''}
-=== ALERTES HAYABUSA/SIGMA (${ctx.alerts.length}) ===
-${fmt(ctx.alerts, a => `  [${a.level?.toUpperCase()}] ${a.rule_title} | ${a.timestamp} | MITRE: ${a.mitre_id || '-'}`)}
-
-=== IOCs (${ctx.iocs.length}) ===
-${fmt(ctx.iocs, i => `  [${i.type}] ${i.value} — ${i.verdict}`)}
-
-=== ARTIFACTS SUPER TIMELINE (top ${ctx.timelineArtifacts.length} critiques) ===
-${fmt(ctx.timelineArtifacts, a => `  [${a.level || '?'}] ${a.artifact_type} | ${a.timestamp} | ${a.host_name || '?'} | ${a.user_name || '?'} | ${a.description?.slice(0, 120) || ''}`)}
-
-=== PIÈCES À CONVICTION (${ctx.evidences.length}) ===
-${fmt(ctx.evidences, e => `  ${e.filename} [${e.type}] — ClamAV: ${e.status}`)}
-
-=== NOTES D'INVESTIGATION (${ctx.notes.length}) ===
-${fmt(ctx.notes, n => `  [${n.author}] ${n.content?.slice(0, 200) || ''}`)}
 
 === INSTRUCTIONS ===
 - Réponds en français
 - Structure : Observation → Hypothèse → MITRE ATT&CK → Recommandations
 - Cite les artifacts et IOCs spécifiques de ce cas
 - Si données insuffisantes, dis-le clairement
-- Ne mentionne jamais d'autres cas`;
+- Ne mentionne jamais d'autres cas
+
+=== ALERTES HAYABUSA/SIGMA ===
+${fmt(ctx.alerts, a => `  [${a.level?.toUpperCase()}] ${a.rule_title} | ${a.timestamp} | MITRE: ${a.mitre_id || '-'}`)}
+
+=== IOCs ===
+${fmt(ctx.iocs, i => `  [${i.type}] ${i.value} — ${i.verdict}`)}
+
+=== ARTIFACTS SUPER TIMELINE (les plus critiques) ===
+${fmt(ctx.timelineArtifacts, a => `  [${a.level || '?'}] ${a.artifact_type} | ${a.timestamp} | ${a.host_name || '?'} | ${a.user_name || '?'} | ${a.description?.slice(0, 120) || ''}`)}
+
+=== PIÈCES À CONVICTION ===
+${fmt(ctx.evidences, e => `  ${e.filename} [${e.type}] — ClamAV: ${e.status}`)}
+
+=== NOTES D'INVESTIGATION ===
+${fmt(ctx.notes, n => `  [${n.author}] ${n.content?.slice(0, 200) || ''}`)}${pertinents}`;
 }
 
 // ── Forensics Agent Definitions ───────────────────────────────────────────────
@@ -448,7 +455,8 @@ export async function chatStream(
        AND raw->>'level' IN ('critical', 'high', 'medium')
      ORDER BY
        CASE raw->>'level' WHEN 'critical' THEN 1 WHEN 'high' THEN 2 ELSE 3 END,
-       timestamp DESC NULLS LAST
+       timestamp DESC NULLS LAST,
+       id DESC
      LIMIT 30`,
     [caseId]
   );
@@ -466,7 +474,7 @@ export async function chatStream(
             ELSE 'inconnu' END AS verdict
      FROM iocs
      WHERE case_id = $1
-     ORDER BY severity DESC, is_malicious DESC
+     ORDER BY severity DESC, is_malicious DESC, id DESC
      LIMIT 30`,
     [caseId]
   );
@@ -487,7 +495,8 @@ export async function chatStream(
      WHERE case_id = $1
      ORDER BY
        CASE raw->>'level' WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
-       timestamp DESC NULLS LAST
+       timestamp DESC NULLS LAST,
+       id DESC
      LIMIT 20`,
     [caseId]
   );
@@ -509,7 +518,7 @@ export async function chatStream(
        COALESCE(scan_status, 'pending') AS status
      FROM evidence
      WHERE case_id = $1
-     ORDER BY created_at DESC
+     ORDER BY created_at DESC, id DESC
      LIMIT 20`,
     [caseId]
   );
@@ -528,7 +537,7 @@ export async function chatStream(
      FROM artifact_notes an
      LEFT JOIN users u ON u.id = an.author_id
      WHERE an.case_id = $1
-     ORDER BY an.created_at DESC
+     ORDER BY an.created_at DESC, an.id DESC
      LIMIT 10`,
     [caseId]
   );
