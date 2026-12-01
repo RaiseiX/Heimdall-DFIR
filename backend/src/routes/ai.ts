@@ -5,13 +5,47 @@ import type { AuthRequest } from '../types/index';
 import * as aiService from '../services/aiService';
 import * as llmService from '../services/llmService';
 
-const { authenticate } = require('../middleware/auth');
+const { authenticate, auditCritical } = require('../middleware/auth');
+const logger = require('../config/logger').default;
 const { caseAccessParam } = require('../middleware/caseAccess');
 const router = Router();
 router.use(authenticate);
 router.param('caseId', caseAccessParam);
 
 function pool(res: Response): Pool { return res.app.locals.pool; }
+
+async function inTransaction<T>(db: Pool, work: (client: any) => Promise<T>): Promise<T> {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      logger.error('ai delete: rollback failed');
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function deleteWithAudit(req: AuthRequest, res: Response, table: string, action: string): Promise<void> {
+  const caseId = req.params.caseId;
+  try {
+    await inTransaction(pool(res), async (client) => {
+      const removed = await client.query(`DELETE FROM ${table} WHERE case_id = $1`, [caseId]);
+      await auditCritical(client, req.user.id, action, 'case', caseId, { rows_deleted: removed.rowCount ?? 0 }, req.ip);
+    });
+    res.json({ ok: true });
+  } catch (err: any) {
+    logger.error(`ai delete ${action}: failed (${err && err.code ? err.code : 'no code'})`);
+    res.status(500).json({ error: 'Erreur interne' });
+  }
+}
 function io(res: Response)         { return res.app.locals.io; }
 
 function sanitizeFreeText(text: string): string {
@@ -105,12 +139,7 @@ router.delete('/cases/:caseId/ai/history', authenticate, async (req: AuthRequest
   const caseId = req.params.caseId;
   if (!caseId) return res.status(400).json({ error: 'caseId requis' });
 
-  try {
-    await aiService.clearConversationHistory(pool(res), caseId);
-    res.json({ ok: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+  await deleteWithAudit(req, res, 'ai_conversations', 'ai_history_cleared');
 });
 
 router.get('/cases/:caseId/ai/context', authenticate, async (req: AuthRequest, res: Response) => {
@@ -155,12 +184,7 @@ router.delete('/cases/:caseId/ai/context', authenticate, async (req: AuthRequest
   const caseId = req.params.caseId;
   if (!caseId) return res.status(400).json({ error: 'caseId requis' });
 
-  try {
-    await aiService.clearInvestigatorContext(pool(res), caseId);
-    res.json({ ok: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+  await deleteWithAudit(req, res, 'ai_investigator_context', 'ai_context_cleared');
 });
 
 export = router;

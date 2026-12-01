@@ -85,7 +85,8 @@ export async function autoTriageArtifact(opts: AutoTriageOptions): Promise<void>
               COALESCE(mitre_technique_id, '') AS mitre_technique_id,
               COALESCE(raw->>'level', '')      AS level
          FROM collection_timeline
-        WHERE result_id = $1
+        WHERE case_id = $1
+          AND result_id = $2
           AND (
             raw->>'level' IN ('critical', 'high', 'medium')
             OR mitre_technique_id IS NOT NULL
@@ -94,7 +95,7 @@ export async function autoTriageArtifact(opts: AutoTriageOptions): Promise<void>
           CASE raw->>'level' WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
           timestamp DESC NULLS LAST
         LIMIT 25`,
-      [resultId],
+      [caseId, resultId],
     );
 
     // If zero suspicious events, fall back to sampling any events.
@@ -102,8 +103,8 @@ export async function autoTriageArtifact(opts: AutoTriageOptions): Promise<void>
       `SELECT artifact_type, description, timestamp,
               COALESCE(host_name, '') AS host_name, COALESCE(user_name, '') AS user_name,
               COALESCE(mitre_technique_id, '') AS mitre_technique_id, '' AS level
-         FROM collection_timeline WHERE result_id = $1 ORDER BY timestamp DESC NULLS LAST LIMIT 20`,
-      [resultId],
+         FROM collection_timeline WHERE case_id = $1 AND result_id = $2 ORDER BY timestamp DESC NULLS LAST LIMIT 20`,
+      [caseId, resultId],
     );
 
     const eventSummary = sampleRes.rows.map(r =>
