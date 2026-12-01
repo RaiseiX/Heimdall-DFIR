@@ -13,6 +13,7 @@ import { useServiceUnavailable } from '../hooks/useServiceUnavailable';
 import { useToast } from './ui/Toast';
 import CommandPalette from './ui/CommandPalette';
 import GlobalAiChat from './GlobalAiChat';
+import NotificationBell from './inbox/NotificationBell';
 import apiClient from '../utils/api';
 import { useTranslation } from 'react-i18next';
 import { doitAfficherToastPing } from './pingToast';
@@ -284,6 +285,7 @@ export default function Layout({ user, onLogout, onTourStart, children }) {
                 {prefs.timezone === 'utc' ? 'UTC' : 'LCL'}
               </button>
             )}
+            <NotificationBell socket={socket} />
             <button onClick={T.toggle} title={t('ui.toggle_theme')}
               style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 5, borderRadius: 4, color: 'var(--fl-dim)', display: 'flex', alignItems: 'center' }}>
               {T.mode === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
