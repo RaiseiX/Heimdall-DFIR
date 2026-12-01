@@ -1758,4 +1758,6 @@ router.get('/:id/time', authenticate, async (req, res) => {
   }
 });
 
+router.use('/:caseId/ai-settings', require('./aiCaseSettings'));
+
 module.exports = router;

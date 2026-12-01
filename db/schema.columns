@@ -29,6 +29,16 @@ ai_investigator_context.free_text
 ai_investigator_context.id
 ai_investigator_context.updated_at
 ai_investigator_context.updated_by
+ai_providers.base_url
+ai_providers.created_at
+ai_providers.created_by
+ai_providers.default_model
+ai_providers.enabled
+ai_providers.id
+ai_providers.kind
+ai_providers.name
+ai_providers.secret_enc
+ai_providers.updated_at
 api_tokens.created_at
 api_tokens.id
 api_tokens.last_used
@@ -181,6 +191,8 @@ case_sessions.started_at
 case_sessions.user_id
 case_tags.case_id
 case_tags.tag_id
+cases.ai_confidential
+cases.ai_external_allowed
 cases.case_number
 cases.closed_at
 cases.created_at

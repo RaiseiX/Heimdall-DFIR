@@ -11,6 +11,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 
 import { usersAPI, authAPI, casesAPI, adminAPI, feedbackAPI, settingsAPI } from '../utils/api';
 import { Button, Modal, TabGroup, Spinner, EmptyState, Pagination, Alert } from '../components/ui';
 import BackupStatusBanner from '../components/admin/BackupStatusBanner';
+import AiProvidersPanel from '../components/admin/AiProvidersPanel';
 import { fmtLocal } from '../utils/formatters';
 
 const INLINE_PICTO = { verticalAlign: '-1px' };
@@ -986,6 +987,7 @@ function AiSettingsTab() {
           );
         })}
       </div>
+      <AiProvidersPanel />
     </div>
   );
 }
