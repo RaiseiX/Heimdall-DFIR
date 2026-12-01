@@ -14,6 +14,7 @@ import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import CasesPage from './pages/CasesPage';
 import TriagePage from './pages/TriagePage';
+import InboxPage from './pages/InboxPage';
 import SettingsPage from './pages/SettingsPage';
 import CaseDetailPage from './pages/CaseDetailPage';
 import CaseShell from './pages/CaseShell';
@@ -115,6 +116,7 @@ function AppInner() {
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/cases" element={<CasesPage user={user} />} />
                 <Route path="/triage" element={<TriagePage />} />
+                <Route path="/inbox" element={<InboxPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/cases/:id" element={<CaseShell user={user} />}>
                   <Route index element={<Navigate to="evidence" replace />} />

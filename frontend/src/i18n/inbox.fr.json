@@ -1,0 +1,57 @@
+{
+  "inbox": {
+    "title": "Boîte de réception",
+    "tabs": { "unread": "Non lues", "all": "Toutes", "archived": "Archivées" },
+    "actions": {
+      "mark_read": "Marquer comme lue",
+      "mark_unread": "Marquer comme non lue",
+      "archive": "Archiver",
+      "unarchive": "Désarchiver",
+      "read_all": "Tout marquer comme lu",
+      "load_more": "Charger plus",
+      "retry": "Réessayer"
+    },
+    "states": {
+      "loading": "Chargement des notifications",
+      "empty": "Aucune notification",
+      "empty_hint": "Rien à afficher dans cet onglet.",
+      "error": "Impossible de charger les notifications.",
+      "action_error": "L'action a échoué."
+    },
+    "labels": {
+      "case": "Affaire {{id}}",
+      "unread": "Non lue",
+      "read": "Lue"
+    },
+    "types": {
+      "ping": "Ping",
+      "mention": "Mention",
+      "assignment": "Assignation",
+      "unassignment": "Retrait d'assignation",
+      "membership_request": "Demande d'accès",
+      "membership_decision": "Décision d'accès",
+      "evidence_infected": "Preuve infectée",
+      "job_done": "Traitement terminé",
+      "job_failed": "Traitement en échec",
+      "triage_critical": "Triage critique",
+      "report_ready": "Rapport prêt",
+      "system": "Système",
+      "unknown": "Notification"
+    },
+    "severity": {
+      "info": "Information",
+      "warning": "Avertissement",
+      "critical": "Critique"
+    },
+    "a11y": {
+      "bell": "Notifications",
+      "bell_unread_one": "Notifications, {{count}} non lue",
+      "bell_unread_other": "Notifications, {{count}} non lues",
+      "new_notification": "Nouvelle notification : {{title}}",
+      "new_notification_generic": "Nouvelle notification",
+      "list": "Liste des notifications",
+      "open": "Ouvrir la notification {{title}}"
+    },
+    "time": { "now": "à l'instant" }
+  }
+}

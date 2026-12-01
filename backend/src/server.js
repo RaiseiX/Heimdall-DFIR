@@ -192,6 +192,7 @@ app.use('/api/misp',           mispRoutes);
 app.use('/api/sysmon',         sysmonRoutes);
 app.use('/api/timeline-pins',  timelinePinsRoutes);
 app.use('/api/chat',           chatRoutes);
+app.use('/api/inbox', require('./routes/inbox'));
 app.use('/api/admin',                  adminRoutes);
 app.use('/api/settings',               settingsRoutes);
 app.use('/api/triage',                 triageRoutes);

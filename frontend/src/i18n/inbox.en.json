@@ -1,0 +1,57 @@
+{
+  "inbox": {
+    "title": "Inbox",
+    "tabs": { "unread": "Unread", "all": "All", "archived": "Archived" },
+    "actions": {
+      "mark_read": "Mark as read",
+      "mark_unread": "Mark as unread",
+      "archive": "Archive",
+      "unarchive": "Unarchive",
+      "read_all": "Mark all as read",
+      "load_more": "Load more",
+      "retry": "Retry"
+    },
+    "states": {
+      "loading": "Loading notifications",
+      "empty": "No notifications",
+      "empty_hint": "Nothing to show in this tab.",
+      "error": "Unable to load notifications.",
+      "action_error": "The action failed."
+    },
+    "labels": {
+      "case": "Case {{id}}",
+      "unread": "Unread",
+      "read": "Read"
+    },
+    "types": {
+      "ping": "Ping",
+      "mention": "Mention",
+      "assignment": "Assignment",
+      "unassignment": "Unassignment",
+      "membership_request": "Access request",
+      "membership_decision": "Access decision",
+      "evidence_infected": "Infected evidence",
+      "job_done": "Job completed",
+      "job_failed": "Job failed",
+      "triage_critical": "Critical triage",
+      "report_ready": "Report ready",
+      "system": "System",
+      "unknown": "Notification"
+    },
+    "severity": {
+      "info": "Information",
+      "warning": "Warning",
+      "critical": "Critical"
+    },
+    "a11y": {
+      "bell": "Notifications",
+      "bell_unread_one": "Notifications, {{count}} unread",
+      "bell_unread_other": "Notifications, {{count}} unread",
+      "new_notification": "New notification: {{title}}",
+      "new_notification_generic": "New notification",
+      "list": "Notification list",
+      "open": "Open notification {{title}}"
+    },
+    "time": { "now": "just now" }
+  }
+}
