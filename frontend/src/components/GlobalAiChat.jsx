@@ -156,6 +156,7 @@ export default function GlobalAiChat() {
   const endRef       = useRef(null);
   const inputRef     = useRef(null);
   const promptsRef   = useRef(null);
+  const promptsToggleRef = useRef(null);
   const prevLenRef   = useRef(0);
 
   const [btnPos, setBtnPos] = useState(() => { try { const s = localStorage.getItem('fl_aichat_btn_pos'); if (s) return JSON.parse(s); } catch (_e) {} return null; });
@@ -218,7 +219,7 @@ export default function GlobalAiChat() {
   }, []);
 
   useEffect(() => {
-    function h(e) { if (promptsRef.current && !promptsRef.current.contains(e.target)) setShowPrompts(false); }
+    function h(e) { if (promptsRef.current && !promptsRef.current.contains(e.target) && !promptsToggleRef.current?.contains(e.target)) setShowPrompts(false); }
     if (showPrompts) { document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }
   }, [showPrompts]);
 
@@ -397,7 +398,7 @@ export default function GlobalAiChat() {
               )}
 
               <div style={{ flexShrink: 0, padding: '8px 10px', borderTop: showPrompts ? 'none' : '1px solid var(--fl-border)', background: 'var(--fl-bg)', display: 'flex', gap: 6, alignItems: 'flex-end' }}>
-                <button onClick={() => setShowPrompts(v => !v)} title={t('globalAi.prompt_menu_title')}
+                <button ref={promptsToggleRef} onClick={() => setShowPrompts(v => !v)} title={t('globalAi.prompt_menu_title')}
                   style={{ padding: '6px 8px', borderRadius: 6, flexShrink: 0, background: showPrompts ? 'color-mix(in srgb, var(--fl-accent) 20%, transparent)' : 'color-mix(in srgb, var(--fl-accent) 6%, transparent)', border: `1px solid ${showPrompts ? 'color-mix(in srgb, var(--fl-accent) 38%, transparent)' : 'var(--fl-border)'}`, color: showPrompts ? 'var(--fl-accent)' : 'var(--fl-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, fontSize: 9, fontFamily: MONO }}>
                   <BookOpen size={11} />
                   <ChevronDown size={9} style={{ transform: showPrompts ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
