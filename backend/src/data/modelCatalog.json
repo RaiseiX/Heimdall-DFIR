@@ -1,0 +1,640 @@
+[
+  {
+    "id": "qwen2.5:3b",
+    "family": "qwen2.5",
+    "label": "qwen2.5:3b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 1.9,
+    "disk_gb_max": 1.9,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/qwen2.5",
+    "checked_on": "2026-12-01",
+    "notes": "Installed on the reference host at check time; license not verified.",
+    "benchmark": null
+  },
+  {
+    "id": "qwen2.5:7b",
+    "family": "qwen2.5",
+    "label": "qwen2.5:7b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 4.7,
+    "disk_gb_max": 4.7,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/qwen2.5",
+    "checked_on": "2026-12-01",
+    "notes": "License not verified.",
+    "benchmark": null
+  },
+  {
+    "id": "granite4.1:3b",
+    "family": "granite4.1",
+    "label": "granite4.1:3b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 2.1,
+    "disk_gb_max": 2.1,
+    "context": 131072,
+    "capabilities": {
+      "tools": true,
+      "thinking": false,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": true,
+    "license": {
+      "name": "Apache-2.0",
+      "url": null,
+      "verified": true
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/granite4.1",
+    "checked_on": "2026-12-01",
+    "notes": "Released 2026-04-28.",
+    "benchmark": null
+  },
+  {
+    "id": "granite4.2:3b",
+    "family": "granite4.2",
+    "label": "granite4.2:3b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 2.2,
+    "disk_gb_max": 2.2,
+    "context": 131072,
+    "capabilities": {
+      "tools": null,
+      "thinking": true,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": true,
+    "license": {
+      "name": "Apache-2.0",
+      "url": null,
+      "verified": true
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/granite4.2",
+    "checked_on": "2026-12-01",
+    "notes": "Reasoning enabled by default.",
+    "benchmark": null
+  },
+  {
+    "id": "ministral-3:3b",
+    "family": "ministral-3",
+    "label": "ministral-3:3b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 3,
+    "disk_gb_max": 3,
+    "context": 262144,
+    "capabilities": {
+      "tools": true,
+      "thinking": null,
+      "vision": true,
+      "embedding": false
+    },
+    "languages": null,
+    "french": true,
+    "license": {
+      "name": "Apache-2.0",
+      "url": null,
+      "verified": true
+    },
+    "min_ollama_version": "0.13.1",
+    "source_url": "https://ollama.com/library/ministral-3",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "qwen3.5:4b",
+    "family": "qwen3.5",
+    "label": "qwen3.5:4b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 3.3,
+    "disk_gb_max": 4,
+    "context": 262144,
+    "capabilities": {
+      "tools": true,
+      "thinking": true,
+      "vision": true,
+      "embedding": false
+    },
+    "languages": "201 langues et dialectes revendiqués",
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/qwen3.5",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "qwen3.5:2b",
+    "family": "qwen3.5",
+    "label": "qwen3.5:2b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 2.7,
+    "disk_gb_max": 3.1,
+    "context": 262144,
+    "capabilities": {
+      "tools": true,
+      "thinking": true,
+      "vision": true,
+      "embedding": false
+    },
+    "languages": "201 langues et dialectes revendiqués",
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/qwen3.5",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "nemotron-3-nano:4b",
+    "family": "nemotron-3-nano",
+    "label": "nemotron-3-nano:4b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 2.8,
+    "disk_gb_max": 2.9,
+    "context": 262144,
+    "capabilities": {
+      "tools": true,
+      "thinking": true,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": true,
+    "license": {
+      "name": "NVIDIA Open Model License",
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/nemotron-3-nano",
+    "checked_on": "2026-12-01",
+    "notes": "License text not read.",
+    "benchmark": null
+  },
+  {
+    "id": "lfm3:1.7b",
+    "family": "lfm3",
+    "label": "lfm3:1.7b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 1.1,
+    "disk_gb_max": 1.7,
+    "context": 262144,
+    "capabilities": {
+      "tools": true,
+      "thinking": true,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": true,
+    "license": {
+      "name": "LFM Open License v1.0",
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/lfm3",
+    "checked_on": "2026-12-01",
+    "notes": "License text not read.",
+    "benchmark": null
+  },
+  {
+    "id": "qwen3.5:9b",
+    "family": "qwen3.5",
+    "label": "qwen3.5:9b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 6.6,
+    "disk_gb_max": 7.6,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/qwen3.5",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "granite4.2:8b",
+    "family": "granite4.2",
+    "label": "granite4.2:8b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 5.3,
+    "disk_gb_max": 5.3,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": "Apache-2.0",
+      "url": null,
+      "verified": true
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/granite4.2",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "ministral-3:8b",
+    "family": "ministral-3",
+    "label": "ministral-3:8b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 6,
+    "disk_gb_max": 6,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": "Apache-2.0",
+      "url": null,
+      "verified": true
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/ministral-3",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "gemma4:e4b",
+    "family": "gemma4",
+    "label": "gemma4:e4b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 6.6,
+    "disk_gb_max": 9.5,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/gemma4",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "gemma4:12b",
+    "family": "gemma4",
+    "label": "gemma4:12b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 7.7,
+    "disk_gb_max": 8,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/gemma4",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "gemma4:26b",
+    "family": "gemma4",
+    "label": "gemma4:26b",
+    "kind": "chat",
+    "params_b": 25.2,
+    "active_params_b": 3.8,
+    "disk_gb_min": 16,
+    "disk_gb_max": 19,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/gemma4",
+    "checked_on": "2026-12-01",
+    "notes": "Mixture of experts; all experts are loaded.",
+    "benchmark": null
+  },
+  {
+    "id": "qwen3.5:27b",
+    "family": "qwen3.5",
+    "label": "qwen3.5:27b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 17,
+    "disk_gb_max": 20,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/qwen3.5",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "nemotron-3-nano:30b",
+    "family": "nemotron-3-nano",
+    "label": "nemotron-3-nano:30b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": 3.5,
+    "disk_gb_min": 18,
+    "disk_gb_max": 24,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/nemotron-3-nano",
+    "checked_on": "2026-12-01",
+    "notes": "Mixture of experts; all experts are loaded.",
+    "benchmark": null
+  },
+  {
+    "id": "granite4.2:30b",
+    "family": "granite4.2",
+    "label": "granite4.2:30b",
+    "kind": "chat",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 18,
+    "disk_gb_max": 18,
+    "context": null,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": false
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/granite4.2",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "granite-embedding:278m",
+    "family": "granite-embedding",
+    "label": "granite-embedding:278m",
+    "kind": "embedding",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 0.563,
+    "disk_gb_max": 0.563,
+    "context": 512,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": true
+    },
+    "languages": null,
+    "french": true,
+    "license": {
+      "name": "Apache-2.0",
+      "url": null,
+      "verified": true
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/granite-embedding",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "bge-m3",
+    "family": "bge-m3",
+    "label": "bge-m3",
+    "kind": "embedding",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 1.2,
+    "disk_gb_max": 1.2,
+    "context": 8192,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": true
+    },
+    "languages": "multilingue",
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/bge-m3",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "snowflake-arctic-embed2",
+    "family": "snowflake-arctic-embed2",
+    "label": "snowflake-arctic-embed2",
+    "kind": "embedding",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 1.2,
+    "disk_gb_max": 1.2,
+    "context": 8192,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": true
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": "Apache-2.0",
+      "url": null,
+      "verified": true
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/snowflake-arctic-embed2",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  },
+  {
+    "id": "nomic-embed-text-v2-moe",
+    "family": "nomic-embed-text-v2-moe",
+    "label": "nomic-embed-text-v2-moe",
+    "kind": "embedding",
+    "params_b": null,
+    "active_params_b": null,
+    "disk_gb_min": 0.958,
+    "disk_gb_max": 0.958,
+    "context": 512,
+    "capabilities": {
+      "tools": null,
+      "thinking": null,
+      "vision": null,
+      "embedding": true
+    },
+    "languages": null,
+    "french": null,
+    "license": {
+      "name": null,
+      "url": null,
+      "verified": false
+    },
+    "min_ollama_version": null,
+    "source_url": "https://ollama.com/library/nomic-embed-text-v2-moe",
+    "checked_on": "2026-12-01",
+    "notes": "",
+    "benchmark": null
+  }
+]

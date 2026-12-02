@@ -91,16 +91,24 @@ export async function streamAnalysis(
 export async function pullModel(
   model: string,
   res: import('express').Response
-): Promise<void> {
+): Promise<boolean> {
   if (!OLLAMA_URL) {
     res.status(503).json({ error: 'OLLAMA_URL not configured' });
-    return;
+    return false;
   }
 
   const ollamaUrl = new URL('/api/pull', OLLAMA_URL);
   const body = JSON.stringify({ model, stream: true });
 
-  return new Promise((resolve, reject) => {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let success = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+
     const req = http.request(
       {
         hostname: ollamaUrl.hostname,
@@ -113,29 +121,61 @@ export async function pullModel(
         },
       },
       (ollamaRes) => {
+        if (settled) { ollamaRes.resume(); return; }
+        if (ollamaRes.statusCode !== 200) {
+          ollamaRes.resume();
+          if (!res.headersSent) res.status(502).json({ error: 'Ollama a refusé la requête' });
+          else res.end();
+          finish(false);
+          return;
+        }
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
         res.flushHeaders?.();
 
-        ollamaRes.on('data', (chunk: Buffer) => {
-          const lines = chunk.toString().split('\n').filter(Boolean);
-          for (const line of lines) {
-            try {
-              const j = JSON.parse(line);
+        let pending = '';
+        const handleLine = (line: string) => {
+          if (!line) return;
+          try {
+            const j = JSON.parse(line);
+            if (j && typeof j === 'object' && j.error) {
+              res.write(`data: ${JSON.stringify({ error: 'Échec du téléchargement' })}\n\n`);
+              return;
+            }
+            res.write(`data: ${JSON.stringify(j)}\n\n`);
+            if (j.status === 'success') {
+              success = true;
+              res.write('data: [DONE]\n\n');
+            }
+          } catch (_e) {}
+        };
 
-              res.write(`data: ${JSON.stringify(j)}\n\n`);
-              if (j.status === 'success') res.write('data: [DONE]\n\n');
-            } catch (_e) {}
-          }
+        ollamaRes.on('data', (chunk: Buffer) => {
+          pending += chunk.toString();
+          const lines = pending.split('\n');
+          pending = lines.pop() ?? '';
+          lines.forEach(handleLine);
         });
-        ollamaRes.on('end', () => { res.end(); resolve(); });
-        ollamaRes.on('error', reject);
+        ollamaRes.on('end', () => {
+          handleLine(pending.trim());
+          res.end();
+          finish(success);
+        });
+        ollamaRes.on('error', () => { res.end(); finish(false); });
+        ollamaRes.on('aborted', () => { res.end(); finish(false); });
       }
     );
-    req.on('error', (err) => {
-      if (!res.headersSent) res.status(502).json({ error: `Ollama unreachable: ${err.message}` });
-      reject(err);
+    req.on('error', () => {
+      if (settled) return;
+      if (!res.headersSent) res.status(502).json({ error: 'Ollama injoignable' });
+      else res.end();
+      finish(false);
+    });
+    res.on('close', () => {
+      if (settled) return;
+      req.destroy();
+      finish(false);
     });
     req.write(body);
     req.end();
@@ -155,9 +195,17 @@ export async function deleteModel(model: string): Promise<void> {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
       },
-      (ollamaRes) => { ollamaRes.resume(); ollamaRes.on('end', resolve); }
+      (ollamaRes) => {
+        ollamaRes.resume();
+        ollamaRes.on('end', () => {
+          const status = ollamaRes.statusCode || 0;
+          if (status >= 200 && status < 300) resolve();
+          else reject(Object.assign(new Error('ollama_delete_failed'), { statusCode: status }));
+        });
+        ollamaRes.on('error', () => reject(new Error('ollama_delete_failed')));
+      }
     );
-    req.on('error', reject);
+    req.on('error', () => reject(new Error('ollama_unreachable')));
     req.write(body);
     req.end();
   });
