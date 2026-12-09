@@ -159,6 +159,8 @@ export const casesAPI = {
   exportAnonymized: (id) => api.get(`/cases/${id}/export/anonymized`, { responseType: 'blob' }),
   riskScore: (id) => api.get(`/cases/${id}/risk-score`),
   timeStats: (id) => api.get(`/cases/${id}/time`),
+  aiSettings: (id) => api.get(`/cases/${id}/ai-settings`),
+  updateAiSettings: (id, body) => api.put(`/cases/${id}/ai-settings`, body),
 };
 
 export const attributionAPI = {

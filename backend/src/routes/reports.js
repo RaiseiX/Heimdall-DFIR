@@ -19,6 +19,15 @@ const {
 } = require('../services/hayabusaSeverity');
 
 const logger = require('../config/logger').default;
+const { resolveForCase } = require('../services/aiProviders/resolver');
+const { toPublicAiError } = require('../services/aiProviders/publicError');
+
+function repondreErreurFournisseur(res, chemin, err) {
+  logger.error(`[report] ${chemin} error:`, err && err.message);
+  const publique = toPublicAiError(err);
+  return res.status(publique.status).json(publique.body);
+}
+
 const router = express.Router();
 router.use(authenticate);
 router.param('caseId', caseAccessParam);
@@ -94,12 +103,19 @@ router.delete('/templates/:id', authenticate, async (req, res) => {
 router.post('/:caseId/ai-draft', authenticate, async (req, res) => {
   try {
     const reportAi = require('../services/reportAi');
-    if (!reportAi.isAvailable()) return res.status(503).json({ error: "L'IA n'est pas configurée sur cette instance (OLLAMA_URL absent)." });
     const caseId = req.params.caseId;
     const caseResult = await pool.query(
       'SELECT c.*, u.full_name as investigator_name FROM cases c LEFT JOIN users u ON c.investigator_id = u.id WHERE c.id = $1', [caseId]);
     if (caseResult.rows.length === 0) return res.status(404).json({ error: 'Cas non trouvé' });
     const caseData = caseResult.rows[0];
+
+    let binding;
+    try {
+      binding = await resolveForCase(pool, { caseId, userId: req.user.id, ip: req.ip });
+    } catch (err) {
+      return repondreErreurFournisseur(res, 'ai-draft', err);
+    }
+    if (binding.local && !reportAi.isAvailable()) return res.status(503).json({ error: "L'IA n'est pas configurée sur cette instance (OLLAMA_URL absent)." });
 
     const [evi, iocs, mitre, hay, sig, yar, tri, bms, pins, anotes, carnet] = await Promise.all([
       pool.query('SELECT id, is_highlighted FROM evidence WHERE case_id=$1', [caseId]).catch(() => ({ rows: [] })),
@@ -121,10 +137,20 @@ router.post('/:caseId/ai-draft', authenticate, async (req, res) => {
       analystNote: req.body && req.body.notes,   // free-text note the analyst typed in the composer
       carnet,
     });
-    const resolvedModel = await require('../services/aiService').resolveModel(pool).catch(() => undefined);
-    const narrative = await reportAi.generateNarrative(ctx, resolvedModel);
+    let narrative;
+    let modeleUtilise = null;
+    try {
+      const resolvedModel = binding.local
+        ? await require('../services/aiService').resolveModel(pool, binding).catch(() => undefined)
+        : undefined;
+      modeleUtilise = (binding.local ? resolvedModel : binding.defaultModel) || null;
+      narrative = await reportAi.generateNarrative(ctx, resolvedModel, binding);
+    } catch (err) {
+      if (err && err.publique) throw err;
+      return repondreErreurFournisseur(res, 'ai-draft', err);
+    }
     await auditLog(req.user.id, 'report_ai_draft', 'case', caseId, {}, req.ip);
-    res.json({ narrative });
+    res.json({ narrative, ai_generated: true, model: modeleUtilise });
   } catch (err) {
     logger.error('[report] ai-draft error:', err.message);
     res.status(500).json({ error: 'Échec de la génération IA : ' + (err && err.publique ? err.message : 'service IA indisponible.') });
@@ -136,9 +162,6 @@ router.post('/:caseId/ai-draft', authenticate, async (req, res) => {
 // faithful to what the analyst explicitly flagged.
 router.post('/:caseId/bookmark-narrative', authenticate, async (req, res) => {
   try {
-    const aiRouter = require('../services/aiRouter');
-    if (!process.env.OLLAMA_URL) return res.status(503).json({ error: "IA non configurée (OLLAMA_URL absent)." });
-
     const { caseId } = req.params;
     const [caseRes, bmsRes] = await Promise.all([
       pool.query('SELECT title, case_number, status FROM cases WHERE id = $1', [caseId]),
@@ -151,6 +174,14 @@ router.post('/:caseId/bookmark-narrative', authenticate, async (req, res) => {
     ]);
     if (!caseRes.rows.length) return res.status(404).json({ error: 'Cas non trouvé' });
     if (!bmsRes.rows.length) return res.status(400).json({ error: 'Aucun bookmark trouvé pour ce cas.' });
+
+    let binding;
+    try {
+      binding = await resolveForCase(pool, { caseId, userId: req.user.id, ip: req.ip });
+    } catch (err) {
+      return repondreErreurFournisseur(res, 'bookmark-narrative', err);
+    }
+    if (binding.local && !process.env.OLLAMA_URL) return res.status(503).json({ error: "IA non configurée (OLLAMA_URL absent)." });
 
     const c = caseRes.rows[0];
     const bookmarks = bmsRes.rows;
@@ -177,18 +208,27 @@ router.post('/:caseId/bookmark-narrative', authenticate, async (req, res) => {
       `OBSERVATIONS DE L'ANALYSTE (${bookmarks.length} bookmark(s)) :\n\n${bkmLines}\n\n` +
       `Rédige le narratif d'investigation markdown fondé sur ces observations.`;
 
+    let narrative;
     let model;
-    try { model = await aiRouter.selectModel('fast'); } catch (_e) { model = process.env.AI_MODEL || 'qwen2.5:7b'; }
-
-    const narrative = await aiRouter.chat({
-      model,
-      messages: [{ role: 'system', content: sys }, { role: 'user', content: userMsg }],
-      thinkingMode: 'no_think',
-      temperature: 0.3,
-    });
+    try {
+      if (binding.local) {
+        model = await require('../services/aiService').resolveModel(pool, binding, undefined, 'fast').catch(() => undefined);
+      }
+      if (!model) model = binding.local ? undefined : binding.defaultModel;
+      if (!model) model = await binding.provider.selectModel('fast');
+      narrative = await binding.provider.chat({
+        model,
+        messages: [{ role: 'system', content: sys }, { role: 'user', content: userMsg }],
+        thinkingMode: 'no_think',
+        temperature: 0.3,
+        context: binding.context,
+      });
+    } catch (err) {
+      return repondreErreurFournisseur(res, 'bookmark-narrative', err);
+    }
 
     await auditLog(req.user.id, 'bookmark_narrative_draft', 'case', caseId, { bookmarks: bookmarks.length }, req.ip);
-    res.json({ narrative: String(narrative).trim() });
+    res.json({ narrative: String(narrative).trim(), ai_generated: true, model: model || null });
   } catch (err) {
     logger.error('[report] bookmark-narrative error:', err.message);
     res.status(500).json({ error: 'Échec génération narratif : service IA indisponible.' });
@@ -279,7 +319,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const accentColor    = bodyAccent || tplConfig?.color_accent || '#00d4ff';
     // AI enrichment is on by default when an LLM backend is configured (OLLAMA_URL),
     // unless explicitly disabled via the request body or template.
-    const useAI          = (bodyUseAi != null ? bodyUseAi : (tplConfig?.use_ai !== false)) && Boolean(process.env.OLLAMA_URL);
+    const useAI          = bodyUseAi != null ? bodyUseAi : (tplConfig?.use_ai !== false);
 
     const caseResult = await pool.query(`
       SELECT c.*, u.full_name as investigator_name
@@ -432,8 +472,12 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     // An analyst-edited narrative (from the code editor) is authoritative — use it as-is.
     let aiNarrative = reportAi.sanitizeNarrative(bodyAiNarrative);
     let narrativeOrigine = origineDuNarratif({ fourni: Boolean(aiNarrative), assiste: req.body?.narrative_ai_assisted });
+    let narrativeModel = null;
+    let aiNarrativeStatus = 'skipped';
     if (!aiNarrative && useAI) {
       try {
+        const binding = await resolveForCase(pool, { caseId, userId: req.user.id, ip: req.ip });
+        if (binding.local && !reportAi.isAvailable()) throw new Error('OLLAMA_URL absent');
         const caseCtx = reportAi.buildContext(caseData, {
           evidence: evidenceResult.rows,
           iocs: iocResult.rows,
@@ -448,12 +492,17 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
           analystNote: analystNotes,   // free-text note + analyst observations drive the narrative
           carnet: await lireCarnet(caseId),
         });
-        const resolvedModel = await require('../services/aiService').resolveModel(pool).catch(() => undefined);
-        aiNarrative = await reportAi.generateNarrative(caseCtx, resolvedModel);
+        const resolvedModel = binding.local
+          ? await require('../services/aiService').resolveModel(pool, binding).catch(() => undefined)
+          : undefined;
+        narrativeModel = (binding.local ? resolvedModel : binding.defaultModel) || null;
+        aiNarrative = await reportAi.generateNarrative(caseCtx, resolvedModel, binding);
         narrativeOrigine = origineDuNarratif({ genere: Boolean(aiNarrative) });
-        logger.info('[report] AI narrative generated via aiRouter');
+        aiNarrativeStatus = 'ok';
+        logger.info('[report] AI narrative generated via case provider');
       } catch (aiErr) {
-        logger.warn('[report] AI narrative generation failed, continuing without AI:', aiErr.message);
+        aiNarrativeStatus = toPublicAiError(aiErr).body.code === 'AI_PROVIDER_FORBIDDEN' ? 'forbidden' : 'error';
+        logger.warn('[report] AI narrative generation failed, continuing without AI');
       }
     }
 
@@ -499,6 +548,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       dfiq: buildDfiqReportData(dfiqResult.rows),
       aiNarrative: numerotes.narratif,
       narrativeOrigine,
+      narrativeModel,
       analystNotes: numerotes.notes,
       sources,
       activeSections,
@@ -528,7 +578,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
 
       res.json({
         report: reportResult.rows[0],
-        download_url: `/api/reports/download/${reportResult.rows[0].id}`
+        download_url: `/api/reports/download/${reportResult.rows[0].id}`,
+        ai_narrative_status: aiNarrativeStatus
       });
       } catch (err) {
         await abandonner(err);

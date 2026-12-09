@@ -1,7 +1,12 @@
 
 import { Pool } from 'pg';
-import * as aiRouter from './aiRouter';
-import type { ThinkingMode } from './aiRouter';
+import type { CaseAiBinding } from './aiProviders/resolver';
+import type { ChatConfig, TaskTier } from './aiProviders/types';
+import { AiProviderForbiddenError } from './aiProviders/guard';
+import { toPublicAiError } from './aiProviders/publicError';
+
+type ThinkingMode = 'think' | 'no_think';
+type OllamaMessage = ChatConfig['messages'][number];
 
 const OLLAMA_URL  = process.env.OLLAMA_URL;
 const AI_MODEL    = process.env.AI_MODEL            || 'qwen2.5:3b';
@@ -90,17 +95,27 @@ async function retrieveRelevant(pool: Pool, caseId: string, query?: string): Pro
 
 // Resolve the model to use: explicit request → operator's active model (Opérations
 // tab, if installed) → best auto-selected installed model.
-export async function resolveModel(pool: Pool, requested?: string): Promise<string> {
+export async function resolveModel(
+  pool: Pool,
+  binding: CaseAiBinding,
+  requested?: string,
+  tier: TaskTier = 'fast'
+): Promise<string> {
+  if (!binding.local) {
+    return binding.defaultModel ?? binding.provider.selectModel(tier);
+  }
   if (requested) return requested;
   try {
     const r = await pool.query("SELECT value FROM system_settings WHERE key='ai'");
     const configured: string | undefined = r.rows[0]?.value?.active_model;
     if (configured) {
-      const status = await aiRouter.probe();
+      const status = await binding.provider.probe();
       if (status.models.some((m) => m.name === configured)) return configured;
     }
-  } catch (_e) { /* fall through to auto-select */ }
-  return aiRouter.selectModel('fast');
+  } catch (e) {
+    if (e instanceof AiProviderForbiddenError) throw e;
+  }
+  return binding.provider.selectModel(tier);
 }
 
 export async function getConversationHistory(
@@ -370,8 +385,15 @@ function applyAgentConfig(
   };
 }
 
+function assertBindingCase(binding: CaseAiBinding, caseId: string): void {
+  if (!binding || !binding.context || binding.context.caseId !== caseId) {
+    throw new AiProviderForbiddenError('Affaire differente de celle du fournisseur resolu');
+  }
+}
+
 export async function chat(
   pool: Pool,
+  binding: CaseAiBinding,
   caseId: string,
   userId: string,
   message: string,
@@ -379,9 +401,10 @@ export async function chat(
   thinkingMode: ThinkingMode = 'no_think',
   agentType:    AgentType    = 'analysis'
 ): Promise<string> {
-  if (!OLLAMA_URL) throw new Error('OLLAMA_URL not configured');
+  assertBindingCase(binding, caseId);
+  if (binding.local && !OLLAMA_URL) throw new Error('OLLAMA_URL not configured');
 
-  const useModel = await resolveModel(pool, model);
+  const useModel = await resolveModel(pool, binding, model);
   const ctx    = await buildCaseContext(pool, caseId, message);
   const { system, temperature } = applyAgentConfig(buildSystemPrompt(ctx), agentType);
 
@@ -390,13 +413,20 @@ export async function chat(
 
   await saveMessage(pool, caseId, userId, 'user', message, useModel);
 
-  const messages: aiRouter.OllamaMessage[] = [
+  const messages: OllamaMessage[] = [
     { role: 'system',    content: system },
     ...history.map((m) => ({ role: m.role, content: m.content })),
     { role: 'user',      content: message },
   ];
 
-  const response = await aiRouter.chat({ model: useModel, messages, thinkingMode, temperature });
+  const callConfig = binding.local
+    ? { model: useModel, messages, thinkingMode, temperature, context: binding.context }
+    : { model: useModel, messages, temperature, context: binding.context };
+  const response = await binding.provider.chat(callConfig);
+
+  if (typeof response !== 'string' || response.trim() === '') {
+    throw new Error('Empty AI response');
+  }
 
   await saveMessage(pool, caseId, userId, 'assistant', response, useModel);
   return response;
@@ -404,6 +434,7 @@ export async function chat(
 
 export async function chatStream(
   pool: Pool,
+  binding: CaseAiBinding,
   caseId: string,
   userId: string,
   message: string,
@@ -412,12 +443,13 @@ export async function chatStream(
   thinkingMode: ThinkingMode = 'no_think',
   agentType:    AgentType    = 'analysis'
 ): Promise<void> {
-  if (!OLLAMA_URL) {
+  assertBindingCase(binding, caseId);
+  if (binding.local && !OLLAMA_URL) {
     res.status(503).json({ error: 'OLLAMA_URL not configured' });
     return;
   }
 
-  const useModel = await resolveModel(pool, model);
+  const useModel = await resolveModel(pool, binding, model);
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -573,7 +605,7 @@ export async function chatStream(
     think('🔧', 'Outils du cas', 'loading');
     try {
       const aiAgent = require('./aiAgent');
-      const toolOut = await aiAgent.runTools(pool, caseId, message, useModel,
+      const toolOut = await aiAgent.runTools(pool, binding, message, useModel,
         (name: string, _args: any, resStr: string) => think('🔧', `Outil : ${name}`, 'done', { detail: String(resStr).slice(0, 80) }));
       if (toolOut) system += `\n\n=== RÉSULTATS D'OUTILS (calculés sur le cas — chiffres exacts) ===\n${toolOut}\n\nUtilise ces résultats chiffrés tels quels dans ta réponse ; ne les recalcule pas.`;
       think('🔧', 'Outils du cas', 'done', { detail: toolOut ? 'résultats intégrés' : 'aucun outil pertinent' });
@@ -589,7 +621,7 @@ export async function chatStream(
 
   await saveMessage(pool, caseId, userId, 'user', message, useModel);
 
-  const messages: aiRouter.OllamaMessage[] = [
+  const messages: OllamaMessage[] = [
     { role: 'system', content: system },
     ...history.map((m) => ({ role: m.role, content: m.content })),
     { role: 'user',   content: message },
@@ -601,27 +633,38 @@ export async function chatStream(
     try { res.write(': ping\n\n'); } catch (_e) {}
   }, 5_000);
 
+  let failed = false;
+  let finished = false;
+  const fail = (err: unknown) => {
+    if (failed || finished) return;
+    failed = true;
+    res.write(`data: ${JSON.stringify(toPublicAiError(err).body)}\n\n`);
+    res.write('data: [DONE]\n\n');
+  };
+
   try {
-    await aiRouter.streamChat({
+    const streamConfig = {
       model: useModel,
       messages,
-      thinkingMode,
       temperature,
-      onToken: (t) => emit({ response: t }),
-      onReasoningToken: (t) => emit({ reasoningToken: t }),
-      onDone: async (full) => {
+      context: binding.context,
+      ...(binding.local ? { thinkingMode } : {}),
+      onToken: (t: string) => { if (!failed) emit({ response: t }); },
+      onReasoningToken: (t: string) => { if (!failed) emit({ reasoningToken: t }); },
+      onDone: async (full: string) => {
+        if (failed || finished) return;
+        finished = true;
         emit({ done: true, hasContext: Boolean(ctx.investigatorContext) });
         res.write('data: [DONE]\n\n');
         if (full) {
           await saveMessage(pool, caseId, userId, 'assistant', full, useModel).catch(() => {});
         }
       },
-      onError: (err) => {
-        if (!res.headersSent) {
-          res.status(502).json({ error: `Ollama unreachable: ${err.message}` });
-        }
-      },
-    });
+      onError: (err: Error) => fail(err),
+    };
+    await binding.provider.streamChat(streamConfig);
+  } catch (err) {
+    fail(err);
   } finally {
     clearInterval(keepAlive);
     res.end();

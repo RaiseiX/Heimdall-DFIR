@@ -1,8 +1,9 @@
 import type { Pool } from 'pg';
 import type { AiProvider, AiUsage, AiCallContext, GuardedChatConfig, GuardedStreamConfig, GuardedToolsConfig, ToolsResult } from './types';
-import { AiProviderForbiddenError, assertProviderAllowed, auditExternalCall, auditExternalProbe, canUseProvider } from './guard';
+import { AiProviderForbiddenError, auditExternalCall, auditExternalProbe, canUseProvider } from './guard';
 import type { ProviderClass } from './guard';
 import { classifyProviderUrl } from './urlClass';
+import { hotePrive } from '../ollamaUrl';
 import logger from '../../config/logger';
 
 export interface GuardRecord {
@@ -16,6 +17,7 @@ export interface GuardProviderInput {
   provider: AiProvider;
   record: GuardRecord;
   pool: Pick<Pool, 'query'>;
+  caseId?: string;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,6 +30,7 @@ function validContext(ctx: unknown): ctx is AiCallContext {
 export interface GuardRegisteredInput {
   provider: AiProvider;
   pool: Pick<Pool, 'query'>;
+  caseId?: string;
 }
 
 interface ResolvedRecord {
@@ -35,19 +38,60 @@ interface ResolvedRecord {
   class: ProviderClass;
   kind: string;
   enabled: boolean;
+  localFallback: boolean;
+  boundCaseId: string | null;
+}
+
+const RECHECK_SQL = 'SELECT c.ai_provider_id, c.ai_confidential, c.ai_external_allowed, p.enabled, p.kind, p.base_url FROM cases c LEFT JOIN ai_providers p ON p.id = c.ai_provider_id WHERE c.id = $1';
+
+function ollamaClass(): ProviderClass {
+  const raw = process.env.OLLAMA_URL;
+  if (typeof raw !== 'string' || raw.trim() === '') return 'internal';
+  try {
+    const host = new URL(raw.trim()).hostname.replace(/^\[/, '').replace(/\]$/, '');
+    return host && hotePrive(host) ? 'internal' : 'external';
+  } catch {
+    return 'external';
+  }
+}
+
+function boundId(caseId: unknown): string | null {
+  return typeof caseId === 'string' && UUID_RE.test(caseId) ? caseId : null;
 }
 
 export function guardProvider(input: GuardProviderInput): AiProvider {
   const { provider, record, pool } = input;
   const verdict = classifyProviderUrl(record && record.kind, record && record.base_url);
   const cls: ProviderClass = verdict.class === 'internal' ? 'internal' : 'external';
-  return build(provider, pool, { id: record.id, class: cls, kind: record.kind, enabled: record.enabled === true });
+  return build(provider, pool, { id: record.id, class: cls, kind: record.kind, enabled: record.enabled === true, localFallback: false, boundCaseId: boundId(input.caseId) });
 }
 
 export function guardRegisteredProvider(input: GuardRegisteredInput): AiProvider {
   const { provider, pool } = input;
-  const cls: ProviderClass = provider.kind === 'internal' ? 'internal' : 'external';
-  return build(provider, pool, { id: provider.id, class: cls, kind: provider.kind, enabled: true });
+  const cls: ProviderClass = provider.kind !== 'internal' ? 'external' : provider.id === 'ollama' ? ollamaClass() : 'internal';
+  return build(provider, pool, { id: provider.id, class: cls, kind: provider.kind, enabled: true, localFallback: cls === 'external', boundCaseId: boundId(input.caseId) });
+}
+
+async function recheck(pool: Pick<Pool, 'query'>, caseId: string, record: ResolvedRecord): Promise<void> {
+  const res = await pool.query(RECHECK_SQL, [caseId]);
+  const row = res && res.rows && res.rows[0];
+  if (!row) throw new AiProviderForbiddenError('Affaire introuvable');
+  if (record.localFallback) {
+    if (row.ai_provider_id != null) throw new AiProviderForbiddenError('Fournisseur modifie');
+    if (ollamaClass() !== record.class) throw new AiProviderForbiddenError('Classe de fournisseur modifiee');
+  } else {
+    if (row.ai_provider_id !== record.id) throw new AiProviderForbiddenError('Fournisseur modifie');
+    if (row.enabled !== true) throw new AiProviderForbiddenError('Fournisseur desactive');
+    const verdict = classifyProviderUrl(row.kind, row.base_url);
+    if (!verdict.ok || verdict.class !== record.class) throw new AiProviderForbiddenError('Classe de fournisseur modifiee');
+  }
+  const allowed = canUseProvider({
+    providerClass: record.class,
+    providerEnabled: true,
+    caseAiExternalAllowed: row.ai_external_allowed === true,
+    caseConfidential: row.ai_confidential !== false,
+  });
+  if (!allowed.allowed) throw new AiProviderForbiddenError(allowed.reason);
 }
 
 function build(provider: AiProvider, pool: Pick<Pool, 'query'>, record: ResolvedRecord): AiProvider {
@@ -61,6 +105,11 @@ function build(provider: AiProvider, pool: Pick<Pool, 'query'>, record: Resolved
     config: C,
     call: (cfg: C) => Promise<R>,
   ): Promise<R> {
+    if (record.boundCaseId !== null) {
+      const bound = config && config.context;
+      if (!bound || bound.caseId !== record.boundCaseId) throw new AiProviderForbiddenError('Contexte d\'affaire different de l\'affaire liee');
+    }
+
     if (record.class !== 'external') {
       const verdict = canUseProvider({ providerClass: record.class, providerEnabled: record.enabled });
       if (!verdict.allowed) throw new AiProviderForbiddenError(verdict.reason);
@@ -69,7 +118,8 @@ function build(provider: AiProvider, pool: Pick<Pool, 'query'>, record: Resolved
 
     const ctx = config && config.context;
     if (!validContext(ctx)) throw new AiProviderForbiddenError('Contexte d\'affaire requis pour un fournisseur externe');
-    await assertProviderAllowed(pool, ctx.caseId, { class: record.class, enabled: record.enabled });
+    if (record.enabled !== true) throw new AiProviderForbiddenError('Fournisseur desactive');
+    await recheck(pool, ctx.caseId, record);
 
     const base = {
       userId: typeof ctx.userId === 'string' ? ctx.userId : null,

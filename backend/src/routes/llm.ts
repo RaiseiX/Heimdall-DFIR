@@ -12,6 +12,18 @@ const { pool } = require('../config/database');
 const { auditCritical } = require('../middleware/auth');
 const logger = require('../config/logger').default;
 import type { AuthRequest } from '../types/index';
+import { toPublicAiError } from '../services/aiProviders/publicError';
+import { AiProviderForbiddenError } from '../services/aiProviders/guard';
+import { hotePrive } from '../services/ollamaUrl';
+
+function ollamaHostIsPrivate(): boolean {
+  try {
+    const host = new URL(String(process.env.OLLAMA_URL || '').trim()).hostname.replace(/^\[/, '').replace(/\]$/, '');
+    return host !== '' && hotePrive(host);
+  } catch {
+    return false;
+  }
+}
 
 const router = Router();
 
@@ -43,10 +55,17 @@ router.post('/analyze', authenticate, async (req: Request, res: Response) => {
   if (!llmService.isAvailable()) {
     return res.status(503).json({ error: 'OLLAMA_URL not configured' });
   }
+  if (!ollamaHostIsPrivate()) {
+    const forbidden = toPublicAiError(new AiProviderForbiddenError('Hote Ollama hors reseau prive'));
+    return res.status(forbidden.status).json(forbidden.body);
+  }
   try {
     await llmService.streamAnalysis(prompt, model, res);
-  } catch (err: any) {
-    if (!res.headersSent) res.status(502).json({ error: err.message });
+  } catch (err: unknown) {
+    if (!res.headersSent) {
+      const e = toPublicAiError(err);
+      res.status(e.status).json(e.body);
+    }
   }
 });
 

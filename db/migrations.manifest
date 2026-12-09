@@ -105,3 +105,4 @@ db/migrations/20261121120000_users_deleted_at.sql
 db/migrations/20261121130000_iocs_enrichment_and_notes.sql
 db/migrations/20261130120000_ai_providers.sql
 db/migrations/20261130150000_inbox_notifications.sql
+db/migrations/20261209120000_case_ai_provider.sql

@@ -27,6 +27,7 @@ export default function FindingsPanel({ caseId, onChange }) {
   const [editId, setEditId]     = useState(null);
   const [narrative, setNarrative]   = useState(null);
   const [narLoading, setNarLoading] = useState(false);
+  const [narIa, setNarIa] = useState(false);
   const [narCopied, setNarCopied]   = useState(false);
   const [erreurSuppression, setErreurSuppression] = useState('');
 
@@ -63,10 +64,11 @@ export default function FindingsPanel({ caseId, onChange }) {
 
   async function generateNarrative() {
     if (narLoading || !findings.length) return;
-    setNarLoading(true); setNarrative(null);
+    setNarLoading(true); setNarrative(null); setNarIa(false);
     try {
       const r = await reportsAPI.bookmarkNarrative(caseId);
       setNarrative(r.data?.narrative || '');
+      setNarIa(r.data?.ai_generated === true);
     } catch (e) {
       setNarrative('Erreur : ' + (e.response?.data?.error || e.message));
     } finally { setNarLoading(false); }
@@ -144,6 +146,7 @@ export default function FindingsPanel({ caseId, onChange }) {
               <button onClick={() => setNarrative(null)} style={{ ...btn, padding: '3px 7px' }}><X size={10} /></button>
             </div>
           </div>
+          {narIa && <span role="note" style={{ fontSize: 'var(--fs-sm)', color: 'var(--fl-subtle)' }}>{t('bookmark.narrative_ai_warning')}</span>}
           <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.6, color: 'var(--fl-text)', fontFamily: 'var(--f-ui, sans-serif)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{narrative}</pre>
         </div>
       )}

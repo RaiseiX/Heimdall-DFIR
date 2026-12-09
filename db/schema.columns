@@ -201,6 +201,7 @@ case_tags.case_id
 case_tags.tag_id
 cases.ai_confidential
 cases.ai_external_allowed
+cases.ai_provider_id
 cases.case_number
 cases.closed_at
 cases.created_at
