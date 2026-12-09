@@ -1632,6 +1632,7 @@ async function executerParsing({ caseId, resultId, collDir, perimetre, typesToPa
         artifactTypes: typesToParse,
         totalRecords,
         userId: userId,
+        ip: ip || null,
         io,
       });
     } catch (e) {

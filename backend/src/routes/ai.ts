@@ -4,10 +4,13 @@ import { Pool } from 'pg';
 import type { AuthRequest } from '../types/index';
 import * as aiService from '../services/aiService';
 import * as llmService from '../services/llmService';
+import { resolveForCase } from '../services/aiProviders/resolver';
+import { toPublicAiError } from '../services/aiProviders/publicError';
 
 const { authenticate, auditCritical } = require('../middleware/auth');
 const logger = require('../config/logger').default;
 const { caseAccessParam } = require('../middleware/caseAccess');
+const MAX_MESSAGE_CHARS = 8000;
 const router = Router();
 router.use(authenticate);
 router.param('caseId', caseAccessParam);
@@ -74,7 +77,8 @@ router.get('/cases/:caseId/ai/history', authenticate, async (req: AuthRequest, r
     const history = await aiService.getConversationHistory(pool(res), caseId);
     res.json({ history });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(`ai history: failed (${err && err.code ? err.code : 'no code'})`);
+    res.status(500).json({ error: 'Erreur interne' });
   }
 });
 
@@ -83,16 +87,19 @@ router.post('/cases/:caseId/ai/chat', authenticate, async (req: AuthRequest, res
   if (!caseId) return res.status(400).json({ error: 'caseId requis' });
 
   const { message, model, thinkingMode, agentType } = req.body;
-  if (!message?.trim()) return res.status(400).json({ error: 'message requis' });
-  if (!aiService.isAvailable()) return res.status(503).json({ error: 'OLLAMA_URL non configuré' });
+  if (typeof message !== 'string' || !message.trim()) return res.status(400).json({ error: 'message requis' });
+  if (message.length > MAX_MESSAGE_CHARS) return res.status(400).json({ error: 'Message trop long (max 8000 caractères)' });
 
   try {
+    const binding = await resolveForCase(pool(res), { caseId, userId: req.user.id, ip: req.ip });
+    if (binding.local && !aiService.isAvailable()) return res.status(503).json({ error: 'OLLAMA_URL non configuré' });
     const response = await aiService.chat(
-      pool(res), caseId, req.user.id, message.trim(), model, thinkingMode, agentType
+      pool(res), binding, caseId, req.user.id, message.trim(), model, thinkingMode, agentType
     );
     res.json({ response });
-  } catch (err: any) {
-    res.status(502).json({ error: err.message });
+  } catch (err: unknown) {
+    const e = toPublicAiError(err);
+    res.status(e.status).json(e.body);
   }
 });
 
@@ -101,15 +108,24 @@ router.post('/cases/:caseId/ai/stream', authenticate, async (req: AuthRequest, r
   if (!caseId) return res.status(400).json({ error: 'caseId requis' });
 
   const { message, model, thinkingMode, agentType } = req.body;
-  if (!message?.trim()) return res.status(400).json({ error: 'message requis' });
-  if (!aiService.isAvailable()) return res.status(503).json({ error: 'OLLAMA_URL non configuré' });
+  if (typeof message !== 'string' || !message.trim()) return res.status(400).json({ error: 'message requis' });
+  if (message.length > MAX_MESSAGE_CHARS) return res.status(400).json({ error: 'Message trop long (max 8000 caractères)' });
 
   try {
+    const binding = await resolveForCase(pool(res), { caseId, userId: req.user.id, ip: req.ip });
+    if (binding.local && !aiService.isAvailable()) return res.status(503).json({ error: 'OLLAMA_URL non configuré' });
     await aiService.chatStream(
-      pool(res), caseId, req.user.id, message.trim(), res, model, thinkingMode, agentType
+      pool(res), binding, caseId, req.user.id, message.trim(), res, model, thinkingMode, agentType
     );
-  } catch (err: any) {
-    if (!res.headersSent) res.status(502).json({ error: err.message });
+  } catch (err: unknown) {
+    const e = toPublicAiError(err);
+    if (!res.headersSent) {
+      res.status(e.status).json(e.body);
+    } else if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(e.body)}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+    }
   }
 });
 
@@ -131,7 +147,8 @@ router.post('/cases/:caseId/ai/feedback', authenticate, async (req: AuthRequest,
     );
     res.json({ ok: true });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(`ai feedback: failed (${err && err.code ? err.code : 'no code'})`);
+    res.status(500).json({ error: 'Erreur interne' });
   }
 });
 
@@ -150,7 +167,8 @@ router.get('/cases/:caseId/ai/context', authenticate, async (req: AuthRequest, r
     const ctx = await aiService.getInvestigatorContext(pool(res), caseId);
     res.json({ freeText: ctx.freeText, updatedBy: ctx.updatedBy, updatedAt: ctx.updatedAt });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(`ai context read: failed (${err && err.code ? err.code : 'no code'})`);
+    res.status(500).json({ error: 'Erreur interne' });
   }
 });
 
@@ -176,7 +194,8 @@ router.put('/cases/:caseId/ai/context', authenticate, async (req: AuthRequest, r
 
     res.json({ ok: true });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    logger.error(`ai context save: failed (${err && err.code ? err.code : 'no code'})`);
+    res.status(500).json({ error: 'Erreur interne' });
   }
 });
 

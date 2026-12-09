@@ -5,6 +5,8 @@ import { useResizable } from '../../hooks/useResizable';
 import { useDraggable } from '../../hooks/useDraggable';
 import { useDateFormat } from '../../hooks/useDateFormat';
 import api from '../../utils/api';
+import i18n from '../../i18n/index.js';
+import { cleErreurReponseIa, cleErreurEvenementIa, arreterLecture } from '../../utils/aiStreamErrors';
 
 const INLINE_ICON = { verticalAlign: '-1px' };
 
@@ -385,11 +387,15 @@ export default function AiCopilotModal({ caseId, caseName, isOpen, onClose, sock
         signal: controller.signal,
       });
 
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const cleReponse = await cleErreurReponseIa(res);
+        throw new Error(cleReponse ? i18n.t(cleReponse) : `HTTP ${res.status}`);
+      }
 
       const reader  = res.body.getReader();
       const decoder = new TextDecoder();
       let buf       = '';
+      let cleErreurFlux = null;
       let ctxFlag   = false;
       let rawAccum  = '';
       let thinkDone = false;
@@ -407,6 +413,9 @@ export default function AiCopilotModal({ caseId, caseName, isOpen, onClose, sock
           if (data === '[DONE]') break;
           try {
             const parsed = JSON.parse(data);
+
+            cleErreurFlux = cleErreurEvenementIa(parsed);
+            if (cleErreurFlux) break;
 
             if (parsed.thinking) {
               const step = parsed.thinking;
@@ -459,6 +468,13 @@ export default function AiCopilotModal({ caseId, caseName, isOpen, onClose, sock
             if (parsed.done && parsed.hasContext) ctxFlag = true;
           } catch (_e) {}
         }
+
+        if (cleErreurFlux) break;
+      }
+
+      if (cleErreurFlux) {
+        await arreterLecture(reader);
+        throw new Error(i18n.t(cleErreurFlux));
       }
 
       if (ctxFlag) {

@@ -1,11 +1,11 @@
 'use strict';
 
+const logger = require('../config/logger').default;
+
 // Agentic case tools — read-only, case-scoped queries the LLM can call on demand
 // to COMPUTE/AGGREGATE facts that a static context snapshot can't provide
 // (exact counts, distributions, targeted searches). Opt-in (agentType='agentic')
 // because each tool round adds one inference.
-
-const aiRouter = require('./aiRouter');
 
 const TOOLS = [
   {
@@ -89,11 +89,13 @@ function toolSpecs() {
 }
 
 // One tool round: ask the model what to call, execute, return a concatenated results string (or null).
-async function runTools(pool, caseId, userMessage, model, onTool) {
+async function runTools(pool, binding, userMessage, model, onTool) {
+  const caseId = binding.context.caseId;
   let decision;
   try {
-    decision = await aiRouter.chatWithTools({
+    decision = await binding.provider.chatWithTools({
       model,
+      context: binding.context,
       messages: [
         { role: 'system', content: "Tu es un assistant DFIR. Si la question nécessite de COMPTER, AGRÉGER ou CHERCHER des données précises du cas, APPELLE le ou les outils appropriés. Si une réponse générale suffit, n'appelle AUCUN outil." },
         { role: 'user', content: userMessage },
@@ -110,7 +112,7 @@ async function runTools(pool, caseId, userMessage, model, onTool) {
     const def = TOOLS.find((t) => t.name === c.name);
     let result;
     try { result = def ? await def.run(pool, caseId, c.args || {}) : 'outil inconnu'; }
-    catch (e) { result = `erreur: ${e.message}`; }
+    catch (e) { logger.error(`tool ${c.name} failed (${e && e.code ? e.code : 'no code'})`); result = 'erreur outil'; }
     if (onTool) onTool(c.name, c.args, result);
     lines.push(`• ${c.name}(${JSON.stringify(c.args || {})}) →\n${result}`);
   }

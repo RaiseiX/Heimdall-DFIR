@@ -82,6 +82,15 @@ function para(doc, text, { color = SUB, size = 9.5, x = MX, width = CW, gap = 6 
   doc.y += gap;
 }
 
+const MODELE_IA_SUR = /^[A-Za-z0-9._:-]{1,80}$/;
+
+function avertissementIa(doc, d) {
+  if (!d.aiNarrative || (d.narrativeOrigine && d.narrativeOrigine !== 'ia')) return;
+  const modele = typeof d.narrativeModel === 'string' && MODELE_IA_SUR.test(d.narrativeModel) ? d.narrativeModel : null;
+  const texte = `Ce texte a été généré par une IA${modele ? ` (modèle : ${modele})` : ''}. Il peut contenir des erreurs ou des hallucinations et doit être vérifié par l’analyste avant toute utilisation.`;
+  para(doc, texte, { color: SUB, size: 8, gap: 8 });
+}
+
 // AI / highlight callout box.
 function callout(doc, title, text, A) {
   if (!text) return;
@@ -281,7 +290,10 @@ function drawExecutive(doc, d, A) {
   }
 
   // AI executive summary (the rest of the AI narrative lives in the dedicated "Analyse IA" section)
-  if (d.aiNarrative?.executive_summary) callout(doc, libellesNarratif(d.narrativeOrigine).synthese, d.aiNarrative.executive_summary, A);
+  if (d.aiNarrative?.executive_summary) {
+    callout(doc, libellesNarratif(d.narrativeOrigine).synthese, d.aiNarrative.executive_summary, A);
+    avertissementIa(doc, d);
+  }
 }
 
 // ── Generic styled table ─────────────────────────────────────────────────────
@@ -519,6 +531,7 @@ function drawAiAnalysis(doc, d, num, A) {
   const libelles = libellesNarratif(d.narrativeOrigine);
   sectionTitle(doc, num, libelles.titre, A);
   para(doc, libelles.intro, { color: FAINT, size: 8.5 });
+  avertissementIa(doc, d);
   doc.y += 6;
   for (const [label, txt] of parts) {
     ensure(doc, 40);
@@ -760,6 +773,7 @@ function renderReport(doc, d) {
     doc.addPage(); doc.y = TOP;
     sectionTitle(doc, n, 'Recommandations', A);
     callout(doc, libellesNarratif(d.narrativeOrigine).remediation, d.aiNarrative.recommendations, A);
+    avertissementIa(doc, d);
     n++;
   }
 

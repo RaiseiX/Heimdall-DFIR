@@ -7,6 +7,7 @@ import {
   MoreHorizontal, Bot, Maximize2, Minimize2, Copy, Check,
 } from 'lucide-react';
 import api from '../../utils/api';
+import { cleErreurReponseIa, cleErreurEvenementIa, arreterLecture } from '../../utils/aiStreamErrors';
 import { useDraggable } from '../../hooks/useDraggable';
 import { playPing } from './chatSound';
 import {
@@ -1284,6 +1285,7 @@ export default function CaseChatPanel({ caseId, socket, currentUser, presenceUse
       { role: 'assistant', content: '', loading: true, created_at: now },
     ]);
     setAiStreaming(true);
+    let cleErreur = null;
     try {
       const token = localStorage.getItem('heimdall_token');
       const res = await fetch(`/api/cases/${caseId}/ai/stream`, {
@@ -1291,7 +1293,10 @@ export default function CaseChatPanel({ caseId, socket, currentUser, presenceUse
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ message: msg }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        cleErreur = await cleErreurReponseIa(res);
+        throw new Error(`HTTP ${res.status}`);
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = '';
@@ -1307,6 +1312,8 @@ export default function CaseChatPanel({ caseId, socket, currentUser, presenceUse
           if (data === '[DONE]') break;
           try {
             const parsed = JSON.parse(data);
+            cleErreur = cleErreurEvenementIa(parsed);
+            if (cleErreur) break;
             if (parsed.response) {
               setAiMessages(prev => {
                 const arr = [...prev];
@@ -1316,18 +1323,22 @@ export default function CaseChatPanel({ caseId, socket, currentUser, presenceUse
             }
           } catch (_e) {}
         }
+        if (cleErreur) {
+          await arreterLecture(reader);
+          throw new Error('AI stream error');
+        }
       }
     } catch {
       setAiMessages(prev => {
         const arr = [...prev];
-        arr[arr.length - 1] = { ...arr[arr.length - 1], content: 'AI connection error.', loading: false };
+        arr[arr.length - 1] = { ...arr[arr.length - 1], content: cleErreur ? t(cleErreur) : 'AI connection error.', loading: false };
         return arr;
       });
     } finally {
       setAiStreaming(false);
       setTimeout(() => aiEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
     }
-  }, [aiInput, aiStreaming, caseId]);
+  }, [aiInput, aiStreaming, caseId, t]);
 
   const jumpLabel = unread > 0 ? t('chat.jump_to_bottom_unread', { count: unread }) : t('chat.jump_to_bottom');
 

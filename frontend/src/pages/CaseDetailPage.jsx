@@ -4,9 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { controlStyle, controlHover, separatorStyle } from '../components/ui/controlIdiom';
 import { useTheme } from '../utils/theme';
 import { useParams, useNavigate, useOutletContext } from 'react-router-dom';
-import { Activity, AlertTriangle, BookOpen, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Crosshair, Download, FileDown, FileJson, FolderOpen, Globe, Info, Loader2, Lock, MessageCircle, Paperclip, Pencil, Plus, RefreshCw, Shield, Star, Trash2, X } from 'lucide-react';
+import { Activity, AlertTriangle, BookOpen, Bot, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Crosshair, Download, FileDown, FileJson, FolderOpen, Globe, Info, Loader2, Lock, MessageCircle, Paperclip, Pencil, Plus, RefreshCw, Shield, Star, Trash2, X } from 'lucide-react';
 import api, { casesAPI, evidenceAPI, iocsAPI, collectionAPI, parsersAPI, pcapAPI, legalHoldAPI } from '../utils/api';
 import AiCopilotModal from '../components/ai/AiCopilotModal';
+import CaseAiSettingsModal from '../components/cases/CaseAiSettingsModal';
 import { Button, Modal, Spinner, Alert } from '../components/ui';
 import { TimePill, fmtDuration } from '../components/ui/StatusPill';
 import { downloadCSV } from '../utils/csvExport';
@@ -30,7 +31,7 @@ import MemoryUploadPanel from '../components/upload/MemoryUploadPanel';
 import ReportTemplateModal from '../components/reports/ReportTemplateModal';
 import ReportWritingPane from '../components/reports/ReportWritingPane';
 import { preRemplir, narratifDuDoc, iaUtilisee, noteAnalyste, optionsDeGeneration } from '../components/reports/reportWriting';
-import { lancerGeneration, telechargerRapport } from '../components/reports/reportGeneration';
+import { lancerGeneration, telechargerRapport, cleAvertissementIa } from '../components/reports/reportGeneration';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
 import GlobalNetworkMapPage from './GlobalNetworkMapPage';
 import NotebookPanel from '../components/notebook/NotebookPanel';
@@ -45,6 +46,7 @@ const FS_TEXTE = 11;
 const FS_MICRO = 10;
 const FS_MINI  = 9;
 const INLINE_PICTO = { verticalAlign: '-1px' };
+const MENU_ITEM_NEUTRE = { display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 10px', background: 'none', border: 'none', borderRadius: 3, cursor: 'pointer', fontSize: FS_TEXTE, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-dim)' };
 
 const TON_DU_FAIT = { ecart: 'fl-piece-ecart', alerte: 'fl-piece-alerte' };
 const CACHE = { display: 'none' };
@@ -279,6 +281,8 @@ export default function CaseDetailPage({ user }) {
   const [narratifIa, setNarratifIa] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
+  const [aiDraftModel, setAiDraftModel] = useState(undefined);
+  const [reportAiWarning, setReportAiWarning] = useState('');
   const [showImportPanel, setShowImportPanel] = useState(false);
   const [evResultMap, setEvResultMap] = useState({});
   const { socket, socketId } = useSocket();
@@ -310,6 +314,8 @@ export default function CaseDetailPage({ user }) {
   const [legalHoldModal, setLegalHoldModal] = useState(false);
   const [legalHoldReason, setLegalHoldReason] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
+  const [showAiSettings, setShowAiSettings] = useState(false);
+  const closeAiSettings = useCallback(() => setShowAiSettings(false), []);
   const [legalHoldSaving, setLegalHoldSaving] = useState(false);
   const [caseTimeStats, setCaseTimeStats] = useState(null);
   const [showTimeTooltip, setShowTimeTooltip] = useState(false);
@@ -710,12 +716,13 @@ export default function CaseDetailPage({ user }) {
   const generateAiDraft = async () => {
     const doc = reportDocRef.current;
     if (!doc) return;
-    setAiLoading(true); setAiError(''); setConflitsIa([]); setNarratifIa(null);
+    setAiLoading(true); setAiError(''); setConflitsIa([]); setNarratifIa(null); setAiDraftModel(undefined);
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const note = noteAnalyste(doc);
       const { data } = await rAPI.aiDraft(c.id, note ? { notes: note } : {});
       const narratif = data.narrative || {};
+      if (data.ai_generated === true) setAiDraftModel(data.model || null);
       const { conservees } = preRemplir(doc, narratif);
       if (conservees.length) { setNarratifIa(narratif); setConflitsIa(conservees); }
     } catch (e) {
@@ -734,6 +741,7 @@ export default function CaseDetailPage({ user }) {
     setGenerating(true);
     setReportError('');
     setReportDone(false);
+    setReportAiWarning('');
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const opts = optionsDeGeneration(reportDocRef.current, {
@@ -744,6 +752,8 @@ export default function CaseDetailPage({ user }) {
       const res = await lancerGeneration(rAPI, c.id, opts, t('casedetail.report_generation_failed'));
       setReportId(res.reportId);
       setReportDone(res.termine);
+      const cleIa = cleAvertissementIa(res.aiStatus);
+      setReportAiWarning(cleIa ? t(cleIa) : '');
       setReportError(res.erreur);
     } catch (e) {
       setReportId(null);
@@ -976,6 +986,9 @@ export default function CaseDetailPage({ user }) {
                   <button onClick={() => { setShowActionsMenu(false); setLegalHoldModal('enable'); }} style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 10px', background: 'none', border: 'none', borderRadius: 3, cursor: 'pointer', fontSize: FS_TEXTE, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-dim)' }}><Lock size={11} />{t('casedetail.legal_hold')}</button>
                 ))}
                 <button onClick={() => { setShowActionsMenu(false); exportRGPD(); }} style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 10px', background: 'none', border: 'none', borderRadius: 3, cursor: 'pointer', fontSize: FS_TEXTE, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-dim)' }}><Lock size={11} />{t('casedetail.export_rgpd')}</button>
+                {(user?.role === 'admin' || user?.role === 'team_lead') && (
+                  <button onClick={() => { setShowActionsMenu(false); setShowAiSettings(true); }} style={MENU_ITEM_NEUTRE}><Bot size={11} />{t('casedetail.case_ai_settings')}</button>
+                )}
                 {user?.role === 'admin' && (
                   <>
                     <div style={{ height: 1, background: 'var(--fl-sep)', margin: '3px 6px' }} />
@@ -1842,6 +1855,9 @@ export default function CaseDetailPage({ user }) {
                       onRemplacer={remplacerConflitsIa}
                       onIgnorer={garderConflitsIa}
                     />
+                    {aiDraftModel !== undefined && (
+                      <Alert variant="warn" message={aiDraftModel ? t('casedetail.ai_draft_warning_model', { model: aiDraftModel }) : t('casedetail.ai_draft_warning')} style={{ marginTop: 8 }} />
+                    )}
                   </div>
                 )}
                 {showComposer && selectedTemplate && (
@@ -1884,6 +1900,7 @@ export default function CaseDetailPage({ user }) {
                   <p id="fl-report-aucune-preuve" className="fl-redac-aide-generation">{t('casedetail.report_aucune_preuve')}</p>
                 )}
                 {reportError && <Alert message={reportError} style={{ marginTop: 10 }} />}
+                {reportAiWarning && <Alert variant="warn" message={reportAiWarning} style={{ marginTop: 10 }} />}
                 {reportDone && (
                   <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 3, background: 'color-mix(in srgb, var(--fl-ok) 3%, transparent)', border: '1px solid color-mix(in srgb, var(--fl-ok) 15%, transparent)', fontSize: FS_TEXTE, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-ok)', display: 'flex', alignItems: 'center', gap: 6 }}>
                     {t('casedetail.report_done', { n: parsedCount, records: totalRecords.toLocaleString(), iocs: caseIOCs.length })}
@@ -2313,6 +2330,8 @@ export default function CaseDetailPage({ user }) {
         onClose={() => setAiOpen(false)}
         socket={socket}
       />
+
+      <CaseAiSettingsModal caseId={id} open={showAiSettings} onClose={closeAiSettings} />
     </div>
   );
 }

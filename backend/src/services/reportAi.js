@@ -3,9 +3,7 @@
 // Report AI narrative — shared by the live "draft" endpoint (so the analyst can
 // review/edit the text in a code editor before it's baked into the PDF) and the
 // one-shot generation path. Uses the same working LLM backend as the chat/copilot
-// (aiRouter + OLLAMA_URL), not the legacy AI_ENABLED/AI_BACKEND_URL path.
-
-const aiRouter = require('./aiRouter');
+// (provider bound to the case), not the legacy AI_ENABLED/AI_BACKEND_URL path.
 
 const FIELDS = ['executive_summary', 'key_findings', 'ioc_analysis', 'mitre_analysis', 'timeline_narrative', 'recommendations'];
 
@@ -93,7 +91,8 @@ function buildContext(caseData, rows = {}) {
   };
 }
 
-async function generateNarrative(caseCtx, model) {
+async function generateNarrative(caseCtx, model, binding) {
+  if (!binding || !binding.provider) throw new Error('Fournisseur IA non résolu pour cette affaire');
   const avecCarnet = caseCtx && caseCtx.analyst_notebook != null && caseCtx.analyst_notebook !== '';
   const champsSys = avecCarnet ? 'analyst_context, analyst_notebook, analyst_observations' : 'analyst_context, analyst_observations';
   const champsUser = avecCarnet ? '« analyst_context », « analyst_notebook », « analyst_observations »' : '« analyst_context », « analyst_observations »';
@@ -115,21 +114,17 @@ async function generateNarrative(caseCtx, model) {
 
   const userMsg = `Rédige l'analyse de ce rapport d'investigation forensique.\n\nIMPORTANT : appuie-toi en priorité sur ${champsUser}, « pinned_events » et « artifact_notes » (les conclusions de l'analyste), puis corrobore avec les données techniques.\n\nDONNÉES DE L'INVESTIGATION :\n${JSON.stringify(caseCtx, null, 2)}\n\nRéponds avec EXACTEMENT cet objet JSON (français, factuel, fondé sur les données — n'invente rien) :\n{\n  "executive_summary": "3-5 phrases : nature de l'incident, vecteur, impact, statut — pour la direction",\n  "key_findings": "3-4 phrases : découvertes principales, en intégrant les observations de l'analyste",\n  "ioc_analysis": "2-3 phrases : analyse des IOCs et de leur signification",\n  "mitre_analysis": "2-3 phrases : TTPs observées et reconstruction de la chaîne d'attaque (ATT&CK)",\n  "timeline_narrative": "2-3 phrases : déroulé chronologique de l'attaque",\n  "recommendations": "4-5 recommandations concrètes et priorisées (confinement, éradication, remédiation, durcissement), séparées par des retours à la ligne"\n}`;
 
-  // Use a model that is actually installed (the hardcoded default 404'd when the
-  // user had a different model pulled). selectModel('fast') prefers a small model
-  // and gracefully falls back to whatever is available.
-  let useModel = model;
-  if (!useModel) {
-    try { useModel = await aiRouter.selectModel('fast'); } catch (_e) { /* fall through */ }
-  }
-  useModel = useModel || process.env.AI_MODEL || 'qwen2.5:7b';
+  const useModel = binding.local
+    ? (model || await binding.provider.selectModel('fast'))
+    : (binding.defaultModel || await binding.provider.selectModel('fast'));
 
-  const raw = await aiRouter.chat({
+  const raw = await binding.provider.chat({
     model: useModel,
     messages: [{ role: 'system', content: sys }, { role: 'user', content: userMsg }],
     thinkingMode: 'no_think',
     temperature: 0.3,
     format: 'json',   // constrain Ollama to emit valid JSON
+    context: binding.context,
   });
 
   const text0 = String(raw || '').trim();

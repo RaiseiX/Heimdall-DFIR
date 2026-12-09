@@ -3,6 +3,7 @@ import { HardDrive, Crosshair, Search, FileText, MessageCircle, X, Minimize2, Ma
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n/index.js';
 import { lienSur } from '../utils/safeUrl';
+import { cleErreurReponseIa, cleErreurEvenementIa, arreterLecture } from '../utils/aiStreamErrors';
 
 const INLINE_ICON = { verticalAlign: '-1px' };
 
@@ -248,10 +249,14 @@ export default function GlobalAiChat() {
       const res = caseId
         ? await fetch(`/api/cases/${caseId}/ai/stream`, { method: 'POST', headers, body: JSON.stringify({ message: userMsg }), signal: controller.signal })
         : await fetch('/api/llm/analyze', { method: 'POST', headers, body: JSON.stringify({ model, prompt: buildPrompt(userMsg), stream: true }), signal: controller.signal });
-      if (!res.ok) throw new Error(t('globalAi.http_error', { status: res.status }));
+      if (!res.ok) {
+        const cleErreur = await cleErreurReponseIa(res);
+        throw new Error(cleErreur ? t(cleErreur) : t('globalAi.http_error', { status: res.status }));
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = '';
+      let cleErreurFlux = null;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -263,10 +268,18 @@ export default function GlobalAiChat() {
           const data = line.slice(6);
           if (data === '[DONE]') break;
           try {
-            const token = JSON.parse(data).response || '';
+            const parsed = JSON.parse(data);
+            cleErreurFlux = cleErreurEvenementIa(parsed);
+            if (cleErreurFlux) break;
+            const token = parsed.response || '';
             if (token) setMessages(prev => { const arr = [...prev]; const last = arr[arr.length - 1]; arr[arr.length - 1] = { role: 'assistant', content: last.content + token }; return arr; });
           } catch {}
         }
+        if (cleErreurFlux) break;
+      }
+      if (cleErreurFlux) {
+        await arreterLecture(reader);
+        throw new Error(t(cleErreurFlux));
       }
     } catch (e) {
       if (e.name !== 'AbortError') setMessages(prev => { const arr = [...prev]; arr[arr.length - 1] = { role: 'assistant', content: `⚠ ${e.message}`, error: true }; return arr; });
@@ -274,7 +287,7 @@ export default function GlobalAiChat() {
       setStreaming(false);
       abortRef.current = null;
     }
-  }, [input, streaming, available, model, messages]);
+  }, [input, streaming, available, model, messages, t]);
 
   const regenerate = useCallback(() => {
     if (streaming) return;

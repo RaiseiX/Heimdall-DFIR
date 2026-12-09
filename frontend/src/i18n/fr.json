@@ -1114,7 +1114,8 @@
     "pdf_exported": "Exporté le",
     "narrative_btn": "Narratif IA",
     "narrative_title": "Narratif IA (bookmarks)",
-    "narrative_generating": "Génération…"
+    "narrative_generating": "Génération…",
+    "narrative_ai_warning": "Texte généré par une IA : il peut contenir des erreurs ou des hallucinations et doit être vérifié par l'analyste."
   },
   "notebook": {
     "title": "Notebook analyste",
@@ -2315,6 +2316,7 @@
     "evidence_ready": "Evidence analysée ({{count}} artefacts)",
     "executive_summary_included": "La synthèse exécutive est toujours incluse.",
     "export_rgpd": "Export RGPD",
+    "case_ai_settings": "IA de l'affaire",
     "extrait_title": "Empreinte sur disque après extraction. Aucune empreinte ne porte sur cette taille.",
     "fact_archive": "archive {{taille}}",
     "fact_ecart_manquant": "écart {{n}} non restituées",
@@ -2589,6 +2591,10 @@
     },
     "report_aucune_preuve": "Aucune preuve analysée : lancez un parsing pour générer le rapport.",
     "report_generation_failed": "La génération du rapport a échoué.",
+    "report_ai_forbidden": "Le rapport a été généré sans narratif IA : l'IA n'est pas autorisée pour cette affaire.",
+    "report_ai_error": "Le rapport a été généré sans narratif IA : la génération par l'IA a échoué.",
+    "ai_draft_warning": "Brouillon généré par une IA : il peut contenir des erreurs ou des hallucinations et doit être vérifié par l'analyste.",
+    "ai_draft_warning_model": "Brouillon généré par une IA (modèle : {{model}}) : il peut contenir des erreurs ou des hallucinations et doit être vérifié par l'analyste.",
     "report_download_failed": "Le téléchargement du rapport a échoué."
   },
   "workbench": {
@@ -2803,6 +2809,39 @@
     "col_status": "Statut",
     "col_admin_reply": "Réponse admin",
     "col_date": "Date"
+  },
+  "ai": {
+    "errors": {
+      "providerForbidden": "Ce fournisseur IA n'est pas autorisé pour cette affaire. Changez-le dans les réglages IA de l'affaire.",
+      "providerError": "Le fournisseur IA a renvoyé une erreur. Réessayez dans un instant.",
+      "unavailable": "Le service IA est indisponible pour le moment."
+    }
+  },
+  "caseAiSettings": {
+    "title": "IA de l'affaire",
+    "loading": "Chargement des réglages…",
+    "load_error": "Impossible de charger les réglages IA de l'affaire.",
+    "retry": "Réessayer",
+    "confidential_label": "Affaire confidentielle",
+    "external_allowed_label": "Autoriser l'IA externe",
+    "provider_label": "Fournisseur IA",
+    "provider_local": "Ollama local",
+    "no_provider_hint": "Aucun fournisseur n'est activé : l'IA tourne sur Ollama en local.",
+    "external_blocked": "Les fournisseurs externes sont indisponibles tant que l'affaire est confidentielle ou que l'IA externe n'est pas autorisée.",
+    "save": "Enregistrer",
+    "saving": "Enregistrement…",
+    "cancel": "Annuler",
+    "close": "Fermer",
+    "saved": "Réglages enregistrés.",
+    "confirm_accept": "Confirmer",
+    "confirm_cancel": "Annuler",
+    "confirm_external_allowed": "Les données de cette affaire pourront être envoyées à un fournisseur d'IA externe, hors de votre infrastructure.",
+    "confirm_provider": "Les données de cette affaire seront envoyées à {{name}}, un fournisseur externe, hors de votre infrastructure.",
+    "class_external": "externe",
+    "error_conflict": "Ces réglages entrent en conflit avec l'état actuel de l'affaire. Rouvrez cette fenêtre pour les recharger, puis réessayez.",
+    "error_invalid_provider": "Ce fournisseur n'est pas valide ou n'est plus activé.",
+    "error_forbidden": "Vous n'avez pas le droit de modifier ces réglages.",
+    "error_generic": "Les réglages n'ont pas pu être enregistrés. Réessayez."
   },
   "globalAi": {
     "system_prompt": "Tu es un expert DFIR (Digital Forensics & Incident Response) et analyste cybersécurité senior.\nTu aides l'analyste à comprendre les artefacts forensiques, les techniques d'attaque MITRE ATT&CK, et à interpréter les preuves numériques.\nRéponds en français. Sois précis, concis, et actionnable.\nSi tu ne sais pas, dis-le clairement plutôt que d'inventer.",

@@ -2,9 +2,10 @@
 // After artifact parsing completes, samples the top suspicious events,
 // runs the LLM triage agent, parses the structured verdict, and pushes
 // a finding into the persistent alert inbox.
-// Does NOT save to conversation history — uses aiRouter directly.
-import * as aiRouter from './aiRouter';
+// Does NOT save to conversation history — uses the provider bound to the case.
 import { buildCaseContext, buildSystemPrompt, resolveModel } from './aiService';
+import { resolveForCase } from './aiProviders/resolver';
+import { toPublicAiError } from './aiProviders/publicError';
 import { Pool } from 'pg';
 
 const AGENT_TRIAGE_DIRECTIVE = `
@@ -56,15 +57,13 @@ export interface AutoTriageOptions {
   artifactTypes: string[];
   totalRecords:  number;
   userId:        string;
+  ip?:           string | null;
   io?:           any;
 }
 
 export async function autoTriageArtifact(opts: AutoTriageOptions): Promise<void> {
-  const { pool, caseId, resultId, artifactTypes, totalRecords, userId, io } = opts;
+  const { pool, caseId, resultId, artifactTypes, totalRecords, userId, ip, io } = opts;
 
-  // Skip if no AI backend or trivially small parse.
-  const { isAvailable } = await import('./aiService');
-  if (!isAvailable()) return;
   if (totalRecords < 5) return;
 
   // Avoid duplicating an alert if the same parse result is re-triaged.
@@ -72,6 +71,13 @@ export async function autoTriageArtifact(opts: AutoTriageOptions): Promise<void>
   const dedupKey = `auto:${resultId}`;
 
   try {
+    const binding = await resolveForCase(pool, { caseId, userId, ip: ip ?? null });
+
+    if (binding.local !== true) {
+      require('../config/logger').default.info('[auto-triage] skipped: external AI provider is not allowed for auto-triage');
+      return;
+    }
+
     // Pull top suspicious events for this specific parse result.
     const eventsRes = await pool.query<{
       artifact_type: string; description: string; timestamp: string;
@@ -116,22 +122,21 @@ export async function autoTriageArtifact(opts: AutoTriageOptions): Promise<void>
     // Build case context + system prompt (no query — triage uses everything).
     const ctx    = await buildCaseContext(pool, caseId);
     const system = buildSystemPrompt(ctx) + AGENT_TRIAGE_DIRECTIVE;
-    const model  = await resolveModel(pool);
+    const model  = await resolveModel(pool, binding);
 
     const prompt =
       `Artefacts analysés : ${artifactTypes.join(', ')} — ${totalRecords.toLocaleString('fr-FR')} événements indexés.\n` +
       `Top événements suspects :\n${eventSummary || 'Aucun événement suspect détecté.'}\n\n` +
       `Effectue le triage de cette session de parsing.`;
 
-    const response = await aiRouter.chat({
-      model,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user',   content: prompt },
-      ],
-      thinkingMode: 'no_think',
-      temperature:  0.1,
-    });
+    const messages = [
+      { role: 'system' as const, content: system },
+      { role: 'user' as const,   content: prompt },
+    ];
+    const callConfig = binding.local
+      ? { model, messages, thinkingMode: 'no_think' as const, temperature: 0.1, context: binding.context }
+      : { model, messages, temperature: 0.1, context: binding.context };
+    const response = await binding.provider.chat(callConfig);
 
     const { severity, confidence, technique, action } = parseVerdict(response);
 
@@ -168,6 +173,6 @@ export async function autoTriageArtifact(opts: AutoTriageOptions): Promise<void>
   } catch (err: any) {
     // Non-fatal — auto-triage failure must never break the parse flow.
     const logger = require('../config/logger').default;
-    logger.warn('[auto-triage] failed (non-fatal):', err.message);
+    logger.warn(`[auto-triage] failed (non-fatal): ${toPublicAiError(err).body.code}`);
   }
 }
