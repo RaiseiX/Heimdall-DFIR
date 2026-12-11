@@ -18,24 +18,66 @@ function cleCanonique(source) {
   return `${source.caseId}/${source.evidenceId}/${source.vue}?${filtres}`;
 }
 
+function attribuerNumero(chemin, libelle, etat) {
+  const source = analyserSource(chemin);
+  if (!source) return null;
+  const cle = cleCanonique(source);
+  let n = etat.index.get(cle);
+  if (!n) {
+    if (etat.sources.length >= MAX_SOURCES) return null;
+    n = etat.sources.length + 1;
+    etat.index.set(cle, n);
+    etat.sources.push({ n, libelle: String(libelle).trim(), ...source });
+  }
+  return n;
+}
+
 function numeroterTexte(texte, etat) {
   if (typeof texte !== 'string' || !texte) return texte;
   return texte.replace(LIEN_RE, (brut, libelle, chemin) => {
-    const source = analyserSource(chemin);
-    if (!source) return brut;
-    const cle = cleCanonique(source);
-    let n = etat.index.get(cle);
-    if (!n) {
-      if (etat.sources.length >= MAX_SOURCES) return brut;
-      n = etat.sources.length + 1;
-      etat.index.set(cle, n);
-      etat.sources.push({ n, libelle: libelle.trim(), ...source });
-    }
-    return `${libelle.trim()} [${n}]`;
+    const n = attribuerNumero(chemin, libelle, etat);
+    return n ? `${libelle.trim()} [${n}]` : brut;
   });
 }
 
-function numeroterSources({ narratif = null, notes = null } = {}) {
+function numeroterSpans(spans, etat) {
+  if (!Array.isArray(spans)) return spans;
+  return spans.map((span) => {
+    if (!span || typeof span !== 'object' || typeof span.link !== 'string' || !span.link.startsWith('/cases/')) return span;
+    const n = attribuerNumero(span.link, String(span.text ?? '').slice(0, 300), etat);
+    if (!n) return span;
+    const { link, ...reste } = span;
+    return { ...reste, text: `${span.text ?? ''} [${n}]` };
+  });
+}
+
+function numeroterBlocs(blocs, etat) {
+  if (!Array.isArray(blocs)) return blocs;
+  return blocs.map((b) => {
+    if (!b || typeof b !== 'object') return b;
+    switch (b.type) {
+      case 'paragraph':
+      case 'heading':
+        return { ...b, spans: numeroterSpans(b.spans, etat) };
+      case 'bulletList':
+      case 'orderedList':
+        return { ...b, items: Array.isArray(b.items) ? b.items.map((it) => numeroterBlocs(it, etat)) : b.items };
+      case 'taskList':
+        return { ...b, items: Array.isArray(b.items) ? b.items.map((it) => ({ ...it, blocs: numeroterBlocs(it.blocs, etat) })) : b.items };
+      case 'blockquote':
+        return { ...b, blocs: numeroterBlocs(b.blocs, etat) };
+      case 'table':
+        return {
+          ...b,
+          rows: Array.isArray(b.rows) ? b.rows.map((r) => ({ ...r, cells: Array.isArray(r.cells) ? r.cells.map((c) => numeroterSpans(c, etat)) : r.cells })) : b.rows,
+        };
+      default:
+        return b;
+    }
+  });
+}
+
+function numeroterSources({ narratif = null, notes = null, blocs = null } = {}) {
   const etat = { index: new Map(), sources: [] };
   let narratifNumerote = narratif;
   if (narratif && typeof narratif === 'object') {
@@ -56,7 +98,12 @@ function numeroterSources({ narratif = null, notes = null } = {}) {
       return n;
     });
   }
-  return { narratif: narratifNumerote, notes: notesNumerotees, sources: etat.sources };
+  const resultat = { narratif: narratifNumerote, notes: notesNumerotees, sources: etat.sources };
+  if (blocs && typeof blocs === 'object') {
+    resultat.blocs = {};
+    for (const [cle, liste] of Object.entries(blocs)) resultat.blocs[cle] = numeroterBlocs(liste, etat);
+  }
+  return resultat;
 }
 
 const ISO_FUSEAU_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;

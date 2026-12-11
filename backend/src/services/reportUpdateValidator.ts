@@ -1,0 +1,261 @@
+import * as Y from 'yjs';
+import { CLES_SECTIONS } from './reportDraftMigration';
+import { FRAGMENT } from './reportRichText';
+
+export type ResultatValidation = { ok: true } | { ok: false; raison: string };
+
+const PROFONDEUR_MAX = 10;
+const SAUTS_MAX = 100000;
+const HREF_MAX = 2048;
+const MODELE_MAX = 64;
+const LANGAGE_MAX = 32;
+const COLONNES_MAX = 100;
+
+const RACINES = new Set(CLES_SECTIONS.map((cle) => FRAGMENT(cle)));
+const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele']);
+const NOEUDS = new Set([
+  'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
+  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak',
+]);
+const MARQUES_SIMPLES = new Set(['bold', 'italic', 'underline', 'strike', 'code']);
+const LIEN_REL = 'noopener noreferrer nofollow';
+const TYPES_LISTE = new Set(['1', 'a', 'A', 'i', 'I']);
+const LANGAGE_RE = /^[A-Za-z0-9_+#.-]*$/;
+
+const entier = (v: unknown, min: number, max: number): boolean =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+
+const objetSimple = (v: unknown): v is Record<string, unknown> => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+
+const ATTRIBUTS: Record<string, Record<string, (v: unknown) => boolean>> = {
+  heading: { level: (v) => entier(v, 1, 3) },
+  taskItem: { checked: (v) => typeof v === 'boolean' },
+  orderedList: {
+    start: (v) => entier(v, 0, 1_000_000),
+    type: (v) => typeof v === 'string' && TYPES_LISTE.has(v),
+  },
+  codeBlock: { language: (v) => typeof v === 'string' && v.length <= LANGAGE_MAX && LANGAGE_RE.test(v) },
+  tableCell: {
+    colspan: (v) => entier(v, 1, COLONNES_MAX),
+    rowspan: (v) => entier(v, 1, COLONNES_MAX),
+    colwidth: (v) => Array.isArray(v) && v.length <= COLONNES_MAX && v.every((x) => entier(x, 0, 10_000)),
+  },
+};
+ATTRIBUTS.tableHeader = ATTRIBUTS.tableCell;
+
+const VALEURS_META: Record<string, (v: unknown) => boolean> = {
+  format: (v) => entier(v, 0, 100),
+  ia_utilisee: (v) => typeof v === 'boolean',
+  ia_modele: (v) => typeof v === 'string' && v.length <= MODELE_MAX,
+};
+
+function valeurMarqueValide(cle: string, valeur: unknown): boolean {
+  if (valeur === null) return true;
+  if (MARQUES_SIMPLES.has(cle)) return objetSimple(valeur) && Object.keys(valeur).length === 0;
+  if (cle === 'link') {
+    if (!objetSimple(valeur)) return false;
+    const cles = Object.keys(valeur);
+    if (!cles.includes('href')) return false;
+    for (const k of cles) {
+      const v = valeur[k];
+      if (k === 'href') {
+        if (typeof v !== 'string' || v.length > HREF_MAX) return false;
+      } else if (k === 'target') {
+        if (v !== null && v !== '_blank') return false;
+      } else if (k === 'rel') {
+        if (v !== null && v !== LIEN_REL) return false;
+      } else if (k === 'class') {
+        if (v !== null) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (cle === 'ia') {
+    if (!objetSimple(valeur)) return false;
+    const cles = Object.keys(valeur);
+    if (cles.length !== 1 || cles[0] !== 'modele') return false;
+    const modele = valeur.modele;
+    return modele === null || (typeof modele === 'string' && modele.length <= MODELE_MAX);
+  }
+  return false;
+}
+
+type Info = { racine: string | null; pere: any | null; sub: string | null };
+type Position = Info | 'gc' | null;
+
+export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatValidation {
+  let structs: any[];
+  try {
+    structs = Y.decodeUpdate(octets).structs as any[];
+  } catch {
+    return { ok: false, raison: 'decodage' };
+  }
+
+  const index = new Map<number, any[]>();
+  for (const s of structs) {
+    if (s instanceof Y.Item || s instanceof Y.GC) {
+      const liste = index.get(s.id.client);
+      if (liste) liste.push(s);
+      else index.set(s.id.client, [s]);
+    }
+  }
+  for (const liste of index.values()) liste.sort((a, b) => a.id.clock - b.id.clock);
+
+  const enUpdate = (id: { client: number; clock: number }): any | null => {
+    const liste = index.get(id.client);
+    if (!liste) return null;
+    let bas = 0;
+    let haut = liste.length - 1;
+    while (bas <= haut) {
+      const milieu = (bas + haut) >> 1;
+      const s = liste[milieu];
+      if (id.clock < s.id.clock) haut = milieu - 1;
+      else if (id.clock >= s.id.clock + s.length) bas = milieu + 1;
+      else return s;
+    }
+    return null;
+  };
+
+  const localiser = (id: { client: number; clock: number }): any | null => {
+    const local = enUpdate(id);
+    if (local) return local;
+    try {
+      if (Y.getState(doc.store, id.client) > id.clock) return Y.getItem(doc.store, id as any);
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const infos = new Map<any, Position>();
+
+  const infoStore = (item: any): Position => {
+    const parent = item.parent;
+    if (!(parent instanceof Y.AbstractType)) return 'gc';
+    if ((parent as any)._item) return { racine: null, pere: (parent as any)._item, sub: item.parentSub ?? null };
+    const nom = Y.findRootTypeKey(parent);
+    return { racine: nom, pere: null, sub: item.parentSub ?? null };
+  };
+
+  const infoExplicite = (item: any): Position => {
+    if (typeof item.parent === 'string') return { racine: item.parent, pere: null, sub: item.parentSub ?? null };
+    const pere = localiser(item.parent);
+    if (!pere) return null;
+    if (!(pere instanceof Y.Item)) return 'gc';
+    return { racine: null, pere, sub: item.parentSub ?? null };
+  };
+
+  const infoDe = (depart: any): Position => {
+    const chaine: any[] = [];
+    const vus = new Set<any>();
+    let cur = depart;
+    let base: Position = null;
+    for (let sauts = 0; ; sauts += 1) {
+      if (sauts > SAUTS_MAX) return null;
+      if (infos.has(cur)) { base = infos.get(cur) as Position; break; }
+      if (!(cur instanceof Y.Item)) { base = 'gc'; break; }
+      if (vus.has(cur)) return null;
+      vus.add(cur);
+      if (cur.parent instanceof Y.AbstractType) { base = infoStore(cur); infos.set(cur, base); break; }
+      chaine.push(cur);
+      if (cur.parent !== null && cur.parent !== undefined) { base = infoExplicite(cur); break; }
+      const voisin = cur.origin || cur.rightOrigin;
+      if (!voisin) return null;
+      const suivant = localiser(voisin);
+      if (!suivant) return null;
+      cur = suivant;
+    }
+    for (const c of chaine) infos.set(c, base);
+    return base;
+  };
+
+  const profondeur = (item: any): number => {
+    let n = 0;
+    let cur = item;
+    for (;;) {
+      const info = infoDe(cur);
+      if (!info || info === 'gc' || !info.pere) return n;
+      n += 1;
+      if (n > PROFONDEUR_MAX) return n;
+      cur = info.pere;
+    }
+  };
+
+  const verifierAttribut = (nomNoeud: string, cle: string, contenu: any): boolean => {
+    const regles = ATTRIBUTS[nomNoeud];
+    if (!regles || !Object.prototype.hasOwnProperty.call(regles, cle)) return false;
+    if (!Array.isArray(contenu.arr) || contenu.arr.length !== 1) return false;
+    return regles[cle](contenu.arr[0]);
+  };
+
+  for (const s of structs) {
+    if (!(s instanceof Y.Item)) continue;
+    const contenu: any = s.content;
+    if (contenu instanceof Y.ContentDeleted) continue;
+
+    const info = infoDe(s);
+    if (info === 'gc') continue;
+    if (!info) return { ok: false, raison: 'parent introuvable' };
+
+    if (profondeur(s) > PROFONDEUR_MAX) return { ok: false, raison: 'profondeur' };
+
+    if (info.pere === null) {
+      const racine = info.racine;
+      if (racine === 'meta') {
+        if (!(contenu instanceof Y.ContentAny) || info.sub === null || !CLES_META.has(info.sub)) {
+          return { ok: false, raison: 'meta' };
+        }
+        const arr = contenu.arr;
+        if (!Array.isArray(arr) || arr.length !== 1 || !VALEURS_META[info.sub](arr[0])) {
+          return { ok: false, raison: 'meta' };
+        }
+        continue;
+      }
+      if (racine === null || !RACINES.has(racine)) return { ok: false, raison: 'racine' };
+      if (info.sub !== null) return { ok: false, raison: 'racine' };
+    }
+
+    const parentType: any = info.pere ? (info.pere.content instanceof Y.ContentType ? info.pere.content.type : null) : null;
+    if (info.pere && !(parentType instanceof Y.XmlElement) && !(parentType instanceof Y.XmlText)) {
+      return { ok: false, raison: 'parent' };
+    }
+
+    if (parentType instanceof Y.XmlText) {
+      if (info.sub !== null) return { ok: false, raison: 'attribut' };
+      if (contenu instanceof Y.ContentString) continue;
+      if (contenu instanceof Y.ContentFormat) {
+        const cle = (contenu as any).key;
+        const valeur = (contenu as any).value;
+        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia';
+        if (!connue || !valeurMarqueValide(cle, valeur)) return { ok: false, raison: 'marque' };
+        continue;
+      }
+      return { ok: false, raison: 'contenu' };
+    }
+
+    if (info.sub !== null) {
+      if (!(contenu instanceof Y.ContentAny)) return { ok: false, raison: 'attribut' };
+      if (!(parentType instanceof Y.XmlElement)) return { ok: false, raison: 'attribut' };
+      if (!verifierAttribut(parentType.nodeName, info.sub, contenu)) return { ok: false, raison: 'attribut' };
+      continue;
+    }
+
+    if (!(contenu instanceof Y.ContentType)) return { ok: false, raison: 'contenu' };
+    const type: any = contenu.type;
+    if (type instanceof Y.XmlElement) {
+      if (!NOEUDS.has(type.nodeName)) return { ok: false, raison: 'noeud' };
+    } else if (type instanceof Y.XmlText) {
+      if (!info.pere) return { ok: false, raison: 'noeud' };
+    } else {
+      return { ok: false, raison: 'type' };
+    }
+  }
+
+  return { ok: true };
+}

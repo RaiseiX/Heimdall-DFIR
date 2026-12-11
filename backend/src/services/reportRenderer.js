@@ -14,14 +14,12 @@ const { integrityLabel, integritySummary, formatUtcDateTime } = require('./repor
 // created with `bufferPages: true` so the chrome pass can number every page.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const PW = 595.28, PH = 841.89;
-const MX = 48;                         // content side margin
-const CW = PW - MX * 2;                // content width (~499)
-const TOP = 84;                        // content top (below header)
-const BOTTOM = 798;                    // content bottom (above footer)
-
-const INK = '#16181D', SUB = '#5B6470', FAINT = '#9AA3AF', HAIR = '#E5E8EC';
-const PANEL = '#F6F7F9', PAPER = '#FFFFFF', COVER = '#14151A', COVER2 = '#1E2027';
+const {
+  PW, PH, MX, CW, TOP, BOTTOM,
+  INK, SUB, FAINT, HAIR, PANEL, PAPER, COVER, COVER2,
+  F, FB, FI, FM, FMB, ensure,
+} = require('./reportPdfTheme');
+const { rendreBlocs, STYLE_BLOCS, PAGES_MAX } = require('./reportRichRenderer');
 
 const SEV = {
   CRITIQUE: '#D7263D', 'ÉLEVÉ': '#E8730C', MOYEN: '#C99A06', FAIBLE: '#2E9E5B',
@@ -29,17 +27,11 @@ const SEV = {
 };
 const sevColor = (k) => SEV[k] || SEV[String(k || '').toLowerCase()] || '#6B7280';
 
-const F = 'Helvetica', FB = 'Helvetica-Bold', FI = 'Helvetica-Oblique', FM = 'Courier', FMB = 'Courier-Bold';
-
 const fmtDate = (d) => { try { return new Date(d).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }); } catch { return '—'; } };
 const fmtDay = (d) => { try { return new Date(d).toLocaleDateString('fr-FR', { dateStyle: 'long' }); } catch { return '—'; } };
 const short = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 // ── Low-level helpers ────────────────────────────────────────────────────────
-
-function ensure(doc, h) {
-  if (doc.y + h > BOTTOM) { doc.addPage(); doc.y = TOP; }
-}
 
 function chip(doc, x, y, text, color, { fill = true } = {}) {
   doc.font(FB).fontSize(7.5);
@@ -85,10 +77,32 @@ function para(doc, text, { color = SUB, size = 9.5, x = MX, width = CW, gap = 6 
 const MODELE_IA_SUR = /^[A-Za-z0-9._:-]{1,80}$/;
 
 function avertissementIa(doc, d) {
-  if (!d.aiNarrative || (d.narrativeOrigine && d.narrativeOrigine !== 'ia')) return;
+  const iaEnAttente = Boolean(d.iaNonValidee) && Object.values(d.iaNonValidee).some(Boolean);
+  if (!iaEnAttente && (!d.aiNarrative || (d.narrativeOrigine && d.narrativeOrigine !== 'ia'))) return;
   const modele = typeof d.narrativeModel === 'string' && MODELE_IA_SUR.test(d.narrativeModel) ? d.narrativeModel : null;
   const texte = `Ce texte a été généré par une IA${modele ? ` (modèle : ${modele})` : ''}. Il peut contenir des erreurs ou des hallucinations et doit être vérifié par l’analyste avant toute utilisation.`;
   para(doc, texte, { color: SUB, size: 8, gap: 8 });
+}
+
+const NOTE_IA = "Passage proposé par une IA, non validé par l'analyste.";
+
+function blocsDe(d, cle) {
+  const b = d.blocs && d.blocs[cle];
+  return Array.isArray(b) && b.length ? b : null;
+}
+
+function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14 } = {}) {
+  const nonValide = !!(d.iaNonValidee && d.iaNonValidee[cle]);
+  ensure(doc, 40);
+  const ly = doc.y;
+  doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
+  doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
+  doc.y = ly + 15;
+  const style = { ...STYLE_BLOCS, budget: d.budgetPages };
+  if (nonValide) style.iaItalique = true;
+  rendreBlocs(doc, blocs, style);
+  if (nonValide) para(doc, NOTE_IA, { color: SUB, size: 8, gap: 6 });
+  doc.y += gap;
 }
 
 // AI / highlight callout box.
@@ -290,7 +304,12 @@ function drawExecutive(doc, d, A) {
   }
 
   // AI executive summary (the rest of the AI narrative lives in the dedicated "Analyse IA" section)
-  if (d.aiNarrative?.executive_summary) {
+  if (d.blocs) {
+    if (blocsDe(d, 'executive_summary')) {
+      blocEtiquette(doc, d, 'executive_summary', libellesNarratif(d.narrativeOrigine).synthese, d.blocs.executive_summary, A);
+      avertissementIa(doc, d);
+    }
+  } else if (d.aiNarrative?.executive_summary) {
     callout(doc, libellesNarratif(d.narrativeOrigine).synthese, d.aiNarrative.executive_summary, A);
     avertissementIa(doc, d);
   }
@@ -519,6 +538,23 @@ function drawEvidence(doc, d, num, A) {
 
 function drawAiAnalysis(doc, d, num, A) {
   const ai = d.aiNarrative;
+  if (d.blocs) {
+    const blocParts = [
+      ['Découvertes principales', 'key_findings'],
+      ['Analyse des indicateurs (IOC)', 'ioc_analysis'],
+      ["Techniques & chaîne d'attaque (ATT&CK)", 'mitre_analysis'],
+      ['Déroulé chronologique', 'timeline_narrative'],
+    ].filter(([, cle]) => blocsDe(d, cle));
+    if (!blocParts.length) return false;
+    doc.addPage(); doc.y = TOP;
+    const lib = libellesNarratif(d.narrativeOrigine);
+    sectionTitle(doc, num, lib.titre, A);
+    para(doc, lib.intro, { color: FAINT, size: 8.5 });
+    avertissementIa(doc, d);
+    doc.y += 6;
+    for (const [label, cle] of blocParts) blocEtiquette(doc, d, cle, label, d.blocs[cle], A);
+    return true;
+  }
   if (!ai) return false;
   const parts = [
     ['Découvertes principales', ai.key_findings],
@@ -548,6 +584,13 @@ function drawAiAnalysis(doc, d, num, A) {
 // ── Analyst free-text notes (explicit — never shown by default) ──────────────
 
 function drawNotes(doc, d, num, A) {
+  if (d.blocs) {
+    if (!Array.isArray(d.noteBlocs) || !d.noteBlocs.length) return false;
+    doc.addPage(); doc.y = TOP;
+    sectionTitle(doc, num, "Note de l'analyste", A);
+    blocEtiquette(doc, d, 'analyst_note', "Commentaire de l'analyste", d.noteBlocs, A);
+    return true;
+  }
   const raw = d.analystNotes;
   let items = [];
   if (typeof raw === 'string') { if (raw.trim()) items = [{ title: null, text: raw.trim() }]; }
@@ -750,7 +793,8 @@ function drawSources(doc, d, num, A) {
   return true;
 }
 
-function renderReport(doc, d) {
+function renderReport(doc, donnees) {
+  const d = { ...donnees, budgetPages: { pages: 0, max: donnees.pagesMax || PAGES_MAX, marque: false } };
   const A = (d.accentColor && /^#([0-9a-f]{6})$/i.test(d.accentColor) && d.accentColor.toLowerCase() !== '#00d4ff') ? d.accentColor : '#6E56CF';
   const sec = d.activeSections || new Set();
 
@@ -769,10 +813,11 @@ function renderReport(doc, d) {
   if (sec.has('timeline') && drawTimeline(doc, d, n, A)) n++;
   if (sec.has('evidence') || sec.has('custody')) { if (drawEvidence(doc, d, n, A)) n++; }
 
-  if (d.aiNarrative?.recommendations) {
+  if (d.blocs ? blocsDe(d, 'recommendations') : d.aiNarrative?.recommendations) {
     doc.addPage(); doc.y = TOP;
     sectionTitle(doc, n, 'Recommandations', A);
-    callout(doc, libellesNarratif(d.narrativeOrigine).remediation, d.aiNarrative.recommendations, A);
+    if (d.blocs) blocEtiquette(doc, d, 'recommendations', libellesNarratif(d.narrativeOrigine).remediation, d.blocs.recommendations, A);
+    else callout(doc, libellesNarratif(d.narrativeOrigine).remediation, d.aiNarrative.recommendations, A);
     avertissementIa(doc, d);
     n++;
   }

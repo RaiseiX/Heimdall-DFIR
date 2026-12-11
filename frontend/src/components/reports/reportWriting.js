@@ -1,3 +1,10 @@
+import * as Y from 'yjs';
+import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
+import { FRAGMENT, schemaRapport } from './collab/richTextSchema.js';
+import { texteVersContenu } from './collab/texteVersContenu.js';
+import { lienSur } from '../../utils/safeUrl.js';
+import { extraireSources } from '../../utils/notebookSource.js';
+
 export const SECTIONS_RAPPORT = [
   'executive_summary', 'key_findings', 'ioc_analysis',
   'mitre_analysis', 'timeline_narrative', 'recommendations',
@@ -18,72 +25,150 @@ export function decouperEntrees(markdown) {
   return entrees;
 }
 
-export function separateur(existant) {
-  if (!existant) return '';
-  if (existant.endsWith('\n\n')) return '';
-  return existant.endsWith('\n') ? '\n' : '\n\n';
+const CLES_NARRATIF = [...SECTIONS_RAPPORT, NOTE_ANALYSTE];
+
+function fragmentDe(doc, cle) {
+  return doc.getXmlFragment(FRAGMENT(cle));
 }
 
-export function insererDansSection(doc, cle, texte) {
-  const bloc = String(texte || '').trim();
-  if (!doc || !bloc) return false;
-  const y = doc.getText(cle);
+function texteDe(noeud) {
+  if (noeud instanceof Y.XmlText) {
+    return noeud.toDelta().map((d) => (typeof d.insert === 'string' ? d.insert : '')).join('');
+  }
+  if (noeud instanceof Y.XmlElement) {
+    if (noeud.nodeName === 'hardBreak') return ' ';
+    return noeud.toArray().map(texteDe).join('');
+  }
+  return '';
+}
+
+export function sectionVide(doc, cle) {
+  if (!doc) return true;
+  return fragmentDe(doc, cle).toArray().every((n) => (
+    n instanceof Y.XmlElement && n.nodeName === 'paragraph' && !texteDe(n).trim()
+  ));
+}
+
+function marquerIa(noeud, modele) {
+  if (noeud.type === 'text') {
+    const marks = [...(noeud.marks || []), { type: 'ia', attrs: { modele: modele || null } }];
+    return { ...noeud, marks };
+  }
+  if (!noeud.content) return noeud;
+  return { ...noeud, content: noeud.content.map((n) => marquerIa(n, modele)) };
+}
+
+function avecSource(contenu, source) {
+  const href = source && typeof source.href === 'string' ? lienSur(source.href) : null;
+  if (!href) return contenu;
+  const label = String(source.label || '').trim() || href;
+  const lien = { type: 'text', text: label, marks: [{ type: 'link', attrs: { href } }] };
+  const blocs = [...contenu.content];
+  const dernier = blocs[blocs.length - 1];
+  if (dernier && dernier.type === 'paragraph') {
+    const espace = dernier.content && dernier.content.length ? [{ type: 'text', text: ' ' }] : [];
+    blocs[blocs.length - 1] = { ...dernier, content: [...(dernier.content || []), ...espace, lien] };
+  } else {
+    blocs.push({ type: 'paragraph', content: [lien] });
+  }
+  return { ...contenu, content: blocs };
+}
+
+function remplirFragment(fragment, contenu) {
+  prosemirrorJSONToYXmlFragment(schemaRapport(), contenu, fragment);
+}
+
+export const TYPE_ENTREE = 'application/x-heimdall-entree';
+const TAILLE_MAX_ENTREE = 200000;
+
+function contenuSansSource(texte, source) {
+  const reste = texte
+    .replace(source.texte, '')
+    .replace(/^[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return reste || null;
+}
+
+export function preparerEntree(texte) {
+  const brut = String(texte || '');
+  const premiere = extraireSources(brut)[0];
+  const reste = premiere ? contenuSansSource(brut, premiere) : null;
+  if (!reste) return { texte: brut, source: undefined };
+  return { texte: reste, source: { href: premiere.chemin, label: premiere.libelle } };
+}
+
+export function contenuInsertion(texte, source) {
+  const brut = String(texte || '').trim();
+  if (!brut) return null;
+  return avecSource(texteVersContenu(brut), source);
+}
+
+export function lireEntreeDeposee(transfert) {
+  if (!transfert || typeof transfert.getData !== 'function') return null;
+  try {
+    const brut = transfert.getData(TYPE_ENTREE);
+    if (typeof brut !== 'string' || !brut || brut.length > TAILLE_MAX_ENTREE) return null;
+    const donnees = JSON.parse(brut);
+    if (!donnees || typeof donnees.texte !== 'string' || !donnees.texte.trim()) return null;
+    return { texte: donnees.texte };
+  } catch {
+    return null;
+  }
+}
+
+export function insererDansSection(doc, cle, texte, source) {
+  const brut = String(texte || '').trim();
+  if (!doc || !brut) return false;
+  const contenu = avecSource(texteVersContenu(brut), source);
+  const brouillon = new Y.Doc();
+  const temporaire = brouillon.getXmlFragment('tmp');
+  remplirFragment(temporaire, contenu);
+  const nouveaux = temporaire.toArray().map((n) => n.clone());
   doc.transact(() => {
-    y.insert(y.length, separateur(y.toString()) + bloc);
+    const fragment = fragmentDe(doc, cle);
+    if (fragment.length && sectionVide(doc, cle)) fragment.delete(0, fragment.length);
+    fragment.insert(fragment.length, nouveaux);
   });
+  brouillon.destroy();
   return true;
 }
 
-export function preRemplir(doc, narratif, { forcer = [] } = {}) {
+export function preRemplir(doc, narratif, { forcer = [], modele = null } = {}) {
   const remplies = [];
-  const conservees = [];
-  if (!doc || !narratif) return { remplies, conservees };
+  const conflits = [];
+  if (!doc || !narratif) return { remplies, conflits };
   doc.transact(() => {
-    for (const cle of SECTIONS_RAPPORT) {
+    for (const cle of CLES_NARRATIF) {
       const propose = String(narratif[cle] || '').trim();
       if (!propose) continue;
-      const y = doc.getText(cle);
-      const actuel = y.toString();
-      if (actuel === propose) continue;
-      if (actuel.trim() && !forcer.includes(cle)) { conservees.push(cle); continue; }
-      y.delete(0, y.length);
-      y.insert(0, propose);
+      if (!sectionVide(doc, cle) && !forcer.includes(cle)) { conflits.push(cle); continue; }
+      const contenu = texteVersContenu(propose);
+      const marque = { ...contenu, content: contenu.content.map((n) => marquerIa(n, modele)) };
+      remplirFragment(fragmentDe(doc, cle), marque);
       remplies.push(cle);
     }
-    if (remplies.length) doc.getMap('meta').set('ia_utilisee', true);
+    if (remplies.length) {
+      const meta = doc.getMap('meta');
+      meta.set('ia_utilisee', true);
+      if (modele) meta.set('ia_modele', modele);
+    }
   });
-  return { remplies, conservees };
+  return { remplies, conflits };
 }
 
-export function narratifDuDoc(doc) {
-  if (!doc) return null;
-  const narratif = {};
-  let present = false;
-  for (const cle of SECTIONS_RAPPORT) {
-    const texte = doc.getText(cle).toString();
-    narratif[cle] = texte;
-    if (texte.trim()) present = true;
+export function validerIa(editor, { toutLaSection = false } = {}) {
+  if (!editor) return false;
+  if (toutLaSection) {
+    const { from, to } = editor.state.selection;
+    return editor.chain().selectAll().unsetMark('ia').setTextSelection({ from, to }).run();
   }
-  return present ? narratif : null;
+  return editor.chain().unsetMark('ia').run();
 }
 
-export function iaUtilisee(doc) {
-  return Boolean(doc && doc.getMap('meta').get('ia_utilisee') === true);
-}
-
-export function noteAnalyste(doc) {
-  return doc ? doc.getText(NOTE_ANALYSTE).toString().trim() : '';
-}
-
-export function optionsDeGeneration(doc, { aiEnabled, templateId, sections }) {
+export function optionsDeGeneration({ aiEnabled, templateId, sections }) {
   const opts = templateId ? { templateId } : { sections };
-  const note = noteAnalyste(doc);
-  if (note) opts.notes = note;
-  opts.use_ai = aiEnabled;
-  const narratif = narratifDuDoc(doc);
-  if (narratif) {
-    opts.ai_narrative = narratif;
-    opts.narrative_ai_assisted = iaUtilisee(doc);
-  }
+  opts.use_ai = !!aiEnabled;
+  opts.use_draft = true;
   return opts;
 }

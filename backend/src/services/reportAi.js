@@ -5,7 +5,7 @@
 // one-shot generation path. Uses the same working LLM backend as the chat/copilot
 // (provider bound to the case), not the legacy AI_ENABLED/AI_BACKEND_URL path.
 
-const FIELDS = ['executive_summary', 'key_findings', 'ioc_analysis', 'mitre_analysis', 'timeline_narrative', 'recommendations'];
+const { SECTIONS_NARRATIF: FIELDS } = require('./reportDraftMigration');
 
 const CARNET_MAX = 20000;
 const NARRATIF_MAX = 4000;

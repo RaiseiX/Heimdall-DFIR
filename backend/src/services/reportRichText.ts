@@ -1,0 +1,502 @@
+import * as Y from 'yjs';
+
+export type Span = {
+  text: string;
+  bold?: true;
+  italic?: true;
+  underline?: true;
+  strike?: true;
+  code?: true;
+  link?: string;
+  ia?: string;
+};
+
+export type Bloc =
+  | { type: 'paragraph'; spans: Span[] }
+  | { type: 'heading'; level: 1 | 2 | 3; spans: Span[] }
+  | { type: 'bulletList' | 'orderedList'; items: Bloc[][] }
+  | { type: 'taskList'; items: { checked: boolean; blocs: Bloc[] }[] }
+  | { type: 'blockquote'; blocs: Bloc[] }
+  | { type: 'codeBlock'; text: string }
+  | { type: 'table'; rows: { header: boolean; cells: Span[][] }[]; tronque?: true }
+  | { type: 'tronque' };
+
+const PROFONDEUR_MAX = 8;
+const BLOCS_MAX = 2000;
+const COLONNES_MAX = 8;
+const LIGNES_MAX = 500;
+const CARACTERES_MAX = 20000;
+const MODELE_MAX = 64;
+const MARQUES = ['bold', 'italic', 'underline', 'strike', 'code'] as const;
+
+const INVISIBLES_RE = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
+const INVISIBLES_CODE_RE = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
+const INTERDITS_RE = new RegExp('[\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u180e\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u2064\\u3000\\ufeff]');
+const ABSOLU_RE = /^https?:\/\/[^/\\]/i;
+
+export function FRAGMENT(cle: string): string {
+  return 'riche:' + cle;
+}
+
+export function lienAutorise(href: string): boolean {
+  if (typeof href !== 'string' || !href || INTERDITS_RE.test(href)) return false;
+  if (ABSOLU_RE.test(href)) {
+    try {
+      const u = new URL(href);
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+  if (href[0] === '/' && href[1] !== '/' && href[1] !== '\\') {
+    try {
+      const base = 'http://heimdall.invalid';
+      const u = new URL(href, base);
+      if (u.origin !== base) return false;
+      const chemin = u.pathname + u.search + u.hash;
+      return chemin[0] === '/' && chemin[1] !== '/' && chemin[1] !== '\\';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+const LIEN_RE = /\[([^\]\n]*)\]\(([^)\s]+)\)/g;
+
+function spansDepuisTexte(texte: string): Span[] {
+  const spans: Span[] = [];
+  const ajouter = (t: string, extra: Partial<Span> = {}) => {
+    if (!t) return;
+    const dernier = spans[spans.length - 1];
+    if (!extra.link && dernier && !dernier.link) dernier.text += t;
+    else spans.push({ text: t, ...extra });
+  };
+  let curseur = 0;
+  LIEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = LIEN_RE.exec(texte)) !== null) {
+    if (!lienAutorise(m[2]) || !m[1]) continue;
+    ajouter(texte.slice(curseur, m.index));
+    ajouter(m[1], { link: m[2] });
+    curseur = m.index + m[0].length;
+  }
+  ajouter(texte.slice(curseur));
+  return spans;
+}
+
+function spansDepuisLignes(lignes: string[]): Span[] {
+  const spans: Span[] = [];
+  lignes.forEach((ligne, i) => {
+    if (i > 0) spans.push({ text: '\n' });
+    spans.push(...spansDepuisTexte(ligne));
+  });
+  return spans;
+}
+
+const TITRE_RE = /^(#{1,3}) +(.*)$/;
+const PUCE_RE = /^[-*] +(.*)$/;
+const NUM_RE = /^\d+[.)] +(.*)$/;
+const CITATION_RE = /^> ?(.*)$/;
+const CLOTURE_RE = /^```/;
+
+function debutDeBloc(ligne: string): boolean {
+  return CLOTURE_RE.test(ligne) || TITRE_RE.test(ligne) || PUCE_RE.test(ligne) || NUM_RE.test(ligne) || CITATION_RE.test(ligne);
+}
+
+export function texteVersBlocs(texte: string): Bloc[] {
+  const lignes = String(texte ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const blocs: Bloc[] = [];
+  let i = 0;
+  while (i < lignes.length) {
+    const ligne = lignes[i];
+    if (!ligne.trim()) {
+      i += 1;
+      continue;
+    }
+    if (CLOTURE_RE.test(ligne)) {
+      const corps: string[] = [];
+      i += 1;
+      while (i < lignes.length && !CLOTURE_RE.test(lignes[i])) {
+        corps.push(lignes[i]);
+        i += 1;
+      }
+      i += 1;
+      blocs.push({ type: 'codeBlock', text: corps.join('\n') });
+      continue;
+    }
+    const titre = TITRE_RE.exec(ligne);
+    if (titre) {
+      blocs.push({ type: 'heading', level: titre[1].length as 1 | 2 | 3, spans: spansDepuisTexte(titre[2]) });
+      i += 1;
+      continue;
+    }
+    const puce = PUCE_RE.exec(ligne);
+    const num = NUM_RE.exec(ligne);
+    if (puce || num) {
+      const motif = puce ? PUCE_RE : NUM_RE;
+      const items: Bloc[][] = [];
+      while (i < lignes.length) {
+        const mm = motif.exec(lignes[i]);
+        if (!mm) break;
+        items.push([{ type: 'paragraph', spans: spansDepuisTexte(mm[1]) }]);
+        i += 1;
+      }
+      blocs.push({ type: puce ? 'bulletList' : 'orderedList', items });
+      continue;
+    }
+    if (CITATION_RE.test(ligne)) {
+      const interieur: string[] = [];
+      while (i < lignes.length) {
+        const mm = CITATION_RE.exec(lignes[i]);
+        if (!mm) break;
+        interieur.push(mm[1]);
+        i += 1;
+      }
+      blocs.push({ type: 'blockquote', blocs: texteVersBlocs(interieur.join('\n')) });
+      continue;
+    }
+    const para: string[] = [];
+    while (i < lignes.length && lignes[i].trim() && (para.length === 0 || !debutDeBloc(lignes[i]))) {
+      para.push(lignes[i]);
+      i += 1;
+    }
+    blocs.push({ type: 'paragraph', spans: spansDepuisLignes(para) });
+  }
+  return blocs;
+}
+
+type Parent = Y.XmlFragment | Y.XmlElement;
+
+function ajouterElement(parent: Parent, nom: string, attributs?: Record<string, string | number | boolean>): Y.XmlElement {
+  const el = new Y.XmlElement(nom);
+  parent.insert(parent.length, [el]);
+  if (attributs) for (const [k, v] of Object.entries(attributs)) (el as Y.XmlElement<any>).setAttribute(k, v);
+  return el;
+}
+
+function formatSpan(span: Span): Record<string, unknown> {
+  const attrs: Record<string, unknown> = {};
+  for (const marque of MARQUES) if (span[marque]) attrs[marque] = {};
+  if (typeof span.link === 'string' && lienAutorise(span.link)) attrs.link = { href: span.link };
+  if (typeof span.ia === 'string') attrs.ia = { modele: span.ia };
+  return attrs;
+}
+
+function ecrireSpans(parent: Y.XmlElement, spans: Span[]): void {
+  for (const span of spans) {
+    const morceaux = String(span.text ?? '').split('\n');
+    morceaux.forEach((morceau, index) => {
+      if (index > 0) ajouterElement(parent, 'hardBreak');
+      if (!morceau) return;
+      const t = new Y.XmlText();
+      parent.insert(parent.length, [t]);
+      t.insert(0, morceau, formatSpan(span));
+    });
+  }
+}
+
+function ecrireListe(parent: Parent, blocs: Bloc[][], nom: string): void {
+  for (const bloc of blocs) {
+    const item = ajouterElement(parent, nom);
+    ecrireBlocsDans(item, bloc);
+  }
+}
+
+function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
+  for (const b of blocs) {
+    switch (b.type) {
+      case 'paragraph':
+        ecrireSpans(ajouterElement(parent, 'paragraph'), b.spans);
+        break;
+      case 'heading':
+        ecrireSpans(ajouterElement(parent, 'heading', { level: b.level }), b.spans);
+        break;
+      case 'bulletList':
+      case 'orderedList':
+        ecrireListe(ajouterElement(parent, b.type), b.items, 'listItem');
+        break;
+      case 'taskList': {
+        const liste = ajouterElement(parent, 'taskList');
+        for (const it of b.items) {
+          const item = ajouterElement(liste, 'taskItem', { checked: it.checked });
+          ecrireBlocsDans(item, it.blocs);
+        }
+        break;
+      }
+      case 'blockquote':
+        ecrireBlocsDans(ajouterElement(parent, 'blockquote'), b.blocs);
+        break;
+      case 'codeBlock': {
+        const code = ajouterElement(parent, 'codeBlock');
+        if (b.text) {
+          const t = new Y.XmlText();
+          code.insert(0, [t]);
+          t.insert(0, b.text);
+        }
+        break;
+      }
+      case 'table': {
+        const table = ajouterElement(parent, 'table');
+        for (const row of b.rows) {
+          const tr = ajouterElement(table, 'tableRow');
+          for (const cell of row.cells) {
+            const td = ajouterElement(tr, row.header ? 'tableHeader' : 'tableCell');
+            ecrireSpans(ajouterElement(td, 'paragraph'), cell);
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
+export function ecrireBlocs(fragment: Y.XmlFragment, blocs: Bloc[]): void {
+  const faire = () => {
+    if (fragment.length > 0) fragment.delete(0, fragment.length);
+    ecrireBlocsDans(fragment, blocs);
+  };
+  if (fragment.doc) fragment.doc.transact(faire);
+  else faire();
+}
+
+type Etat = { blocs: number; caracteres: number; tronque: boolean };
+
+function prendre(etat: Etat, texte: string): string {
+  if (etat.tronque) return '';
+  const reste = CARACTERES_MAX - etat.caracteres;
+  if (texte.length > reste) {
+    etat.tronque = true;
+    etat.caracteres = CARACTERES_MAX;
+    return texte.slice(0, Math.max(0, reste));
+  }
+  etat.caracteres += texte.length;
+  return texte;
+}
+
+function compter(etat: Etat): boolean {
+  if (etat.blocs >= BLOCS_MAX) {
+    etat.tronque = true;
+    return false;
+  }
+  etat.blocs += 1;
+  return true;
+}
+
+function attributsDe(noeud: Y.XmlElement): Record<string, unknown> {
+  try {
+    return noeud.getAttributes() as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function marquesDe(attributs: Record<string, any> | undefined): Omit<Span, 'text'> {
+  const marques: Omit<Span, 'text'> = {};
+  if (!attributs || typeof attributs !== 'object') return marques;
+  for (const marque of MARQUES) if (attributs[marque] !== undefined && attributs[marque] !== null) marques[marque] = true;
+  const href = attributs.link && typeof attributs.link === 'object' ? attributs.link.href : undefined;
+  if (typeof href === 'string' && lienAutorise(href)) marques.link = href;
+  if (attributs.ia !== undefined && attributs.ia !== null) {
+    const modele = typeof attributs.ia === 'object' ? attributs.ia.modele : undefined;
+    marques.ia = typeof modele === 'string' ? modele.replace(INVISIBLES_RE, '').slice(0, MODELE_MAX) : '';
+  }
+  return marques;
+}
+
+function lireSpans(noeud: Y.XmlElement, etat: Etat): Span[] {
+  const spans: Span[] = [];
+  for (const enfant of noeud.toArray()) {
+    if (etat.tronque) break;
+    if (enfant instanceof Y.XmlText) {
+      for (const op of enfant.toDelta() as { insert?: unknown; attributes?: Record<string, unknown> }[]) {
+        if (typeof op.insert !== 'string') continue;
+        const propre = prendre(etat, op.insert.replace(INVISIBLES_RE, ''));
+        if (propre) spans.push({ text: propre, ...marquesDe(op.attributes) });
+        if (etat.tronque) break;
+      }
+    } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'hardBreak') {
+      const saut = prendre(etat, '\n');
+      if (saut) spans.push({ text: saut });
+    }
+  }
+  return spans;
+}
+
+function texteBrut(noeud: Y.XmlElement): string {
+  let texte = '';
+  for (const enfant of noeud.toArray()) {
+    if (enfant instanceof Y.XmlText) {
+      for (const op of enfant.toDelta() as { insert?: unknown }[]) {
+        if (typeof op.insert === 'string') texte += op.insert;
+      }
+    }
+  }
+  return texte.replace(INVISIBLES_CODE_RE, '');
+}
+
+function lireEnfants(parent: Parent, profondeur: number, etat: Etat): Bloc[] {
+  const blocs: Bloc[] = [];
+  if (profondeur > PROFONDEUR_MAX) return blocs;
+  for (const enfant of parent.toArray()) {
+    if (etat.tronque) break;
+    if (!(enfant instanceof Y.XmlElement)) continue;
+    const bloc = lireBloc(enfant, profondeur, etat);
+    if (!bloc) continue;
+    if (etat.blocs >= BLOCS_MAX && !etat.tronque) {
+      etat.tronque = true;
+      break;
+    }
+    etat.blocs += 1;
+    blocs.push(bloc);
+  }
+  return blocs;
+}
+
+function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | null {
+  switch (noeud.nodeName) {
+    case 'paragraph':
+      return { type: 'paragraph', spans: lireSpans(noeud, etat) };
+    case 'heading': {
+      const niveau = Number(attributsDe(noeud).level);
+      const level = (niveau === 1 || niveau === 2 || niveau === 3 ? niveau : 1) as 1 | 2 | 3;
+      return { type: 'heading', level, spans: lireSpans(noeud, etat) };
+    }
+    case 'bulletList':
+    case 'orderedList': {
+      const items: Bloc[][] = [];
+      for (const it of noeud.toArray()) {
+        if (etat.tronque) break;
+        if (it instanceof Y.XmlElement && it.nodeName === 'listItem') {
+          if (!compter(etat)) break;
+          items.push(lireEnfants(it, profondeur + 1, etat));
+        }
+      }
+      return { type: noeud.nodeName, items };
+    }
+    case 'taskList': {
+      const items: { checked: boolean; blocs: Bloc[] }[] = [];
+      for (const it of noeud.toArray()) {
+        if (etat.tronque) break;
+        if (it instanceof Y.XmlElement && it.nodeName === 'taskItem') {
+          if (!compter(etat)) break;
+          const coche = attributsDe(it).checked;
+          items.push({ checked: coche === true || coche === 'true', blocs: lireEnfants(it, profondeur + 1, etat) });
+        }
+      }
+      return { type: 'taskList', items };
+    }
+    case 'blockquote':
+      return { type: 'blockquote', blocs: lireEnfants(noeud, profondeur + 1, etat) };
+    case 'codeBlock':
+      return { type: 'codeBlock', text: prendre(etat, texteBrut(noeud)) };
+    case 'table': {
+      const rows: { header: boolean; cells: Span[][] }[] = [];
+      let lignesTronquees = false;
+      for (const tr of noeud.toArray()) {
+        if (etat.tronque) break;
+        if (!(tr instanceof Y.XmlElement) || tr.nodeName !== 'tableRow') continue;
+        if (rows.length >= LIGNES_MAX) {
+          lignesTronquees = true;
+          break;
+        }
+        if (!compter(etat)) break;
+        const cells: Span[][] = [];
+        let header = false;
+        for (const td of tr.toArray()) {
+          if (etat.tronque || cells.length >= COLONNES_MAX) break;
+          if (!(td instanceof Y.XmlElement) || (td.nodeName !== 'tableCell' && td.nodeName !== 'tableHeader')) continue;
+          if (td.nodeName === 'tableHeader') header = true;
+          const spans: Span[] = [];
+          for (const p of td.toArray()) {
+            if (!(p instanceof Y.XmlElement) || p.nodeName !== 'paragraph') continue;
+            if (spans.length > 0) {
+              const saut = prendre(etat, '\n');
+              if (saut) spans.push({ text: saut });
+            }
+            spans.push(...lireSpans(p, etat));
+          }
+          cells.push(spans);
+        }
+        rows.push({ header, cells });
+      }
+      return lignesTronquees ? { type: 'table', rows, tronque: true } : { type: 'table', rows };
+    }
+    default:
+      return null;
+  }
+}
+
+export function lireBlocs(fragment: Y.XmlFragment): Bloc[] {
+  const etat: Etat = { blocs: 0, caracteres: 0, tronque: false };
+  const blocs = lireEnfants(fragment, 1, etat);
+  if (etat.tronque) blocs.push({ type: 'tronque' });
+  return blocs;
+}
+
+function texteSpans(spans: Span[]): string {
+  return spans.map((s) => (s.link ? `[${s.text}](${s.link})` : s.text)).join('');
+}
+
+function prefixer(texte: string, premier: string, suite: string): string {
+  return texte
+    .split('\n')
+    .map((l, i) => (i === 0 ? premier : suite) + l)
+    .join('\n');
+}
+
+function texteBloc(b: Bloc): string {
+  switch (b.type) {
+    case 'paragraph':
+      return texteSpans(b.spans);
+    case 'heading':
+      return '#'.repeat(b.level) + ' ' + texteSpans(b.spans);
+    case 'bulletList':
+      return b.items.map((it) => prefixer(blocsVersTexte(it), '- ', '  ')).join('\n');
+    case 'orderedList':
+      return b.items.map((it, i) => prefixer(blocsVersTexte(it), `${i + 1}. `, '   ')).join('\n');
+    case 'taskList':
+      return b.items.map((it) => prefixer(blocsVersTexte(it.blocs), it.checked ? '- [x] ' : '- [ ] ', '  ')).join('\n');
+    case 'blockquote':
+      return prefixer(blocsVersTexte(b.blocs), '> ', '> ');
+    case 'codeBlock':
+      return '```\n' + b.text + '\n```';
+    case 'table':
+      return b.rows.map((r) => '| ' + r.cells.map((c) => texteSpans(c).replace(/\n/g, ' ')).join(' | ') + ' |').concat(b.tronque ? ['[texte tronqué]'] : []).join('\n');
+    case 'tronque':
+      return '[texte tronqué]';
+    default:
+      return '';
+  }
+}
+
+export function blocsVersTexte(blocs: Bloc[]): string {
+  return blocs.map(texteBloc).join('\n\n');
+}
+
+function spansContiennentIa(spans: Span[]): boolean {
+  return spans.some((s) => s.ia !== undefined);
+}
+
+export function contientIa(blocs: Bloc[]): boolean {
+  return blocs.some((b) => {
+    switch (b.type) {
+      case 'paragraph':
+      case 'heading':
+        return spansContiennentIa(b.spans);
+      case 'bulletList':
+      case 'orderedList':
+        return b.items.some(contientIa);
+      case 'taskList':
+        return b.items.some((it) => contientIa(it.blocs));
+      case 'blockquote':
+        return contientIa(b.blocs);
+      case 'table':
+        return b.rows.some((r) => r.cells.some(spansContiennentIa));
+      default:
+        return false;
+    }
+  });
+}

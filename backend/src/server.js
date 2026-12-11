@@ -102,6 +102,7 @@ const io = new IOServer(server, {
   transports: ['polling', 'websocket'],
   pingTimeout: 60000,
   pingInterval: 25000,
+  maxHttpBufferSize: 2e6,
 });
 
 const _redisAdapterOpts = {
