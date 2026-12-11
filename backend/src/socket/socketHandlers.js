@@ -2,6 +2,8 @@ const { verifierSession } = require('../services/sessionGuard');
 const { enregistrer, enregistrerSocket, normaliserCaseId, sallesDuDossier } = require('./sessionEviction');
 const { canAccessCase, objetDansDossier, utilisateursAvecAcces, membresDuDossier } = require('../middleware/caseAccess');
 const reportDocs = require('../services/reportDocRegistry');
+const { createPresenceRegistry } = require('./reportPresence');
+const { brancherRapport } = require('./reportSocket');
 const notebookDocs = require('../services/notebookDocs');
 const { brancherCarnet } = require('./notebookSocket');
 
@@ -41,6 +43,7 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
     }
   });
 
+  const presenceRapport = createPresenceRegistry();
   const presenceMap = new Map();
   const netmapPresenceMap = new Map();
 
@@ -66,7 +69,7 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
 
     // sessionMap: socketId → { caseId, sessionId, startedAt }
     const sessionMap = new Map();
-    const reportSubs = new Set(); // caseIds this socket subscribed to for report collab
+    const rapport = brancherRapport({ socket, pool, registre: reportDocs, presence: presenceRapport, guard, user, logger, retirer: (caseId) => retirerEtNotifier(caseId) });
     const carnet = brancherCarnet({ socket, pool, registre: notebookDocs, guard, user, logger, retirer: (caseId) => retirerEtNotifier(caseId) });
 
     socket.on('case:join', async (payload) => {
@@ -115,7 +118,7 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
       netmapPresenceMap.get(caseId)?.delete(socket.id);
       io.to(`netmap:${caseId}`).emit('networkmap:presence', getNetmapPresence(caseId));
       await closeSession(socket.id, caseId);
-      if (reportSubs.delete(caseId)) reportDocs.releaseDoc(pool, caseId).catch(() => {});
+      rapport.quitter(caseId);
       carnet.quitter(caseId);
     }
 
@@ -131,29 +134,6 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
       if (!caseId || typeof caseId !== 'string') return;
       logger.info('[Presence] Utilisateur quitte', { username: user.username, caseId });
       await quitterDossier(caseId);
-    });
-
-    socket.on('report:join', async (payload) => {
-      const caseId = normaliserCaseId((payload || {}).caseId);
-      if (!(await guard(caseId))) return;
-      let doc;
-      if (reportSubs.has(caseId)) {
-        doc = await reportDocs.getDoc(pool, caseId);          // already subscribed on this socket — resend state only
-      } else {
-        reportSubs.add(caseId);
-        doc = await reportDocs.acquireDoc(pool, caseId);       // first join on this socket — subscribe once
-      }
-      socket.emit('report:state', { caseId, update: reportDocs.encodeState(doc).toString('base64') });
-    });
-
-    socket.on('report:update', async (payload) => {
-      const { update } = payload || {};
-      const caseId = normaliserCaseId((payload || {}).caseId);
-      // Bound the payload (base64 Yjs update); a single section edit is a few KB.
-      if (!caseId || typeof update !== 'string' || update.length > 1_000_000) return;
-      if (!(await guard(caseId))) return;
-      reportDocs.applyRemoteUpdate(pool, caseId, new Uint8Array(Buffer.from(update, 'base64')));
-      socket.to(`case:${caseId}`).emit('report:update', { caseId, update });
     });
 
     socket.on('networkmap:join', async (payload) => {
@@ -393,9 +373,7 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
           io.to(`netmap:${caseId}`).emit('networkmap:presence', getNetmapPresence(caseId));
         }
       }
-      // release every report doc this socket subscribed to
-      for (const cid of reportSubs) { reportDocs.releaseDoc(pool, cid).catch(() => {}); }
-      reportSubs.clear();
+      rapport.fermer();
       carnet.fermer();
     });
 

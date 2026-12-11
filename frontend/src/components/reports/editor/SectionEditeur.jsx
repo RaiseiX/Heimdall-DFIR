@@ -1,0 +1,408 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useEditor, EditorContent } from '@tiptap/react';
+import { ChevronDown } from 'lucide-react';
+import { extensionsRapport, FRAGMENT } from '../collab/richTextSchema';
+import { validerIa, TYPE_ENTREE, lireEntreeDeposee } from '../reportWriting';
+import { creerCurseur, creerSelection } from './curseur';
+import { etatSection, plagesIa } from './etatSection';
+import { validerPlages, retirerPlages } from './retraitIa';
+import PassageIa from './PassageIa';
+import BulleSelection from './BulleSelection';
+import BarreTableau from './BarreTableau';
+import MenuSlash, { idOption } from './MenuSlash';
+import { CommandeSlash } from './commandeSlash';
+import { COMMANDES, filtrerCommandes } from './commandes';
+
+const DELAI_SURVOL_MS = 150;
+const DELAI_MASQUE_MS = 280;
+const RECT_NUL = { top: 0, bottom: 0, left: 0, width: 0 };
+
+function rectDe(editor, from, to) {
+  try {
+    const a = editor.view.coordsAtPos(from);
+    const b = editor.view.coordsAtPos(to);
+    return { top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom), left: a.left, width: Math.max(0, b.right - a.left) };
+  } catch {
+    return RECT_NUL;
+  }
+}
+
+function memeEtat(a, b) {
+  return a.mots === b.mots && a.ia === b.ia;
+}
+
+function memeSlash(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.from === b.from && a.to === b.to && a.requete === b.requete && a.index === b.index
+    && a.rect.top === b.rect.top && a.rect.left === b.rect.left;
+}
+
+function tableDe(editor) {
+  try {
+    const { node } = editor.view.domAtPos(editor.state.selection.from);
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    return el && el.closest ? el.closest('table') : null;
+  } catch {
+    return null;
+  }
+}
+
+function portesEntree(e) {
+  const types = e.dataTransfer && e.dataTransfer.types;
+  return Boolean(types) && Array.prototype.includes.call(types, TYPE_ENTREE);
+}
+
+export default function SectionEditeur({
+  cle, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onDepot,
+}) {
+  const { t } = useTranslation();
+  const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
+  const id = useId();
+  const titreId = `${id}-titre`;
+  const zoneId = `${id}-zone`;
+  const consigneId = `${id}-consigne`;
+  const listeId = `${id}-slash`;
+  const [etat, setEtat] = useState({ mots: 0, ia: 0 });
+  const [cible, setCible] = useState(null);
+  const [bulle, setBulle] = useState(null);
+  const [slash, setSlash] = useState(null);
+  const [tableEl, setTableEl] = useState(null);
+  const [depot, setDepot] = useState(false);
+  const minuteurSurvol = useRef(null);
+  const minuteurMasque = useRef(null);
+  const barreIa = useRef(null);
+  const zoneBulle = useRef(null);
+  const zoneTable = useRef(null);
+  const bulleFermee = useRef(null);
+  const bulleVisible = useRef(false);
+  const rappels = useRef({});
+  const commandes = COMMANDES.map((c) => ({ ...c, libelle: k(c.cle) }));
+  rappels.current = { onFocusSection, onLien, onCarnet, awareness, commandes, onEtat };
+  bulleVisible.current = Boolean(bulle);
+
+  const extensions = useMemo(() => {
+    const liste = extensionsRapport({
+      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne,
+    }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
+    liste.push(CommandeSlash.configure({
+      obtenir: (requete) => filtrerCommandes(rappels.current.commandes, requete),
+      onEtat: (etatSlash) => setSlash((precedent) => (memeSlash(precedent, etatSlash) ? precedent : etatSlash)),
+      executer: (commande, plage, instance) => {
+        commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien });
+      },
+    }));
+    return liste;
+  }, [cle, doc, awareness, consigne]);
+
+  const editor = useEditor({
+    extensions,
+    editable,
+    editorProps: {
+      attributes: {
+        'aria-labelledby': titreId,
+        'aria-describedby': consigneId,
+        'aria-multiline': 'true',
+        'data-section': cle,
+        tabindex: '0',
+      },
+      handleDrop: (view, event) => portesEntree(event),
+      handleKeyDown: (view, event) => {
+        if (event.key === 'Escape' && bulleVisible.current) {
+          const { from, to } = view.state.selection;
+          bulleFermee.current = `${from}:${to}`;
+          setBulle(null);
+          return true;
+        }
+        const mod = event.ctrlKey || event.metaKey;
+        if (mod && !event.altKey && !event.shiftKey && typeof event.key === 'string' && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          if (rappels.current.onLien) rappels.current.onLien(null);
+          return true;
+        }
+        return false;
+      },
+    },
+    onFocus: () => {
+      const { awareness: aw, onFocusSection: surFocus } = rappels.current;
+      if (aw) aw.setLocalStateField('section', cle);
+      if (surFocus) surFocus(cle);
+    },
+  }, [extensions]);
+
+  useEffect(() => {
+    if (!editor) return undefined;
+    onEditor(cle, editor);
+    return () => onEditor(cle, null);
+  }, [editor, cle, onEditor]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.setEditable(Boolean(editable));
+    editor.view.dom.setAttribute('aria-readonly', editable ? 'false' : 'true');
+  }, [editor, editable]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const dom = editor.view.dom;
+    const items = slash ? filtrerCommandes(commandes, slash.requete) : [];
+    if (slash) {
+      dom.setAttribute('aria-controls', listeId);
+      if (items.length) dom.setAttribute('aria-activedescendant', idOption(listeId, Math.min(slash.index, items.length - 1)));
+      else dom.removeAttribute('aria-activedescendant');
+    } else {
+      dom.removeAttribute('aria-controls');
+      dom.removeAttribute('aria-activedescendant');
+    }
+  });
+
+  useEffect(() => { onEtat(cle, etat); }, [cle, etat, onEtat]);
+
+  useEffect(() => {
+    if (!editor) return undefined;
+    const maj = () => {
+      if (editor.isDestroyed) return;
+      const suivant = etatSection(editor);
+      setEtat((precedent) => (memeEtat(precedent, suivant) ? precedent : suivant));
+    };
+    maj();
+    editor.on('transaction', maj);
+    return () => { editor.off('transaction', maj); };
+  }, [editor]);
+
+  useEffect(() => () => {
+    clearTimeout(minuteurSurvol.current);
+    clearTimeout(minuteurMasque.current);
+  }, []);
+
+  const montrer = useCallback((plages, rect, origine) => {
+    clearTimeout(minuteurMasque.current);
+    setCible({ plages, rect, origine });
+  }, []);
+
+  const planifierMasque = useCallback(() => {
+    clearTimeout(minuteurSurvol.current);
+    clearTimeout(minuteurMasque.current);
+    minuteurMasque.current = setTimeout(() => {
+      setCible((c) => (c && c.origine === 'survol' ? null : c));
+    }, DELAI_MASQUE_MS);
+  }, []);
+
+  useEffect(() => {
+    if (!editor) return undefined;
+    const dansBarres = (el) => Boolean(el) && ([barreIa, zoneBulle, zoneTable].some((r) => r.current && r.current.contains(el)) || Boolean(el.closest && el.closest('.fl-redac-menu')));
+    const majTable = () => {
+      if (editor.isDestroyed) return;
+      if (editable && !editor.isFocused) return;
+      const table = editable && editor.isActive('table') ? tableDe(editor) : null;
+      setTableEl((precedent) => (precedent === table ? precedent : table));
+    };
+    const suivre = () => {
+      if (editor.isDestroyed) return;
+      majTable();
+      if (!editable || !editor.isFocused) {
+        setCible((c) => (c && c.origine === 'selection' ? null : c));
+        if (!dansBarres(document.activeElement)) setBulle(null);
+        return;
+      }
+      const { selection } = editor.state;
+      const { from, to, empty } = selection;
+      if (empty) {
+        setBulle(null);
+        bulleFermee.current = null;
+        const plages = plagesIa(editor, from, to);
+        if (plages.length) montrer(plages, rectDe(editor, plages[0].from, plages[plages.length - 1].to), 'selection');
+        else setCible((c) => (c && c.origine === 'selection' ? null : c));
+        return;
+      }
+      setCible((c) => (c && c.origine === 'selection' ? null : c));
+      const marque = `${from}:${to}`;
+      if (bulleFermee.current && bulleFermee.current !== marque) bulleFermee.current = null;
+      const eligible = !selection.node && !selection.$anchorCell && !editor.isActive('codeBlock');
+      if (!eligible || bulleFermee.current === marque) setBulle(null);
+      else setBulle({ rect: rectDe(editor, from, to) });
+    };
+    const surBlur = ({ event }) => {
+      const vers = event && event.relatedTarget;
+      if (dansBarres(vers)) return;
+      setCible((c) => (c && c.origine === 'selection' ? null : c));
+      setBulle(null);
+      setTableEl(null);
+    };
+    editor.on('selectionUpdate', suivre);
+    editor.on('transaction', majTable);
+    editor.on('focus', suivre);
+    editor.on('blur', surBlur);
+    return () => {
+      editor.off('selectionUpdate', suivre);
+      editor.off('transaction', majTable);
+      editor.off('focus', suivre);
+      editor.off('blur', surBlur);
+    };
+  }, [editor, editable, montrer]);
+
+  useEffect(() => {
+    if (!editable) {
+      setCible(null);
+      setBulle(null);
+      setTableEl(null);
+      setSlash(null);
+    }
+  }, [editable]);
+
+  const surSurvol = (e) => {
+    if (!editable || !editor || editor.isDestroyed) return;
+    const passage = e.target.closest ? e.target.closest('.fl-ia-non-validee') : null;
+    if (!passage || !editor.state.selection.empty) return;
+    clearTimeout(minuteurSurvol.current);
+    minuteurSurvol.current = setTimeout(() => {
+      if (!passage.isConnected || editor.isDestroyed) return;
+      const pos = editor.view.posAtDOM(passage, 0);
+      const plages = plagesIa(editor, pos, pos);
+      if (plages.length) montrer(plages, passage.getBoundingClientRect(), 'survol');
+    }, DELAI_SURVOL_MS);
+  };
+
+  const surSortie = (e) => {
+    if (e.target.closest && e.target.closest('.fl-ia-non-validee')) planifierMasque();
+  };
+
+  const valider = () => {
+    if (!cible) return;
+    validerPlages(editor, cible.plages);
+    setCible(null);
+    onMessage({ texte: k('ia_valide') });
+  };
+
+  const retirer = () => {
+    if (!cible) return;
+    const annuler = retirerPlages(editor, cible.plages);
+    setCible(null);
+    onMessage({
+      texte: k('ia_retire'),
+      annuler: () => {
+        annuler();
+        onMessage({ texte: k('ia_retabli') });
+      },
+    });
+  };
+
+  const toutValider = () => {
+    validerIa(editor, { toutLaSection: true });
+    setCible(null);
+    onMessage({ texte: k('ia_section_validee', { section: libelle }) });
+  };
+
+  const validerSelection = () => {
+    const { from, to } = editor.state.selection;
+    validerPlages(editor, plagesIa(editor, from, to));
+    onMessage({ texte: k('ia_valide') });
+  };
+
+  const fermerBulle = (rendre) => {
+    const { from, to } = editor.state.selection;
+    bulleFermee.current = `${from}:${to}`;
+    setBulle(null);
+    if (rendre) editor.view.focus();
+  };
+
+  const fermerTable = () => { editor.view.focus(); };
+
+  const sortieFocusBulle = (e) => {
+    const vers = e.relatedTarget;
+    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers))) return;
+    setBulle(null);
+  };
+
+  const sortieFocusTable = (e) => {
+    const vers = e.relatedTarget;
+    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers) || (vers.closest && vers.closest('.fl-redac-menu')))) return;
+    setTableEl(null);
+  };
+
+  const choixSlash = (commande) => {
+    if (!slash) return;
+    commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien });
+  };
+
+  const survolerDepot = (e) => {
+    if (!editable || !portesEntree(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    setDepot(true);
+  };
+
+  const quitterDepot = (e) => {
+    if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
+    setDepot(false);
+  };
+
+  const deposer = (e) => {
+    if (!editable || !portesEntree(e)) return;
+    e.preventDefault();
+    setDepot(false);
+    const entree = lireEntreeDeposee(e.dataTransfer);
+    if (entree) onDepot(cle, entree);
+  };
+
+  const mots = etat.mots ? k('mots', { count: etat.mots }) : k('vide');
+  const itemsSlash = slash ? filtrerCommandes(commandes, slash.requete) : [];
+
+  return (
+    <section
+      className="fl-redac-section"
+      data-section-bloc={cle}
+      data-depot={depot ? 'true' : undefined}
+      aria-labelledby={titreId}
+      onDragEnter={survolerDepot}
+      onDragOver={survolerDepot}
+      onDragLeave={quitterDepot}
+      onDrop={deposer}
+    >
+      <div className="fl-redac-section-tete">
+        <h3 className="fl-redac-section-titre" id={titreId}>
+          <button
+            type="button"
+            className="fl-redac-section-bascule"
+            aria-expanded={ouvert ? 'true' : 'false'}
+            aria-controls={zoneId}
+            onClick={() => onOuvert(cle, !ouvert)}
+          >
+            <ChevronDown size={16} aria-hidden="true" className={ouvert ? 'fl-redac-chevron' : 'fl-redac-chevron fl-redac-chevron-ferme'} />
+            {libelle}
+          </button>
+        </h3>
+        <span className="fl-redac-section-etat" data-etat-section={cle}>
+          <span>{mots}</span>
+          {etat.ia > 0 && <span className="fl-redac-etat-ia">{k('ia_a_verifier', { n: etat.ia })}</span>}
+        </span>
+        {etat.ia > 0 && editable && (
+          <button type="button" className="fl-redac-action" onClick={toutValider}>{k('tout_valider')}</button>
+        )}
+      </div>
+      <div className="fl-redac-section-corps" id={zoneId} hidden={!ouvert} onMouseOver={surSurvol} onMouseOut={surSortie}>
+        <span className="sr-only" id={consigneId}>{consigne}</span>
+        {doc && editor && <EditorContent editor={editor} />}
+        {cible && editable && (
+          <div ref={barreIa}>
+            <PassageIa rect={cible.rect} onValider={valider} onRetirer={retirer} onEntrer={() => clearTimeout(minuteurMasque.current)} onSortir={planifierMasque} />
+          </div>
+        )}
+        {bulle && editable && editor && (
+          <div ref={zoneBulle} onBlur={sortieFocusBulle}>
+            <BulleSelection editor={editor} rect={bulle.rect} onValider={validerSelection} onLien={onLien} onFermer={fermerBulle} />
+          </div>
+        )}
+        {tableEl && editable && editor && (
+          <div ref={zoneTable} onBlur={sortieFocusTable}>
+            <BarreTableau editor={editor} table={tableEl} onFermer={fermerTable} />
+          </div>
+        )}
+        {slash && editable && (
+          <MenuSlash id={listeId} items={itemsSlash} index={slash.index} rect={slash.rect} onChoisir={choixSlash} />
+        )}
+      </div>
+    </section>
+  );
+}

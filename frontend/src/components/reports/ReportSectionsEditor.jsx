@@ -1,33 +1,272 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { Textarea } from '../ui';
-import { bindTextareaToYText } from './collab/textareaBinding';
-import { SECTIONS_RAPPORT, NOTE_ANALYSTE } from './reportWriting';
+import { SECTIONS_EDITEUR, libelleSection } from './editor/sections';
+import SectionEditeur from './editor/SectionEditeur';
+import BarreOutils from './editor/BarreOutils';
+import BarrePresence, { lireAutres } from './editor/BarrePresence';
+import DialogueLien from './editor/DialogueLien';
+import PlanRapport from './editor/PlanRapport';
+import SelecteurCarnet from './editor/SelecteurCarnet';
+import { prochainePlageIa } from './editor/etatSection';
+import { contenuInsertion, insererDansSection, preparerEntree } from './reportWriting';
 
-function Section({ doc, actif, cle, libelle, placeholder }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!doc || !ref.current) return undefined;
-    return bindTextareaToYText(doc.getText(cle), ref.current);
-  }, [doc, cle]);
-  return (
-    <label className="fl-redac-bloc">
-      <span className="fl-redac-libelle">{libelle}</span>
-      <Textarea ref={ref} data-section={cle} spellCheck={false} rows={4} placeholder={actif ? placeholder : undefined} disabled={!actif} />
-    </label>
-  );
-}
+const DUREE_MESSAGE_MS = 7000;
 
-export default function ReportSectionsEditor({ doc, etat }) {
+export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry }) {
   const { t } = useTranslation();
-  const k = (cle) => t(`casedetail.redaction.${cle}`);
-  const actif = Boolean(doc) && etat === 'synchro';
+  const k = useCallback((cle) => t(`casedetail.redaction.${cle}`), [t]);
+  const ke = useCallback((cle, o) => t(`casedetail.redaction.editeur.${cle}`, o), [t]);
+  const actif = Boolean(doc) && etat === 'synchro' && !obsolete && !blocage;
+  const [editeurs, setEditeurs] = useState({});
+  const [courante, setCourante] = useState(SECTIONS_EDITEUR[0]);
+  const [lien, setLien] = useState(null);
+  const [carnet, setCarnet] = useState(null);
+  const [message, setMessage] = useState(null);
+  const [etats, setEtats] = useState({});
+  const [ouvertes, setOuvertes] = useState({});
+  const [autres, setAutres] = useState(() => lireAutres(awareness));
+  const barreRef = useRef(null);
+  const racineRef = useRef(null);
+  const minuteurMessage = useRef(null);
+  const aFocalise = useRef(false);
+
+  const editeur = editeurs[courante] || null;
+  const editeurRef = useRef(null);
+  editeurRef.current = editeur;
+  const editeursRef = useRef(editeurs);
+  editeursRef.current = editeurs;
+  const etatsRef = useRef(etats);
+  etatsRef.current = etats;
+  const courantRef = useRef(courante);
+  courantRef.current = courante;
+
+  useEffect(() => {
+    setAutres(lireAutres(awareness));
+    if (!awareness) return undefined;
+    const maj = () => setAutres(lireAutres(awareness));
+    awareness.on('update', maj);
+    return () => { awareness.off('update', maj); };
+  }, [awareness]);
+
+  const presences = useMemo(() => {
+    const parSection = {};
+    autres.forEach((m) => {
+      if (!m.section) return;
+      parSection[m.section] = [...(parSection[m.section] || []), m];
+    });
+    return parSection;
+  }, [autres]);
+
+  const majEtat = useCallback((cle, valeur) => {
+    setEtats((prec) => {
+      const avant = prec[cle];
+      if (avant && avant.mots === valeur.mots && avant.ia === valeur.ia) return prec;
+      return { ...prec, [cle]: valeur };
+    });
+  }, []);
+
+  const basculer = useCallback((cle, ouvert) => {
+    setOuvertes((prec) => (prec[cle] === ouvert ? prec : { ...prec, [cle]: ouvert }));
+  }, []);
+
+  const surFocusSection = useCallback((cle) => {
+    aFocalise.current = true;
+    setCourante(cle);
+  }, []);
+
+  const enregistrer = useCallback((cle, instance) => {
+    setEditeurs((prec) => {
+      if (instance) return prec[cle] === instance ? prec : { ...prec, [cle]: instance };
+      if (!(cle in prec)) return prec;
+      const { [cle]: _retire, ...reste } = prec;
+      return reste;
+    });
+  }, []);
+
+  const annoncer = useCallback((m) => {
+    clearTimeout(minuteurMessage.current);
+    setMessage(m);
+    if (m) minuteurMessage.current = setTimeout(() => setMessage(null), DUREE_MESSAGE_MS);
+  }, []);
+
+  useEffect(() => () => clearTimeout(minuteurMessage.current), []);
+
+  const rendreFocus = useCallback(() => {
+    const ed = editeurRef.current;
+    if (ed && !ed.isDestroyed) ed.view.focus();
+  }, []);
+
+  const ouvrirLien = useCallback((ancre) => {
+    const ed = editeurRef.current;
+    if (!ed || ed.isDestroyed) return;
+    const lienActif = ed.isActive('link');
+    const bouton = ancre || (barreRef.current && barreRef.current.querySelector('[data-lien]'));
+    setLien({ ancre: bouton, valeur: lienActif ? (ed.getAttributes('link').href || '') : '', lienActif });
+  }, []);
+
+  const fermerLien = useCallback(() => {
+    setLien(null);
+    rendreFocus();
+  }, [rendreFocus]);
+
+  const poserLien = useCallback((href) => {
+    const ed = editeurRef.current;
+    setLien(null);
+    if (!ed || ed.isDestroyed) return;
+    const chaine = ed.chain();
+    if (ed.isActive('link')) chaine.extendMarkRange('link').setLink({ href }).run();
+    else if (ed.state.selection.empty) chaine.insertContent({ type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }).run();
+    else chaine.setLink({ href }).run();
+    ed.view.focus();
+  }, []);
+
+  const retirerLien = useCallback(() => {
+    const ed = editeurRef.current;
+    setLien(null);
+    if (!ed || ed.isDestroyed) return;
+    ed.chain().extendMarkRange('link').unsetLink().run();
+    ed.view.focus();
+  }, []);
+
+  const ouvrirCarnet = useCallback((ancre) => {
+    if (!editeurRef.current || editeurRef.current.isDestroyed) return;
+    setCarnet({ ancre: ancre || null });
+  }, []);
+
+  const fermerCarnet = useCallback(() => {
+    setCarnet(null);
+    rendreFocus();
+  }, [rendreFocus]);
+
+  const insererEntree = useCallback(({ texte, source }) => {
+    const ed = editeurRef.current;
+    setCarnet(null);
+    if (!ed || ed.isDestroyed) return;
+    const contenu = contenuInsertion(texte, source);
+    if (!contenu) return;
+    ed.view.focus();
+    ed.chain().insertContent(contenu.content).run();
+    annoncer({ texte: ke('selecteur_inseree') });
+  }, [annoncer, ke]);
+
+  const aller = useCallback((cle) => {
+    flushSync(() => basculer(cle, true));
+    const bloc = racineRef.current && racineRef.current.querySelector(`[data-section-bloc="${cle}"]`);
+    if (bloc && bloc.scrollIntoView) {
+      const reduit = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      bloc.scrollIntoView({ block: 'start', behavior: reduit ? 'auto' : 'smooth' });
+    }
+    const ed = editeursRef.current[cle];
+    if (ed && !ed.isDestroyed) ed.view.focus();
+    setCourante(cle);
+    return ed || null;
+  }, [basculer]);
+
+  const prochaineVide = useCallback(() => {
+    const debut = SECTIONS_EDITEUR.indexOf(courantRef.current);
+    for (let i = 1; i <= SECTIONS_EDITEUR.length; i += 1) {
+      const cle = SECTIONS_EDITEUR[(debut + i) % SECTIONS_EDITEUR.length];
+      if (((etatsRef.current[cle] || {}).mots || 0) === 0) {
+        aller(cle);
+        return;
+      }
+    }
+  }, [aller]);
+
+  const prochainIa = useCallback(() => {
+    const debut = SECTIONS_EDITEUR.indexOf(courantRef.current);
+    for (let i = 0; i <= SECTIONS_EDITEUR.length; i += 1) {
+      const cle = SECTIONS_EDITEUR[(debut + i) % SECTIONS_EDITEUR.length];
+      const ed = editeursRef.current[cle];
+      if (!ed || ed.isDestroyed) continue;
+      const apres = i === 0 && aFocalise.current ? ed.state.selection.from : -1;
+      const plage = prochainePlageIa(ed, apres);
+      if (!plage) continue;
+      const cible = aller(cle);
+      if (cible) cible.chain().focus().setTextSelection(Math.min(plage.from + 1, plage.to)).run();
+      return;
+    }
+  }, [aller]);
+
+  const deposer = useCallback((cle, entree) => {
+    const { texte, source } = preparerEntree(entree.texte);
+    const ok = source ? insererDansSection(doc, cle, texte, source) : insererDansSection(doc, cle, texte);
+    basculer(cle, true);
+    annoncer({ texte: ok ? ke('depose', { section: libelleSection(k, cle) }) : k('insertion_impossible') });
+  }, [doc, basculer, annoncer, ke, k]);
+
+  useEffect(() => {
+    const surTouche = (e) => {
+      if (!e.altKey || !actif) return;
+      if (e.key !== 'F10' && e.key !== 'F9') return;
+      const zone = e.key === 'F10'
+        ? barreRef.current
+        : document.querySelector('[data-contextuel="bulle"]') || document.querySelector('[data-contextuel="table"]');
+      const entree = zone && zone.querySelector('button[tabindex="0"]:not(:disabled)');
+      if (!entree) return;
+      e.preventDefault();
+      entree.focus();
+    };
+    document.addEventListener('keydown', surTouche);
+    return () => document.removeEventListener('keydown', surTouche);
+  }, [actif]);
+
+  useEffect(() => {
+    if (!actif) setLien(null);
+  }, [actif]);
+
   return (
-    <div className="fl-redac-liste-sections">
-      {SECTIONS_RAPPORT.map((cle) => (
-        <Section key={cle} doc={doc} actif={actif} cle={cle} libelle={k(`section_${cle}`)} placeholder={k('section_vide')} />
-      ))}
-      <Section doc={doc} actif={actif} cle={NOTE_ANALYSTE} libelle={k('note_analyste')} placeholder={k('note_analyste_ph')} />
+    <div className="fl-redac-editeur" ref={racineRef}>
+      <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
+      <BarreOutils editor={editeur} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onEchap={rendreFocus} barreRef={barreRef} />
+      {lien && createPortal(
+        <DialogueLien
+          valeur={lien.valeur}
+          lienActif={lien.lienActif}
+          ancre={lien.ancre}
+          onValider={poserLien}
+          onAnnuler={fermerLien}
+          onRetirer={retirerLien}
+        />,
+        document.body,
+      )}
+      {carnet && createPortal(
+        <SelecteurCarnet caseId={caseId} ancre={carnet.ancre} onChoisir={insererEntree} onAnnuler={fermerCarnet} />,
+        document.body,
+      )}
+      <div className="fl-redac-document">
+      <PlanRapport
+        etats={etats}
+        courante={courante}
+        presences={presences}
+        onAller={aller}
+        onProchaineVide={prochaineVide}
+        onProchainIa={prochainIa}
+      />
+      <article className="fl-redac-page" aria-label={ke('page')}>
+        {SECTIONS_EDITEUR.map((cle) => (
+          <SectionEditeur
+            key={cle}
+            cle={cle}
+            doc={doc}
+            awareness={awareness}
+            editable={actif}
+            libelle={libelleSection(k, cle)}
+            consigne={ke(`consigne_${cle}`)}
+            ouvert={ouvertes[cle] !== false}
+            onOuvert={basculer}
+            onEtat={majEtat}
+            onEditor={enregistrer}
+            onFocusSection={surFocusSection}
+            onMessage={annoncer}
+            onLien={ouvrirLien}
+            onCarnet={ouvrirCarnet}
+            onDepot={deposer}
+          />
+        ))}
+      </article>
+      </div>
     </div>
   );
 }

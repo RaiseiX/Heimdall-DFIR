@@ -12,6 +12,29 @@ const { origineDuNarratif } = require('../services/reportNarrative');
 const { numeroterSources, resoudreSources } = require('../services/reportSources');
 const { latestIntegrityChecks, integrityLabel } = require('../services/reportIntegrity');
 const notebookDocs = require('../services/notebookDocs');
+const reportDocs = require('../services/reportDocRegistry');
+const { texteVersBlocs } = require('../services/reportRichText');
+const { SECTIONS_NARRATIF } = require('../services/reportDraftMigration');
+
+const apercusEnCours = new Set();
+
+function blocsDepuisNarratif(narratif) {
+  const blocs = {};
+  for (const cle of SECTIONS_NARRATIF) {
+    const texte = narratif && typeof narratif[cle] === 'string' ? narratif[cle] : '';
+    blocs[cle] = texte.trim() ? texteVersBlocs(texte) : [];
+  }
+  return blocs;
+}
+
+function blocsDepuisNotes(notes) {
+  const elements = typeof notes === 'string' ? [{ title: null, text: notes }]
+    : Array.isArray(notes) ? notes.map((n) => (typeof n === 'string' ? { title: null, text: n } : { title: n && n.title, text: n && (n.text || n.note) })) : [];
+  const morceaux = elements
+    .filter((n) => typeof n.text === 'string' && n.text.trim())
+    .map((n) => (typeof n.title === 'string' && n.title.trim() ? `${n.title.trim()}\n\n${n.text.trim()}` : n.text.trim()));
+  return morceaux.length ? texteVersBlocs(morceaux.join('\n\n')) : [];
+}
 
 const lireCarnet = (caseId) => notebookDocs.lire(pool, caseId).then((r) => r.content || '').catch(() => '');
 const {
@@ -130,11 +153,14 @@ router.post('/:caseId/ai-draft', authenticate, async (req, res) => {
       pool.query('SELECT note FROM artifact_notes WHERE case_id=$1 ORDER BY created_at LIMIT 25', [caseId]).catch(() => ({ rows: [] })),
       lireCarnet(caseId),
     ]);
+    const analystNote = typeof (req.body && req.body.notes) === 'string'
+      ? req.body.notes
+      : (await reportDocs.lireBrouillon(pool, caseId)).texte.analyst_note;
     const ctx = reportAi.buildContext(caseData, {
       evidence: evi.rows, iocs: iocs.rows, mitre: mitre.rows, hayabusa: hay.rows.map(hayabusaReportRow),
       sigma: sig.rows, yara: yar.rows, triage: tri.rows,
       bookmarks: bms.rows, pins: pins.rows, notes: anotes.rows,
-      analystNote: req.body && req.body.notes,   // free-text note the analyst typed in the composer
+      analystNote,
       carnet,
     });
     let narrative;
@@ -275,6 +301,13 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
   let filePath = null;
   let flux = null;
   let abandonne = false;
+  let cleApercu = null;
+  const libererApercu = () => {
+    if (cleApercu !== null) {
+      apercusEnCours.delete(cleApercu);
+      cleApercu = null;
+    }
+  };
   const abandonner = async (err) => {
     if (abandonne) return;
     abandonne = true;
@@ -282,7 +315,9 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     try {
       if (flux && !flux.closed) await new Promise((resolve) => { flux.once('close', resolve); flux.destroy(); });
       if (filePath) await fs.promises.unlink(filePath).catch(() => {});
-    } catch (_e) {}
+    } catch (e) {
+      logger.debug('Report cleanup failed:', e && e.code);
+    }
     if (!res.headersSent) res.status(500).json({ error: 'Erreur génération rapport' });
   };
   try {
@@ -290,6 +325,16 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
 
     if (!notesAcceptables(req.body?.notes)) return res.status(400).json({ error: 'Notes trop volumineuses' });
     if (!presentationAcceptable(req.body)) return res.status(400).json({ error: 'Paramètres de présentation invalides' });
+    if (req.body?.use_draft !== undefined && typeof req.body.use_draft !== 'boolean') return res.status(400).json({ error: 'Paramètres de présentation invalides' });
+    if (req.body?.apercu !== undefined && typeof req.body.apercu !== 'boolean') return res.status(400).json({ error: 'Paramètres de présentation invalides' });
+    const apercu = req.body?.apercu === true;
+    if (apercu && req.body.use_draft !== true) return res.status(400).json({ error: 'Paramètres de présentation invalides' });
+    if (apercu) {
+      if (apercusEnCours.has(req.user.id)) return res.status(429).json({ error: 'Aperçu déjà en cours' });
+      apercusEnCours.add(req.user.id);
+      cleApercu = req.user.id;
+      res.once('close', libererApercu);
+    }
 
     const {
       templateId,
@@ -301,6 +346,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       color_accent: bodyAccent,
       use_ai: bodyUseAi,
       ai_narrative: bodyAiNarrative,   // analyst-edited AI narrative (from the code-editor) — used as-is when present
+      use_draft: bodyUseDraft,
     } = req.body;
     let tplConfig = null;
     if (templateId) {
@@ -319,7 +365,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const accentColor    = bodyAccent || tplConfig?.color_accent || '#00d4ff';
     // AI enrichment is on by default when an LLM backend is configured (OLLAMA_URL),
     // unless explicitly disabled via the request body or template.
-    const useAI          = bodyUseAi != null ? bodyUseAi : (tplConfig?.use_ai !== false);
+    const useAI          = apercu ? false : (bodyUseAi != null ? bodyUseAi : (tplConfig?.use_ai !== false));
 
     const caseResult = await pool.query(`
       SELECT c.*, u.full_name as investigator_name
@@ -470,9 +516,26 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
 
     const reportAi = require('../services/reportAi');
     // An analyst-edited narrative (from the code editor) is authoritative — use it as-is.
-    let aiNarrative = reportAi.sanitizeNarrative(bodyAiNarrative);
-    let narrativeOrigine = origineDuNarratif({ fourni: Boolean(aiNarrative), assiste: req.body?.narrative_ai_assisted });
-    let narrativeModel = null;
+    const useDraft = bodyUseDraft === true;
+    let aiNarrative = null;
+    let brouillonRetenu = null;
+    let brouillonContenu = false;
+    let assiste = req.body?.narrative_ai_assisted;
+    if (useDraft) {
+      const br = await reportDocs.lireBrouillon(pool, caseId);
+      const texteSections = {};
+      for (const cle of SECTIONS_NARRATIF) {
+        if (typeof br.texte[cle] === 'string' && br.texte[cle].trim()) texteSections[cle] = br.texte[cle];
+      }
+      if (Object.keys(texteSections).length) aiNarrative = texteSections;
+      brouillonRetenu = br;
+      brouillonContenu = aiNarrative !== null;
+      assiste = br.iaUtilisee;
+    } else {
+      aiNarrative = reportAi.sanitizeNarrative(bodyAiNarrative);
+    }
+    let narrativeOrigine = origineDuNarratif({ fourni: Boolean(aiNarrative), assiste });
+    let narrativeModel = brouillonRetenu && typeof brouillonRetenu.modeleIa === 'string' ? brouillonRetenu.modeleIa : null;
     let aiNarrativeStatus = 'skipped';
     if (!aiNarrative && useAI) {
       try {
@@ -506,7 +569,16 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       }
     }
 
-    const numerotes = numeroterSources({ narratif: aiNarrative, notes: analystNotes });
+    let blocsNarratif;
+    if (brouillonContenu) {
+      blocsNarratif = {};
+      for (const cle of SECTIONS_NARRATIF) blocsNarratif[cle] = brouillonRetenu.blocs[cle] || [];
+    } else {
+      blocsNarratif = blocsDepuisNarratif(aiNarrative);
+    }
+    const noteBlocsBrutes = brouillonRetenu ? (brouillonRetenu.blocs.analyst_note || []) : blocsDepuisNotes(analystNotes);
+    const numerotes = numeroterSources({ blocs: { ...blocsNarratif, analyst_note: noteBlocsBrutes } });
+    const { analyst_note: noteBlocs, ...blocsNumerotes } = numerotes.blocs;
     const sources = await resoudreSources(pool, caseId, numerotes.sources);
 
     // margin:0 — the renderer manages all layout/pagination manually. A non-zero
@@ -520,11 +592,18 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       Creator: `Heimdall DFIR v${APP_VERSION}`
     }});
 
-    filePath = path.join(process.env.UPLOAD_DIR || '/app/uploads', `report-${caseData.case_number}-${Date.now()}-${crypto.randomUUID()}.pdf`);
-    const stream = fs.createWriteStream(filePath, { flags: 'wx' });
-    flux = stream;
-    stream.on('error', abandonner);
-    doc.pipe(stream);
+    let stream = null;
+    const morceaux = [];
+    if (apercu) {
+      doc.on('data', (morceau) => morceaux.push(morceau));
+      doc.on('error', abandonner);
+    } else {
+      filePath = path.join(process.env.UPLOAD_DIR || '/app/uploads', `report-${caseData.case_number}-${Date.now()}-${crypto.randomUUID()}.pdf`);
+      stream = fs.createWriteStream(filePath, { flags: 'wx' });
+      flux = stream;
+      stream.on('error', abandonner);
+      doc.pipe(stream);
+    }
 
     const evidence   = evidenceResult.rows;
     const highlighted = evidence.filter(e => e.is_highlighted);
@@ -546,15 +625,35 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       notes: notesFlagResult.rows,
       steps: stepsResult.rows,
       dfiq: buildDfiqReportData(dfiqResult.rows),
-      aiNarrative: numerotes.narratif,
+      aiNarrative,
+      blocs: blocsNumerotes,
+      noteBlocs,
+      iaNonValidee: brouillonRetenu ? brouillonRetenu.iaNonValidee : {},
       narrativeOrigine,
       narrativeModel,
-      analystNotes: numerotes.notes,
+      analystNotes: useDraft ? null : analystNotes,
       sources,
       activeSections,
       org, classification, footerText, accentColor,
       generatedBy: req.user.full_name,
     });
+    if (apercu) {
+      doc.on('end', async () => {
+        try {
+          await auditLog(req.user.id, 'report_preview', 'case', caseId, {}, req.ip);
+          const pdf = Buffer.concat(morceaux);
+          res.status(200);
+          res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline', 'Cache-Control': 'no-store', 'Content-Length': String(pdf.length) });
+          res.end(pdf);
+        } catch (err) {
+          await abandonner(err);
+        } finally {
+          libererApercu();
+        }
+      });
+      doc.end();
+      return;
+    }
     doc.end();
 
     stream.on('finish', async () => {
@@ -586,6 +685,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       }
     });
   } catch (err) {
+    libererApercu();
     if (filePath) return abandonner(err);
     logger.error('Report generation error:', err);
     if (!res.headersSent) res.status(500).json({ error: 'Erreur génération rapport' });

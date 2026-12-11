@@ -261,6 +261,7 @@ export const parsersAPI = {
 
 export const reportsAPI = {
   generate: (caseId, opts = {}) => api.post(`/reports/${caseId}/generate`, typeof opts === 'string' ? { templateId: opts } : (opts || {})),
+  apercu: (caseId, opts = {}) => api.post(`/reports/${caseId}/generate`, { ...(opts || {}), apercu: true }, { responseType: 'blob' }),
   aiDraft: (caseId, opts = {}) => api.post(`/reports/${caseId}/ai-draft`, opts || {}),
   list: (caseId) => api.get(`/reports/${caseId}`),
   download: (id) => api.get(`/reports/download/${id}`, { responseType: 'blob' }),

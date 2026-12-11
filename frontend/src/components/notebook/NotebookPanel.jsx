@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, BookOpen } from 'lucide-react';
 import { createCollabProvider } from '../reports/collab/reportCollabProvider';
-import { bindTextareaToYText } from '../reports/collab/textareaBinding';
+import { bindTextareaToYText } from './collab/textareaBinding';
 import { mdToHtml } from './notebookMarkdown';
 
 const MONO = 'var(--f-mono, "JetBrains Mono", monospace)';
