@@ -1,0 +1,492 @@
+import { Pool, PoolClient } from 'pg';
+import {
+  CandidatResolution, choisirResolution, configDepuisContenu, contenuDepuisConfigLegacy, empreinteContenu, fusionnerConfigLegacy, jsonCanonique, longueurPoints, validerContenu, verifierTexte,
+} from './reportTemplates';
+const { appendAuditRow } = require('./auditChain');
+
+export type Queryable = Pick<Pool, 'query'>;
+
+export const CLE_DEFAUT = 'report_template_default';
+export const VERROU_MODELES = 'report_templates';
+export const MAX_REVISIONS = 200;
+export const MAX_MODELES = 200;
+export const LIMITE_DEFAUT_REVISIONS = 50;
+export const LIMITE_DEFAUT_LISTE = 200;
+export const LIMITE_MAX = 200;
+const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class ErreurModeleStore extends Error {
+  status: number;
+  code: string;
+  details?: unknown;
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface Acteur { userId: string | null; ip?: string | null }
+
+const COLONNES_MODELE = `
+  t.id, t.name, t.description, t.config, t.origine, t.archive_le, t.created_by, t.created_at, t.updated_at,
+  u.full_name AS created_by_name,
+  lr.numero AS derniere_revision, lr.empreinte AS derniere_empreinte,
+  (t.id = COALESCE(
+     (SELECT (s.value ->> 'template_id')::int FROM system_settings s WHERE s.key = '${CLE_DEFAUT}'),
+     (SELECT i.id FROM report_templates i WHERE i.origine = 'integre')
+   )) AS is_default`;
+
+const JOINTURES_MODELE = `
+  FROM report_templates t
+  LEFT JOIN users u ON u.id = t.created_by
+  LEFT JOIN LATERAL (
+    SELECT r.numero, r.empreinte FROM report_template_revisions r WHERE r.template_id = t.id ORDER BY r.numero DESC LIMIT 1
+  ) lr ON true`;
+
+async function enTransaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const sortie = await fn(client);
+    await client.query('COMMIT');
+    return sortie;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+const MSG_CARACTERE = 'Caractere interdit (controle, bidirectionnel, invisible ou substitut isole)';
+
+function nomValide(nom: unknown): string {
+  if (typeof nom !== 'string' || !nom.trim() || longueurPoints(nom.trim()) > 255) {
+    throw new ErreurModeleStore(400, 'nom_invalide', 'Nom requis (255 caracteres au plus)');
+  }
+  if (verifierTexte(nom, { multiligne: false })) throw new ErreurModeleStore(400, 'caractere_interdit', MSG_CARACTERE);
+  return nom.trim();
+}
+
+function descriptionValide(d: unknown): string {
+  if (d === undefined || d === null) return '';
+  if (typeof d !== 'string' || longueurPoints(d) > 2000) {
+    throw new ErreurModeleStore(400, 'description_invalide', 'Description invalide (2000 caracteres au plus)');
+  }
+  if (verifierTexte(d, { multiligne: true })) throw new ErreurModeleStore(400, 'caractere_interdit', MSG_CARACTERE);
+  return d;
+}
+
+function extrasLegacy(config: any): Record<string, any> {
+  const sortie: Record<string, any> = {};
+  if (config && typeof config === 'object' && !Array.isArray(config)) {
+    if (typeof config.intro_text === 'string' && longueurPoints(config.intro_text) <= 5000) {
+      if (verifierTexte(config.intro_text, { multiligne: true })) throw new ErreurModeleStore(400, 'caractere_interdit', MSG_CARACTERE);
+      sortie.intro_text = config.intro_text;
+    }
+    if (typeof config.use_ai === 'boolean') sortie.use_ai = config.use_ai;
+  }
+  return sortie;
+}
+
+export interface EntreeContenu { contenu?: unknown; configLegacy?: unknown }
+
+function contenuDepuisEntree(e: EntreeContenu): any {
+  const aContenu = e.contenu !== undefined;
+  const aConfig = e.configLegacy !== undefined;
+  if (aContenu === aConfig) {
+    throw new ErreurModeleStore(400, 'contenu_requis', 'Fournir soit contenu, soit config');
+  }
+  if (aConfig) {
+    if (!e.configLegacy || typeof e.configLegacy !== 'object' || Array.isArray(e.configLegacy)) {
+      throw new ErreurModeleStore(400, 'config_invalide', 'config doit etre un objet');
+    }
+    return contenuDepuisConfigLegacy(e.configLegacy);
+  }
+  return e.contenu;
+}
+
+export async function assetsDuModele(db: Queryable, templateId: number): Promise<Set<string>> {
+  const { rows } = await db.query('SELECT sha256 FROM report_template_assets WHERE template_id = $1', [templateId]);
+  return new Set(rows.map((r: any) => String(r.sha256)));
+}
+
+async function verifierContenu(db: Queryable, templateId: number | null, contenu: unknown): Promise<void> {
+  const assets = templateId === null ? new Set<string>() : await assetsDuModele(db, templateId);
+  const r = validerContenu(contenu, { assets });
+  if (!r.ok) throw new ErreurModeleStore(400, 'modele_invalide', 'Modele invalide', r.erreurs);
+}
+
+export async function lireModele(db: Queryable, id: number): Promise<any | null> {
+  const { rows } = await db.query(`SELECT ${COLONNES_MODELE} ${JOINTURES_MODELE} WHERE t.id = $1`, [id]);
+  if (!rows[0]) return null;
+  const rev = await db.query(
+    'SELECT id, numero, contenu, empreinte, cree_par, cree_le FROM report_template_revisions WHERE template_id = $1 ORDER BY numero DESC LIMIT 1',
+    [id],
+  );
+  return { ...rows[0], revision: rev.rows[0] ?? null };
+}
+
+export interface Page<T> { rows: T[]; suivant: number | null }
+
+export async function listerModeles(
+  db: Queryable,
+  { archives = false, limite = LIMITE_DEFAUT_LISTE, curseur = null }: { archives?: boolean; limite?: number; curseur?: number | null } = {},
+): Promise<Page<any>> {
+  const conditions: string[] = [];
+  const params: any[] = [];
+  if (!archives) conditions.push('t.archive_le IS NULL');
+  if (curseur !== null) { params.push(curseur); conditions.push(`t.id < $${params.length}`); }
+  params.push(limite + 1);
+  const { rows } = await db.query(
+    `SELECT ${COLONNES_MODELE} ${JOINTURES_MODELE} ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''} ORDER BY t.id DESC LIMIT $${params.length}`,
+    params,
+  );
+  const page = rows.slice(0, limite);
+  return { rows: page, suivant: rows.length > limite ? page[page.length - 1].id : null };
+}
+
+export async function listerRevisions(
+  db: Queryable,
+  templateId: number,
+  { limite = LIMITE_DEFAUT_REVISIONS, curseur = null }: { limite?: number; curseur?: number | null } = {},
+): Promise<Page<any> | null> {
+  const t = await db.query('SELECT 1 FROM report_templates WHERE id = $1', [templateId]);
+  if (t.rowCount === 0) return null;
+  const { rows } = await db.query(
+    `SELECT id, numero, empreinte, cree_par, cree_le FROM report_template_revisions
+      WHERE template_id = $1 AND ($2::int IS NULL OR numero < $2) ORDER BY numero DESC LIMIT $3`,
+    [templateId, curseur, limite + 1],
+  );
+  const page = rows.slice(0, limite);
+  return { rows: page, suivant: rows.length > limite ? page[page.length - 1].numero : null };
+}
+
+export async function lireRevision(db: Queryable, templateId: number, numero: number): Promise<any | null> {
+  const { rows } = await db.query(
+    'SELECT id, template_id, numero, contenu, empreinte, cree_par, cree_le FROM report_template_revisions WHERE template_id = $1 AND numero = $2',
+    [templateId, numero],
+  );
+  return rows[0] ?? null;
+}
+
+async function insererRevision(c: Queryable, templateId: number, numero: number, contenu: any, userId: string | null): Promise<any> {
+  const { rows } = await c.query(
+    `INSERT INTO report_template_revisions (template_id, numero, contenu, empreinte, cree_par)
+     VALUES ($1, $2, $3::jsonb, $4, $5) RETURNING id, numero, contenu, empreinte, cree_par, cree_le`,
+    [templateId, numero, JSON.stringify(contenu), empreinteContenu(contenu), userId],
+  );
+  return rows[0];
+}
+
+export async function creerModele(pool: Pool, options: Acteur & { nom: unknown; description?: unknown } & EntreeContenu): Promise<any> {
+  const nom = nomValide(options.nom);
+  const description = descriptionValide(options.description);
+  const contenu = contenuDepuisEntree(options);
+  await verifierContenu(pool, null, contenu);
+  const config = configDepuisContenu(contenu, extrasLegacy(options.configLegacy));
+  return enTransaction(pool, async (c) => {
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
+    const total = await c.query('SELECT count(*)::int AS n FROM report_templates WHERE archive_le IS NULL');
+    if (total.rows[0].n >= MAX_MODELES) {
+      throw new ErreurModeleStore(409, 'modeles_max', `${MAX_MODELES} modeles non archives au plus`);
+    }
+    const t = await c.query(
+      `INSERT INTO report_templates (name, description, config, origine, created_by)
+       VALUES ($1, $2, $3::jsonb, 'cree', $4) RETURNING id`,
+      [nom, description, JSON.stringify(config), options.userId],
+    );
+    const id = t.rows[0].id as number;
+    const rev = await insererRevision(c, id, 1, contenu, options.userId);
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_created',
+      entityType: 'report_template_rev',
+      entityId: rev.id,
+      details: { template_id: id, nom, origine: 'cree', numero: 1, empreinte: rev.empreinte },
+      ipAddress: options.ip ?? null,
+    });
+    return lireModele(c, id);
+  });
+}
+
+async function verrouillerModele(c: Queryable, id: number): Promise<any> {
+  const { rows } = await c.query('SELECT * FROM report_templates WHERE id = $1 FOR UPDATE', [id]);
+  if (!rows[0]) throw new ErreurModeleStore(404, 'modele_introuvable', 'Template non trouvé');
+  return rows[0];
+}
+
+function refuserIntegre(t: any) {
+  if (t.origine === 'integre') throw new ErreurModeleStore(409, 'modele_integre', 'Le modele integre ne peut pas etre modifie');
+}
+
+function refuserArchive(t: any) {
+  if (t.archive_le) throw new ErreurModeleStore(409, 'modele_archive', 'Le modele est archive');
+}
+
+export async function reviserModele(
+  pool: Pool,
+  id: number,
+  options: Acteur & { nom?: unknown; description?: unknown } & EntreeContenu,
+): Promise<any> {
+  const entree = contenuDepuisEntree(options);
+  return enTransaction(pool, async (c) => {
+    const t = await verrouillerModele(c, id);
+    refuserIntegre(t);
+    refuserArchive(t);
+    const derniere = (await c.query(
+      'SELECT id, numero, empreinte, contenu FROM report_template_revisions WHERE template_id = $1 ORDER BY numero DESC LIMIT 1',
+      [id],
+    )).rows[0];
+    const contenu = options.configLegacy !== undefined && derniere
+      ? fusionnerConfigLegacy(derniere.contenu, options.configLegacy)
+      : entree;
+    await verifierContenu(c, id, contenu);
+    const nom = options.nom === undefined ? t.name : nomValide(options.nom);
+    const description = options.description === undefined ? (t.description ?? '') : descriptionValide(options.description);
+    const extras = options.configLegacy !== undefined ? extrasLegacy(options.configLegacy) : extrasLegacy(t.config);
+    const config = configDepuisContenu(contenu, extras);
+    const empreinte = empreinteContenu(contenu);
+    const revisionCreee = !derniere || derniere.empreinte !== empreinte;
+    const metaChangee = nom !== t.name || description !== (t.description ?? '') || jsonCanonique(config) !== jsonCanonique(t.config);
+    if (!revisionCreee && !metaChangee) {
+      return { ...(await lireModele(c, id)), inchangee: true };
+    }
+    let revision = derniere;
+    if (revisionCreee) {
+      const n = await c.query('SELECT count(*)::int AS n FROM report_template_revisions WHERE template_id = $1', [id]);
+      if (n.rows[0].n >= MAX_REVISIONS) {
+        throw new ErreurModeleStore(409, 'revisions_max', `${MAX_REVISIONS} revisions au plus par modele`);
+      }
+      revision = await insererRevision(c, id, (derniere?.numero ?? 0) + 1, contenu, options.userId);
+    }
+    await c.query(
+      'UPDATE report_templates SET name = $1, description = $2, config = $3::jsonb, updated_at = NOW() WHERE id = $4',
+      [nom, description, JSON.stringify(config), id],
+    );
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_revised',
+      entityType: 'report_template_rev',
+      entityId: revision.id,
+      details: {
+        template_id: id,
+        numero: revision.numero,
+        empreinte: revision.empreinte ?? empreinte,
+        empreinte_precedente: derniere ? derniere.empreinte : null,
+        revision_creee: revisionCreee,
+        nom_avant: t.name,
+        nom_apres: nom,
+        description_avant: t.description ?? '',
+        description_apres: description,
+      },
+      ipAddress: options.ip ?? null,
+    });
+    return { ...(await lireModele(c, id)), inchangee: false };
+  });
+}
+
+export async function majIdentiteModele(
+  pool: Pool,
+  id: number,
+  options: Acteur & { nom?: unknown; description?: unknown },
+): Promise<any> {
+  return enTransaction(pool, async (c) => {
+    const t = await verrouillerModele(c, id);
+    refuserIntegre(t);
+    refuserArchive(t);
+    const nom = options.nom === undefined ? t.name : nomValide(options.nom);
+    const description = options.description === undefined ? (t.description ?? '') : descriptionValide(options.description);
+    const derniere = (await c.query(
+      'SELECT id, numero, empreinte FROM report_template_revisions WHERE template_id = $1 ORDER BY numero DESC LIMIT 1',
+      [id],
+    )).rows[0];
+    if (nom === t.name && description === (t.description ?? '')) return lireModele(c, id);
+    await c.query('UPDATE report_templates SET name = $1, description = $2, updated_at = NOW() WHERE id = $3', [nom, description, id]);
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_revised',
+      entityType: 'report_template_rev',
+      entityId: derniere ? derniere.id : null,
+      details: {
+        template_id: id,
+        numero: derniere ? derniere.numero : null,
+        empreinte: derniere ? derniere.empreinte : null,
+        empreinte_precedente: derniere ? derniere.empreinte : null,
+        revision_creee: false,
+        nom_avant: t.name,
+        nom_apres: nom,
+        description_avant: t.description ?? '',
+        description_apres: description,
+      },
+      ipAddress: options.ip ?? null,
+    });
+    return lireModele(c, id);
+  });
+}
+
+export async function lireDefautPlateforme(db: Queryable): Promise<number | null> {
+  const { rows } = await db.query('SELECT value FROM system_settings WHERE key = $1', [CLE_DEFAUT]);
+  const v = rows[0]?.value?.template_id;
+  return Number.isInteger(v) ? v : null;
+}
+
+export async function archiverModele(pool: Pool, id: number, options: Acteur): Promise<any> {
+  return enTransaction(pool, async (c) => {
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
+    const t = await verrouillerModele(c, id);
+    refuserIntegre(t);
+    refuserArchive(t);
+    if ((await lireDefautPlateforme(c)) === id) {
+      throw new ErreurModeleStore(409, 'modele_defaut', 'Le modele est le defaut de la plateforme');
+    }
+    await c.query('UPDATE report_templates SET archive_le = NOW(), updated_at = NOW() WHERE id = $1', [id]);
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_archived',
+      entityType: 'report_template',
+      entityId: null,
+      details: { template_id: id, nom: t.name },
+      ipAddress: options.ip ?? null,
+    });
+    return lireModele(c, id);
+  });
+}
+
+export async function definirDefaut(pool: Pool, templateId: number, options: Acteur): Promise<{ template_id: number }> {
+  return enTransaction(pool, async (c) => {
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
+    const t = await verrouillerModele(c, templateId);
+    refuserArchive(t);
+    const rev = await c.query('SELECT 1 FROM report_template_revisions WHERE template_id = $1 LIMIT 1', [templateId]);
+    if (rev.rowCount === 0) throw new ErreurModeleStore(409, 'modele_sans_revision', 'Le modele n\'a aucune revision');
+    const avant = await lireDefautPlateforme(c);
+    await c.query(
+      `INSERT INTO system_settings (key, value, updated_at, updated_by) VALUES ($1, $2::jsonb, NOW(), $3)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by`,
+      [CLE_DEFAUT, JSON.stringify({ template_id: templateId }), options.userId],
+    );
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_default_set',
+      entityType: 'report_template',
+      entityId: null,
+      details: { avant, apres: templateId },
+      ipAddress: options.ip ?? null,
+    });
+    return { template_id: templateId };
+  });
+}
+
+export async function definirModeleAffaire(
+  pool: Pool,
+  caseId: string,
+  templateId: number | null,
+  options: Acteur,
+): Promise<{ case_id: string; template_id: number | null }> {
+  return enTransaction(pool, async (c) => {
+    const cas = await c.query('SELECT report_template_id FROM cases WHERE id = $1 FOR UPDATE', [caseId]);
+    if (!cas.rows[0]) throw new ErreurModeleStore(404, 'dossier_introuvable', 'Dossier introuvable');
+    const avant = cas.rows[0].report_template_id ?? null;
+    if (templateId !== null) {
+      const t = await verrouillerModele(c, templateId);
+      refuserArchive(t);
+      const rev = await c.query('SELECT 1 FROM report_template_revisions WHERE template_id = $1 LIMIT 1', [templateId]);
+      if (rev.rowCount === 0) throw new ErreurModeleStore(409, 'modele_sans_revision', 'Le modele n\'a aucune revision');
+    }
+    await c.query('UPDATE cases SET report_template_id = $1 WHERE id = $2', [templateId, caseId]);
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'case_report_template_set',
+      entityType: 'case',
+      entityId: caseId,
+      details: { case_id: caseId, avant, apres: templateId },
+      ipAddress: options.ip ?? null,
+    });
+    return { case_id: caseId, template_id: templateId };
+  });
+}
+
+export async function choisirRevisionRapport(
+  pool: Pool,
+  caseId: string,
+  revisionId: string | null,
+  options: Acteur,
+): Promise<{ case_id: string; revision_id: string | null }> {
+  if (revisionId !== null && (typeof revisionId !== 'string' || !RE_UUID.test(revisionId))) {
+    throw new ErreurModeleStore(404, 'revision_introuvable', 'Revision introuvable');
+  }
+  return enTransaction(pool, async (c) => {
+    const d = await c.query('SELECT template_revision_id FROM report_drafts WHERE case_id = $1 FOR UPDATE', [caseId]);
+    if (!d.rows[0]) throw new ErreurModeleStore(404, 'brouillon_absent', 'Brouillon de rapport introuvable');
+    const avant = d.rows[0].template_revision_id ?? null;
+    let details: Record<string, any> = { case_id: caseId, revision_avant: avant, revision_apres: null, template_id: null, numero: null, empreinte: null };
+    if (revisionId !== null) {
+      const { rows } = await c.query(
+        `SELECT r.id, r.numero, r.empreinte, r.template_id, t.archive_le
+           FROM report_template_revisions r JOIN report_templates t ON t.id = r.template_id WHERE r.id = $1`,
+        [revisionId],
+      );
+      if (!rows[0]) throw new ErreurModeleStore(404, 'revision_introuvable', 'Revision introuvable');
+      if (rows[0].archive_le && rows[0].id !== avant) throw new ErreurModeleStore(409, 'modele_archive', 'Le modele est archive');
+      details = {
+        case_id: caseId, revision_avant: avant, revision_apres: rows[0].id,
+        template_id: rows[0].template_id, numero: rows[0].numero, empreinte: rows[0].empreinte,
+      };
+    }
+    await c.query('UPDATE report_drafts SET template_revision_id = $1 WHERE case_id = $2', [revisionId, caseId]);
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_selected',
+      entityType: 'case',
+      entityId: caseId,
+      details,
+      ipAddress: options.ip ?? null,
+    });
+    return { case_id: caseId, revision_id: revisionId };
+  });
+}
+
+function candidat(r: any): CandidatResolution | null {
+  if (!r) return null;
+  return {
+    revisionId: r.revision_id,
+    template_id: r.template_id,
+    nom: r.nom,
+    numero: r.numero,
+    contenu: r.contenu,
+    empreinte: r.empreinte,
+  };
+}
+
+const SELECT_REVISION = `
+  SELECT r.id AS revision_id, r.template_id, t.name AS nom, r.numero, r.contenu, r.empreinte
+    FROM report_template_revisions r JOIN report_templates t ON t.id = r.template_id`;
+
+const DERNIERE_DU_MODELE = `${SELECT_REVISION} WHERE r.template_id = $1 ORDER BY r.numero DESC LIMIT 1`;
+
+export async function resoudreModele(db: Queryable, caseId: string): Promise<any> {
+  const rapport = (await db.query(
+    `${SELECT_REVISION} JOIN report_drafts d ON d.template_revision_id = r.id WHERE d.case_id = $1`,
+    [caseId],
+  )).rows[0];
+  const cas = (await db.query('SELECT report_template_id FROM cases WHERE id = $1', [caseId])).rows[0];
+  const affaire = cas?.report_template_id ? (await db.query(DERNIERE_DU_MODELE, [cas.report_template_id])).rows[0] : null;
+  const defautId = await lireDefautPlateforme(db);
+  const plateforme = defautId ? (await db.query(DERNIERE_DU_MODELE, [defautId])).rows[0] : null;
+  const integre = (await db.query(
+    `${SELECT_REVISION} WHERE t.origine = 'integre' ORDER BY r.numero DESC LIMIT 1`,
+  )).rows[0];
+  const choix = choisirResolution({
+    rapport: candidat(rapport), affaire: candidat(affaire), plateforme: candidat(plateforme), integre: candidat(integre),
+  });
+  const { source, revisionId, template_id, nom, numero, contenu, empreinte } = choix;
+  return { source, template_id, nom, revision_id: revisionId, numero, contenu, empreinte };
+}
+
+export async function dossierExiste(db: Queryable, caseId: string): Promise<boolean> {
+  const { rowCount } = await db.query('SELECT 1 FROM cases WHERE id = $1', [caseId]);
+  return (rowCount ?? 0) > 0;
+}
