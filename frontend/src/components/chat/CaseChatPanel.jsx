@@ -1577,7 +1577,7 @@ export default function CaseChatPanel({ caseId, socket, currentUser, presenceUse
                   style={{
                     background: aiInput.trim() && !aiStreaming ? 'var(--fl-accent)' : 'var(--fl-panel)',
                     border: 'none', borderRadius: 8, padding: '8px 10px', cursor: 'pointer',
-                    display: 'flex', alignItems: 'center', color: '#fff', flexShrink: 0,
+                    display: 'flex', alignItems: 'center', color: aiInput.trim() && !aiStreaming ? 'var(--fl-on-accent)' : '#fff', flexShrink: 0,
                   }}
                 >
                   {aiStreaming
@@ -1900,7 +1900,7 @@ export default function CaseChatPanel({ caseId, socket, currentUser, presenceUse
                 background: canSend ? 'var(--fl-accent)' : 'var(--fl-panel)',
                 border: 'none', borderRadius: 8, padding: '8px 10px',
                 cursor: canSend ? 'pointer' : 'default',
-                display: 'flex', alignItems: 'center', color: '#fff',
+                display: 'flex', alignItems: 'center', color: canSend ? 'var(--fl-on-accent)' : '#fff',
                 flexShrink: 0,
               }}
             >

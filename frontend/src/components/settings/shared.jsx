@@ -49,7 +49,7 @@ export function SectionHead({ title, desc }) {
 
 export function Btn({ children, onClick, variant = 'default', disabled, title }) {
   const styles = {
-    primary: { background: 'var(--fl-accent)', color: '#fff', border: '1px solid var(--fl-accent)' },
+    primary: { background: 'var(--fl-accent)', color: 'var(--fl-on-accent)', border: '1px solid var(--fl-accent)' },
     danger:  { background: 'color-mix(in srgb, var(--fl-danger) 9%, transparent)', color: 'var(--fl-danger)', border: '1px solid color-mix(in srgb, var(--fl-danger) 21%, transparent)' },
     ok:      { background: 'color-mix(in srgb, var(--fl-ok) 9%, transparent)', color: 'var(--fl-ok)', border: '1px solid color-mix(in srgb, var(--fl-ok) 21%, transparent)' },
     default: { background: 'var(--fl-card)', color: 'var(--fl-dim)', border: '1px solid var(--fl-border)' },

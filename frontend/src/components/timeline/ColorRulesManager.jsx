@@ -185,7 +185,7 @@ function RuleEditor({ rule, caseId, onSave, onCancel }) {
         <button onClick={onCancel} style={{ padding: '4px 12px', borderRadius: 5, fontSize: 10, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', cursor: 'pointer', background: 'var(--fl-panel)', border: '1px solid var(--fl-border)', color: 'var(--fl-dim)' }}>
           Cancel
         </button>
-        <button onClick={handleSave} disabled={saving} style={{ padding: '4px 14px', borderRadius: 5, fontSize: 10, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', cursor: 'pointer', background: 'var(--fl-accent)', border: 'none', color: '#fff', fontWeight: 700 }}>
+        <button onClick={handleSave} disabled={saving} style={{ padding: '4px 14px', borderRadius: 5, fontSize: 10, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', cursor: 'pointer', background: 'var(--fl-accent)', border: 'none', color: 'var(--fl-on-accent)', fontWeight: 700 }}>
           {saving ? '...' : 'Save'}
         </button>
       </div>

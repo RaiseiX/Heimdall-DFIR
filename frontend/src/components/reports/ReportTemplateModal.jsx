@@ -357,5 +357,5 @@ const btnGhost = {
 const btnPrimary = {
   display: 'flex', alignItems: 'center', gap: 5,
   padding: '6px 14px', borderRadius: 6, fontSize: 11, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)',
-  cursor: 'pointer', background: 'var(--fl-accent)', border: 'none', color: '#fff', fontWeight: 600,
+  cursor: 'pointer', background: 'var(--fl-accent)', border: 'none', color: 'var(--fl-on-accent)', fontWeight: 600,
 };
