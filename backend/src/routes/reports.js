@@ -15,6 +15,13 @@ const notebookDocs = require('../services/notebookDocs');
 const reportDocs = require('../services/reportDocRegistry');
 const { texteVersBlocs } = require('../services/reportRichText');
 const { SECTIONS_NARRATIF } = require('../services/reportDraftMigration');
+const Y = require('yjs');
+const { brouillonDepuisEtat } = require('../services/reportBrouillonEtat');
+const { creerVersion, hashDepuisYdoc, verrouillerVersions } = require('../services/reportHistoryStore');
+const { HASH_ALGO } = require('../services/reportCanonique');
+const { reserverVersionLourde, repondreLimite } = require('../services/reportRateLimite');
+const { reconcilierParDossier } = require('../services/reportExportOrphelins');
+const { produireNarratif, ErreurNarratif } = require('../services/reportAiDraft');
 
 const apercusEnCours = new Set();
 
@@ -125,58 +132,22 @@ router.delete('/templates/:id', authenticate, async (req, res) => {
 // before it's baked into the PDF). Returns { narrative: {field: text, ...} }.
 router.post('/:caseId/ai-draft', authenticate, async (req, res) => {
   try {
-    const reportAi = require('../services/reportAi');
-    const caseId = req.params.caseId;
-    const caseResult = await pool.query(
-      'SELECT c.*, u.full_name as investigator_name FROM cases c LEFT JOIN users u ON c.investigator_id = u.id WHERE c.id = $1', [caseId]);
-    if (caseResult.rows.length === 0) return res.status(404).json({ error: 'Cas non trouvé' });
-    const caseData = caseResult.rows[0];
-
-    let binding;
+    const caseId = String(req.params.caseId).toLowerCase();
+    let resultat;
     try {
-      binding = await resolveForCase(pool, { caseId, userId: req.user.id, ip: req.ip });
+      resultat = await produireNarratif(pool, {
+        caseId, userId: req.user.id, ip: req.ip, notes: req.body && req.body.notes,
+      });
     } catch (err) {
-      return repondreErreurFournisseur(res, 'ai-draft', err);
-    }
-    if (binding.local && !reportAi.isAvailable()) return res.status(503).json({ error: "L'IA n'est pas configurée sur cette instance (OLLAMA_URL absent)." });
-
-    const [evi, iocs, mitre, hay, sig, yar, tri, bms, pins, anotes, carnet] = await Promise.all([
-      pool.query('SELECT id, is_highlighted FROM evidence WHERE case_id=$1', [caseId]).catch(() => ({ rows: [] })),
-      pool.query('SELECT value, is_malicious FROM iocs WHERE case_id=$1', [caseId]).catch(() => ({ rows: [] })),
-      pool.query('SELECT technique_id, tactic FROM case_mitre_techniques WHERE case_id=$1', [caseId]).catch(() => ({ rows: [] })),
-      pool.query(`SELECT description, raw FROM collection_timeline WHERE case_id=$1 AND artifact_type='hayabusa' AND (${HAYABUSA_REPORT_FILTER_SQL}) LIMIT 50`, [caseId]).catch(() => ({ rows: [] })),
-      pool.query(`SELECT sr.rule_name, s.severity FROM sigma_hunt_results sr LEFT JOIN sigma_rules s ON s.id=sr.rule_id WHERE sr.case_id=$1 LIMIT 30`, [caseId]).catch(() => ({ rows: [] })),
-      pool.query('SELECT rule_name FROM yara_scan_results WHERE case_id=$1 LIMIT 30', [caseId]).catch(() => ({ rows: [] })),
-      pool.query('SELECT hostname, risk_level, score FROM triage_scores WHERE case_id=$1 ORDER BY score DESC LIMIT 10', [caseId]).catch(() => ({ rows: [] })),
-      pool.query('SELECT title, description, mitre_technique, mitre_tactic FROM timeline_bookmarks WHERE case_id=$1 ORDER BY event_timestamp NULLS LAST LIMIT 25', [caseId]).catch(() => ({ rows: [] })),
-      pool.query('SELECT description AS title, note AS description FROM timeline_pins WHERE case_id=$1 LIMIT 20', [caseId]).catch(() => ({ rows: [] })),
-      pool.query('SELECT note FROM artifact_notes WHERE case_id=$1 ORDER BY created_at LIMIT 25', [caseId]).catch(() => ({ rows: [] })),
-      lireCarnet(caseId),
-    ]);
-    const analystNote = typeof (req.body && req.body.notes) === 'string'
-      ? req.body.notes
-      : (await reportDocs.lireBrouillon(pool, caseId)).texte.analyst_note;
-    const ctx = reportAi.buildContext(caseData, {
-      evidence: evi.rows, iocs: iocs.rows, mitre: mitre.rows, hayabusa: hay.rows.map(hayabusaReportRow),
-      sigma: sig.rows, yara: yar.rows, triage: tri.rows,
-      bookmarks: bms.rows, pins: pins.rows, notes: anotes.rows,
-      analystNote,
-      carnet,
-    });
-    let narrative;
-    let modeleUtilise = null;
-    try {
-      const resolvedModel = binding.local
-        ? await require('../services/aiService').resolveModel(pool, binding).catch(() => undefined)
-        : undefined;
-      modeleUtilise = (binding.local ? resolvedModel : binding.defaultModel) || null;
-      narrative = await reportAi.generateNarrative(ctx, resolvedModel, binding);
-    } catch (err) {
-      if (err && err.publique) throw err;
-      return repondreErreurFournisseur(res, 'ai-draft', err);
+      if (err instanceof ErreurNarratif) {
+        if (err.type === 'cas_introuvable') return res.status(404).json({ error: 'Cas non trouvé' });
+        if (err.type === 'ia_indisponible') return res.status(503).json({ error: "L'IA n'est pas configurée sur cette instance (OLLAMA_URL absent)." });
+        return repondreErreurFournisseur(res, 'ai-draft', err.cause);
+      }
+      throw err;
     }
     await auditLog(req.user.id, 'report_ai_draft', 'case', caseId, {}, req.ip);
-    res.json({ narrative, ai_generated: true, model: modeleUtilise });
+    res.json({ narrative: resultat.narrative, ai_generated: true, model: resultat.modele });
   } catch (err) {
     logger.error('[report] ai-draft error:', err.message);
     res.status(500).json({ error: 'Échec de la génération IA : ' + (err && err.publique ? err.message : 'service IA indisponible.') });
@@ -297,11 +268,80 @@ function presentationDuGabarit(v) {
   return undefined;
 }
 
+async function figerVersionExport(caseId, userId, ip) {
+  const gele = await reportDocs.geler(pool, caseId);
+  const modificationsExclues = gele.modificationsExclues === true;
+  const empreinte = hashDepuisYdoc(gele.ydoc);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await verrouillerVersions(client, caseId);
+    const derniere = await client.query(
+      `SELECT id, case_id, numero, nature, libelle, created_by, log_seq, content_hash, hash_algo, restaure_depuis, created_at
+         FROM report_versions WHERE case_id = $1 AND nature = 'export' ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [caseId],
+    );
+    const existante = derniere.rows[0];
+    if (existante && existante.content_hash === empreinte && existante.hash_algo === HASH_ALGO) {
+      await client.query('COMMIT');
+      return { version: existante, ydoc: gele.ydoc, reutilisee: true, modificationsExclues };
+    }
+    const version = await creerVersion(client, caseId, {
+      nature: 'export', createdBy: userId, logSeq: gele.logSeq, ydoc: gele.ydoc, ip, sansQuota: true, modificationsExclues,
+    });
+    await client.query('COMMIT');
+    return { version, ydoc: gele.ydoc, reutilisee: false, modificationsExclues };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function exporterEnTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const resultat = await fn(client);
+    await client.query('COMMIT');
+    return resultat;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 router.post('/:caseId/generate', authenticate, async (req, res) => {
   let filePath = null;
   let flux = null;
   let abandonne = false;
   let cleApercu = null;
+  let versionExport = null;
+  let exportTermine = false;
+  let reservation = null;
+  const libererReservation = () => {
+    if (reservation) {
+      reservation.liberer();
+      reservation = null;
+    }
+  };
+  const tracerEchecExport = async (err, raison) => {
+    if (!versionExport || exportTermine) return;
+    exportTermine = true;
+    try {
+      await auditCritical(pool, req.user.id, 'report_export_failed', 'report_version', versionExport.id, {
+        case_id: String(req.params.caseId).toLowerCase(),
+        version_id: versionExport.id,
+        ...(versionExport.reutilisee ? { version_reutilisee: true } : {}),
+        reason: raison || (err && (err.code || err.name)) || 'erreur',
+      }, req.ip);
+    } catch (auditErr) {
+      logger.error('Report export failure audit failed:', auditErr && auditErr.message);
+    }
+  };
   const libererApercu = () => {
     if (cleApercu !== null) {
       apercusEnCours.delete(cleApercu);
@@ -312,6 +352,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (abandonne) return;
     abandonne = true;
     logger.error('Report generation failed:', err && (err.code || err.name));
+    await tracerEchecExport(err);
     try {
       if (flux && !flux.closed) await new Promise((resolve) => { flux.once('close', resolve); flux.destroy(); });
       if (filePath) await fs.promises.unlink(filePath).catch(() => {});
@@ -321,7 +362,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (!res.headersSent) res.status(500).json({ error: 'Erreur génération rapport' });
   };
   try {
-    const caseId = req.params.caseId;
+    const caseId = String(req.params.caseId).toLowerCase();
 
     if (!notesAcceptables(req.body?.notes)) return res.status(400).json({ error: 'Notes trop volumineuses' });
     if (!presentationAcceptable(req.body)) return res.status(400).json({ error: 'Paramètres de présentation invalides' });
@@ -366,6 +407,16 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     // AI enrichment is on by default when an LLM backend is configured (OLLAMA_URL),
     // unless explicitly disabled via the request body or template.
     const useAI          = apercu ? false : (bodyUseAi != null ? bodyUseAi : (tplConfig?.use_ai !== false));
+
+    if (bodyUseDraft === true && !apercu) {
+      reconcilierParDossier(pool, caseId);
+      const reserve = await reserverVersionLourde(pool, req.user.id);
+      if (!reserve.ok) {
+        libererApercu();
+        return repondreLimite(res, reserve.retryAfter);
+      }
+      reservation = reserve;
+    }
 
     const caseResult = await pool.query(`
       SELECT c.*, u.full_name as investigator_name
@@ -569,6 +620,38 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       }
     }
 
+    if (useDraft && !apercu) {
+      let fige;
+      try {
+        fige = await figerVersionExport(caseId, req.user.id, req.ip);
+      } finally {
+        libererReservation();
+      }
+      versionExport = {
+        id: fige.version.id, numero: fige.version.numero, contentHash: fige.version.content_hash, hashAlgo: fige.version.hash_algo,
+        quotaDepasse: fige.version.quota_depasse === true,
+        reutilisee: fige.reutilisee === true,
+        modificationsExclues: fige.modificationsExclues === true,
+      };
+      const brVersion = brouillonDepuisEtat(fige.ydoc);
+      const texteVersion = {};
+      for (const cle of SECTIONS_NARRATIF) {
+        if (typeof brVersion.texte[cle] === 'string' && brVersion.texte[cle].trim()) texteVersion[cle] = brVersion.texte[cle];
+      }
+      const avecContenu = Object.keys(texteVersion).length > 0;
+      if (avecContenu) {
+        aiNarrative = texteVersion;
+        narrativeOrigine = origineDuNarratif({ fourni: true, assiste: brVersion.iaUtilisee });
+        narrativeModel = typeof brVersion.modeleIa === 'string' ? brVersion.modeleIa : null;
+      } else if (brouillonContenu) {
+        aiNarrative = null;
+        narrativeOrigine = origineDuNarratif({ fourni: false, assiste: brVersion.iaUtilisee });
+        narrativeModel = null;
+      }
+      brouillonRetenu = brVersion;
+      brouillonContenu = avecContenu;
+    }
+
     let blocsNarratif;
     if (brouillonContenu) {
       blocsNarratif = {};
@@ -589,11 +672,14 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       Title: `Rapport Forensique - ${caseData.case_number}`,
       Author: req.user.full_name,
       Subject: caseData.title,
-      Creator: `Heimdall DFIR v${APP_VERSION}`
+      Creator: `Heimdall DFIR v${APP_VERSION}`,
+      ...(versionExport ? { Keywords: `version_id=${versionExport.id}; content_hash=${versionExport.contentHash}; hash_algo=${versionExport.hashAlgo}` } : {}),
     }});
 
     let stream = null;
     const morceaux = [];
+    const empreintePdf = crypto.createHash('sha256');
+    if (versionExport) doc.on('data', (morceau) => empreintePdf.update(morceau));
     if (apercu) {
       doc.on('data', (morceau) => morceaux.push(morceau));
       doc.on('error', abandonner);
@@ -628,6 +714,9 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       aiNarrative,
       blocs: blocsNumerotes,
       noteBlocs,
+      versionExport: versionExport ? {
+        id: versionExport.id, numero: versionExport.numero, contentHash: versionExport.contentHash, hashAlgo: versionExport.hashAlgo,
+      } : null,
       iaNonValidee: brouillonRetenu ? brouillonRetenu.iaNonValidee : {},
       narrativeOrigine,
       narrativeModel,
@@ -644,6 +733,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
           const pdf = Buffer.concat(morceaux);
           res.status(200);
           res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline', 'Cache-Control': 'no-store', 'Content-Length': String(pdf.length) });
+          if (brouillonRetenu && brouillonRetenu.modificationsExclues) res.set('X-Avertissement', 'modifications_exclues');
           res.end(pdf);
         } catch (err) {
           await abandonner(err);
@@ -658,19 +748,51 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
 
     stream.on('finish', async () => {
       try {
+      const contenuRapport = JSON.stringify({
+        case: caseData,
+        evidence_count: evidence.length,
+        highlighted_count: highlighted.length,
+        analyst_bookmarks: bookmarkFlagResult.rows.length,
+        analyst_pins: pinFlagResult.rows.length,
+        analyst_notes: notesFlagResult.rows.length,
+        ioc_count: iocResult.rows.length,
+        mitre_techniques: mitreResult.rows.length,
+      });
+      if (versionExport) {
+        const pdfSha256 = empreintePdf.digest('hex');
+        const reportResult = await exporterEnTransaction(async (client) => {
+          const inseree = await client.query(
+            `INSERT INTO reports (case_id, title, content, generated_by, file_path, report_version_id, pdf_sha256)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+            [caseId, `Rapport - ${caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256]
+          );
+          await auditCritical(client, req.user.id, 'report_export', 'report', inseree.rows[0].id, {
+            case_id: caseId,
+            report_id: inseree.rows[0].id,
+            version_id: versionExport.id,
+            version_numero: versionExport.numero,
+            content_hash: versionExport.contentHash,
+            hash_algo: versionExport.hashAlgo,
+            pdf_sha256: pdfSha256,
+            ...(versionExport.quotaDepasse ? { quota_depasse: true } : {}),
+            ...(versionExport.reutilisee ? { version_reutilisee: true } : {}),
+            ...(versionExport.modificationsExclues ? { modifications_non_enregistrees_exclues: true } : {}),
+          }, req.ip);
+          return inseree;
+        });
+        exportTermine = true;
+        return res.json({
+          report: reportResult.rows[0],
+          download_url: `/api/reports/download/${reportResult.rows[0].id}`,
+          ai_narrative_status: aiNarrativeStatus,
+          version: { id: versionExport.id, numero: versionExport.numero, content_hash: versionExport.contentHash },
+          ...(versionExport.modificationsExclues ? { avertissement: 'modifications_exclues' } : {}),
+        });
+      }
       const reportResult = await pool.query(
         `INSERT INTO reports (case_id, title, content, generated_by, file_path)
          VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-        [caseId, `Rapport - ${caseData.case_number}`, JSON.stringify({
-          case: caseData,
-          evidence_count: evidence.length,
-          highlighted_count: highlighted.length,
-          analyst_bookmarks: bookmarkFlagResult.rows.length,
-          analyst_pins: pinFlagResult.rows.length,
-          analyst_notes: notesFlagResult.rows.length,
-          ioc_count: iocResult.rows.length,
-          mitre_techniques: mitreResult.rows.length,
-        }), req.user.id, filePath]
+        [caseId, `Rapport - ${caseData.case_number}`, contenuRapport, req.user.id, filePath]
       );
 
       await auditLog(req.user.id, 'generate_report', 'report', reportResult.rows[0].id, { case_number: caseData.case_number }, req.ip);
@@ -686,9 +808,21 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     });
   } catch (err) {
     libererApercu();
+    libererReservation();
     if (filePath) return abandonner(err);
+    await tracerEchecExport(err);
+    if (err && err.code === 'quota') {
+      if (!res.headersSent) res.status(507).json({ error: err.message, code: 'quota' });
+      return undefined;
+    }
+    if (err && err.code === 'versions_max') {
+      if (!res.headersSent) res.status(409).json({ error: err.message, code: 'versions_max' });
+      return undefined;
+    }
     logger.error('Report generation error:', err);
     if (!res.headersSent) res.status(500).json({ error: 'Erreur génération rapport' });
+  } finally {
+    libererReservation();
   }
 });
 
@@ -709,16 +843,57 @@ router.get('/download/:id', authenticate, async (req, res) => {
       return res.status(403).json({ error: 'Accès refusé : ce cas ne vous est pas attribué.' });
     }
 
-    const racine = path.resolve(process.env.UPLOAD_DIR || '/app/uploads');
-    const cible = path.resolve(String(report.file_path || ''));
-    if (!cible.startsWith(racine + path.sep) || !fs.existsSync(cible)) {
+    let racine;
+    let cible;
+    try {
+      racine = await fs.promises.realpath(path.resolve(process.env.UPLOAD_DIR || '/app/uploads'));
+      cible = await fs.promises.realpath(path.resolve(String(report.file_path || '')));
+    } catch (_e) {
+      return res.status(404).json({ error: 'Fichier PDF non trouvé' });
+    }
+    if (!cible.startsWith(racine + path.sep)) {
       return res.status(404).json({ error: 'Fichier PDF non trouvé' });
     }
 
+    if (report.pdf_sha256) {
+      const poignee = await fs.promises.open(cible, 'r');
+      try {
+        const { size } = await poignee.stat();
+        const empreinteCalculee = crypto.createHash('sha256');
+        await new Promise((resolve, reject) => {
+          const lecture = poignee.createReadStream({ start: 0, autoClose: false, emitClose: false });
+          lecture.on('data', (morceau) => empreinteCalculee.update(morceau));
+          lecture.on('end', resolve);
+          lecture.on('error', reject);
+        });
+        const empreinte = empreinteCalculee.digest('hex');
+        if (empreinte !== String(report.pdf_sha256).toLowerCase()) {
+          await auditCritical(pool, req.user.id, 'download_report_hash_mismatch', 'report', req.params.id, {
+            case_id: report.case_id, pdf_sha256_attendu: report.pdf_sha256, pdf_sha256_calcule: empreinte,
+          }, req.ip);
+          return res.status(409).json({ error: 'Intégrité du PDF non vérifiée : le fichier ne correspond plus à son empreinte.', code: 'pdf_altere' });
+        }
+        await auditCritical(pool, req.user.id, 'download_report', 'report', req.params.id,
+          { title: report.title, case_id: report.case_id, pdf_sha256: empreinte, version_id: report.report_version_id }, req.ip);
+        res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Length': String(size) });
+        res.attachment(`${report.title}.pdf`);
+        await new Promise((resolve, reject) => {
+          const envoi = poignee.createReadStream({ start: 0, end: size - 1, autoClose: false, emitClose: false });
+          envoi.on('error', reject);
+          res.on('close', resolve);
+          res.on('finish', resolve);
+          envoi.pipe(res);
+        });
+        return undefined;
+      } finally {
+        await poignee.close().catch(() => {});
+      }
+    }
     await auditCritical(pool, req.user.id, 'download_report', 'report', req.params.id,
       { title: report.title, case_id: report.case_id }, req.ip);
     res.download(cible, `${report.title}.pdf`);
   } catch (err) {
+    if (res.headersSent) return res.destroy();
     res.status(500).json({ error: 'Erreur téléchargement' });
   }
 });

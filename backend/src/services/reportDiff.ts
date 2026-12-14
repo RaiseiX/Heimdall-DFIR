@@ -1,0 +1,238 @@
+export const LIMITE_CASES = 4_000_000;
+export const LIMITE_CASES_TOTAL = 12_000_000;
+export const UNITES_MAX = 20000;
+
+let budget: { restant: number } | null = null;
+export const SEUIL_SIMILARITE = 0.5;
+const CANDIDATS_MAX = 20;
+
+export type OpMot = '=' | '+' | '-';
+export interface Mot { op: OpMot; texte: string; }
+export interface Unite { type: string; texte: string; cle: string; }
+export type Statut = 'identique' | 'ajoute' | 'supprime' | 'modifie' | 'remplace';
+
+export interface UniteDiff {
+  statut: Statut;
+  type: string;
+  texte?: string;
+  avant?: string;
+  apres?: string;
+  mots?: Mot[];
+  format?: boolean;
+}
+
+export interface SectionDiff { cle: string; modifie: boolean; unites: UniteDiff[]; }
+export interface ResumeDiff { ajoutes: number; supprimes: number; modifies: number; remplaces: number; }
+export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tronque?: boolean; }
+
+const LISTES = new Set(['bulletList', 'orderedList', 'taskList']);
+
+function texteNoeud(noeud: any): string {
+  if (!noeud || typeof noeud !== 'object') return '';
+  if (typeof noeud.t === 'string') return noeud.t;
+  if (noeud.n === 'hardBreak') return '\n';
+  const enfants: any[] = Array.isArray(noeud.c) ? noeud.c : [];
+  const inline = enfants.every((e) => e && typeof e.t === 'string' || e?.n === 'hardBreak');
+  const sep = noeud.n === 'tableRow' ? ' | ' : inline ? '' : '\n';
+  return enfants.map(texteNoeud).join(sep);
+}
+
+function unite(noeud: any): Unite {
+  return {
+    type: typeof noeud?.n === 'string' ? noeud.n : 'text',
+    texte: texteNoeud(noeud),
+    cle: JSON.stringify(noeud),
+  };
+}
+
+export function unitesDeSection(noeuds: any[]): Unite[] {
+  const sortie: Unite[] = [];
+  for (const noeud of Array.isArray(noeuds) ? noeuds : []) {
+    if (noeud && LISTES.has(noeud.n)) {
+      for (const item of Array.isArray(noeud.c) ? noeud.c : []) sortie.push(unite(item));
+    } else if (noeud && noeud.n === 'table') {
+      for (const ligne of Array.isArray(noeud.c) ? noeud.c : []) sortie.push(unite(ligne));
+    } else {
+      sortie.push(unite(noeud));
+    }
+  }
+  return sortie;
+}
+
+function aligner(a: string[], b: string[]): Array<[number, number]> | null {
+  let debut = 0;
+  while (debut < a.length && debut < b.length && a[debut] === b[debut]) debut += 1;
+  let finA = a.length;
+  let finB = b.length;
+  while (finA > debut && finB > debut && a[finA - 1] === b[finB - 1]) { finA -= 1; finB -= 1; }
+  const n = finA - debut;
+  const m = finB - debut;
+  if (n * m > LIMITE_CASES || (budget !== null && n * m > budget.restant)) return null;
+  if (budget !== null) budget.restant -= n * m;
+  const paires: Array<[number, number]> = [];
+  for (let i = 0; i < debut; i += 1) paires.push([i, i]);
+  if (n > 0 && m > 0) {
+    const largeur = m + 1;
+    const table = new Uint32Array((n + 1) * largeur);
+    for (let i = n - 1; i >= 0; i -= 1) {
+      for (let j = m - 1; j >= 0; j -= 1) {
+        table[i * largeur + j] = a[debut + i] === b[debut + j]
+          ? table[(i + 1) * largeur + j + 1] + 1
+          : Math.max(table[(i + 1) * largeur + j], table[i * largeur + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[debut + i] === b[debut + j]) { paires.push([debut + i, debut + j]); i += 1; j += 1; }
+      else if (table[(i + 1) * largeur + j] >= table[i * largeur + j + 1]) i += 1;
+      else j += 1;
+    }
+  }
+  const suffixe = a.length - finA;
+  for (let k = 0; k < suffixe; k += 1) paires.push([finA + k, finB + k]);
+  return paires;
+}
+
+function jetons(texte: string): string[] {
+  return texte.match(/\s+|\S+/g) ?? [];
+}
+
+export function diffMots(avant: string, apres: string): Mot[] | null {
+  const a = jetons(avant);
+  const b = jetons(apres);
+  const paires = aligner(a, b);
+  if (!paires) return null;
+  const sortie: Mot[] = [];
+  const pousser = (op: OpMot, texte: string) => {
+    const dernier = sortie[sortie.length - 1];
+    if (dernier && dernier.op === op) dernier.texte += texte;
+    else sortie.push({ op, texte });
+  };
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of paires) {
+    while (i < pi) { pousser('-', a[i]); i += 1; }
+    while (j < pj) { pousser('+', b[j]); j += 1; }
+    pousser('=', a[pi]);
+    i += 1;
+    j += 1;
+  }
+  while (i < a.length) { pousser('-', a[i]); i += 1; }
+  while (j < b.length) { pousser('+', b[j]); j += 1; }
+  return sortie;
+}
+
+function similarite(mots: Mot[]): number {
+  let communs = 0;
+  let avant = 0;
+  let apres = 0;
+  for (const m of mots) {
+    const n = (m.texte.match(/\S+/g) ?? []).length;
+    if (m.op === '=') { communs += n; avant += n; apres += n; }
+    else if (m.op === '-') avant += n;
+    else apres += n;
+  }
+  const total = avant + apres;
+  return total === 0 ? 1 : (2 * communs) / total;
+}
+
+function tenterPaire(r: Unite, a: Unite): UniteDiff | null {
+  if (r.texte === a.texte) {
+    return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots: [{ op: '=', texte: a.texte }], format: true };
+  }
+  const mots = diffMots(r.texte, a.texte);
+  if (mots === null) return { statut: 'remplace', type: a.type, avant: r.texte, apres: a.texte };
+  if (similarite(mots) < SEUIL_SIMILARITE) return null;
+  return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots };
+}
+
+function resoudreEcart(retires: Unite[], ajoutes: Unite[], sortie: UniteDiff[]): void {
+  let curseur = 0;
+  for (const r of retires) {
+    let paire: UniteDiff | null = null;
+    let trouve = -1;
+    const limite = Math.min(ajoutes.length, curseur + CANDIDATS_MAX);
+    for (let k = curseur; k < limite; k += 1) {
+      paire = tenterPaire(r, ajoutes[k]);
+      if (paire) { trouve = k; break; }
+    }
+    if (paire && trouve >= 0) {
+      for (let k = curseur; k < trouve; k += 1) sortie.push({ statut: 'ajoute', type: ajoutes[k].type, apres: ajoutes[k].texte });
+      sortie.push(paire);
+      curseur = trouve + 1;
+    } else {
+      sortie.push({ statut: 'supprime', type: r.type, avant: r.texte });
+    }
+  }
+  for (let k = curseur; k < ajoutes.length; k += 1) sortie.push({ statut: 'ajoute', type: ajoutes[k].type, apres: ajoutes[k].texte });
+}
+
+function diffUnites(avant: Unite[], apres: Unite[]): UniteDiff[] {
+  const sortie: UniteDiff[] = [];
+  const paires = aligner(avant.map((u) => u.cle), apres.map((u) => u.cle));
+  if (paires === null) {
+    const commun = Math.min(avant.length, apres.length);
+    for (let k = 0; k < commun; k += 1) {
+      sortie.push({ statut: 'remplace', type: apres[k].type, avant: avant[k].texte, apres: apres[k].texte });
+    }
+    for (let k = commun; k < avant.length; k += 1) sortie.push({ statut: 'supprime', type: avant[k].type, avant: avant[k].texte });
+    for (let k = commun; k < apres.length; k += 1) sortie.push({ statut: 'ajoute', type: apres[k].type, apres: apres[k].texte });
+    return sortie;
+  }
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of paires) {
+    resoudreEcart(avant.slice(i, pi), apres.slice(j, pj), sortie);
+    sortie.push({ statut: 'identique', type: apres[pj].type, texte: apres[pj].texte });
+    i = pi + 1;
+    j = pj + 1;
+  }
+  resoudreEcart(avant.slice(i), apres.slice(j), sortie);
+  return sortie;
+}
+
+function sectionsDe(contenu: string): Map<string, any[]> {
+  const sortie = new Map<string, any[]>();
+  const parse = JSON.parse(contenu);
+  for (const entree of Array.isArray(parse?.sections) ? parse.sections : []) {
+    if (Array.isArray(entree) && typeof entree[0] === 'string') sortie.set(entree[0], Array.isArray(entree[1]) ? entree[1] : []);
+  }
+  return sortie;
+}
+
+export function diffContenus(contenuAvant: string, contenuApres: string): ResultatDiff {
+  budget = { restant: LIMITE_CASES_TOTAL };
+  try {
+    return diffCalcule(contenuAvant, contenuApres);
+  } finally {
+    budget = null;
+  }
+}
+
+function diffCalcule(contenuAvant: string, contenuApres: string): ResultatDiff {
+  let unitesTotal = 0;
+  let tronque = false;
+  const avant = sectionsDe(contenuAvant);
+  const apres = sectionsDe(contenuApres);
+  const cles = [...apres.keys(), ...[...avant.keys()].filter((c) => !apres.has(c))];
+  const resume: ResumeDiff = { ajoutes: 0, supprimes: 0, modifies: 0, remplaces: 0 };
+  const sections: SectionDiff[] = [];
+  for (const cle of cles) {
+    if (tronque) break;
+    const unites = diffUnites(unitesDeSection(avant.get(cle) ?? []), unitesDeSection(apres.get(cle) ?? []));
+    unitesTotal += unites.length;
+    if (unitesTotal > UNITES_MAX) {
+      tronque = true;
+      unites.length = Math.max(0, unites.length - (unitesTotal - UNITES_MAX));
+    }
+    for (const u of unites) {
+      if (u.statut === 'ajoute') resume.ajoutes += 1;
+      else if (u.statut === 'supprime') resume.supprimes += 1;
+      else if (u.statut === 'modifie') resume.modifies += 1;
+      else if (u.statut === 'remplace') resume.remplaces += 1;
+    }
+    sections.push({ cle, modifie: unites.some((u) => u.statut !== 'identique'), unites });
+  }
+  return tronque ? { sections, resume, tronque: true } : { sections, resume };
+}

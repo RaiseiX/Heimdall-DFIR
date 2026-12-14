@@ -11,8 +11,10 @@ const {
 const { CLES_SECTIONS } = require('../services/reportDraftMigration');
 const { validerUpdateRapport } = require('../services/reportUpdateValidator');
 const { teinte } = require('./reportPresence');
+const { lierClient, lireLiaisons, dernierSeq } = require('../services/reportHistoryStore');
 
-const PROTOCOLE_RAPPORT = 2;
+const PROTOCOLE_RAPPORT = 3;
+const CLIENTS_MAX_PAR_UPDATE = 8;
 const TAILLE_MAX_UPDATE = 1_000_000;
 const TAILLE_MAX_AWARENESS = 8_000;
 const AWARENESS_MAX_PAR_SECONDE = 20;
@@ -23,12 +25,54 @@ const INTERVALLE_MESURE_MS = 1000;
 const TNAME_MAX = 64;
 const CLES_POSITION = new Set(['type', 'tname', 'item', 'assoc']);
 const CLES_SECTION = new Set(CLES_SECTIONS);
+const LIAISONS_NON_CONFIRMEES_MAX = 2;
+const LIAISONS_NON_CONFIRMEES_MAX_UTILISATEUR = 20;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
 const normaliser = (id) => (typeof id === 'string' ? id.toLowerCase() : id);
 const salle = (caseId) => `case:${caseId}`;
 const enBase64 = (octets) => Buffer.from(octets).toString('base64');
 const tailles = new Map();
+const seqEnCours = new Map();
+const reclamationsEnCours = new Map();
+const nonConfirmeesGlobales = new Map();
+const FENETRE_NON_CONFIRMEES_DEFAUT_MS = 60 * 60 * 1000;
+let fenetreNonConfirmeesMs = FENETRE_NON_CONFIRMEES_DEFAUT_MS;
+
+function reglerFenetreNonConfirmees(ms) {
+  fenetreNonConfirmeesMs = ms === undefined ? FENETRE_NON_CONFIRMEES_DEFAUT_MS : ms;
+}
+
+const cleNonConfirmee = (caseId, userId) => `${caseId}:${userId}`;
+
+function nonConfirmeesActives(caseId, userId) {
+  const cle = cleNonConfirmee(caseId, userId);
+  const ensemble = nonConfirmeesGlobales.get(cle);
+  if (!ensemble) return 0;
+  const maintenant = Date.now();
+  for (const [id, expire] of ensemble) if (expire <= maintenant) ensemble.delete(id);
+  if (ensemble.size === 0) nonConfirmeesGlobales.delete(cle);
+  return ensemble.size;
+}
+
+function memoriserNonConfirmee(caseId, userId, id) {
+  const cle = cleNonConfirmee(caseId, userId);
+  let ensemble = nonConfirmeesGlobales.get(cle);
+  if (!ensemble) { ensemble = new Map(); nonConfirmeesGlobales.set(cle, ensemble); }
+  ensemble.set(id, Date.now() + fenetreNonConfirmeesMs);
+}
+
+function oublierNonConfirmee(caseId, userId, id) {
+  const cle = cleNonConfirmee(caseId, userId);
+  const ensemble = nonConfirmeesGlobales.get(cle);
+  if (!ensemble) return;
+  ensemble.delete(id);
+  if (ensemble.size === 0) nonConfirmeesGlobales.delete(cle);
+}
+
+function reinitialiserLiaisonsNonConfirmees() {
+  nonConfirmeesGlobales.clear();
+}
 
 const entierSur = (v) => Number.isSafeInteger(v) && v >= 0;
 const objetSimple = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
@@ -67,6 +111,15 @@ function tailleDocument(caseId, doc) {
   return taille;
 }
 
+function dernierSeqPartage(pool, caseId) {
+  let promesse = seqEnCours.get(caseId);
+  if (!promesse) {
+    promesse = dernierSeq(pool, caseId).finally(() => { seqEnCours.delete(caseId); });
+    seqEnCours.set(caseId, promesse);
+  }
+  return promesse;
+}
+
 function decoderAwareness(update) {
   const decoder = decoding.createDecoder(new Uint8Array(Buffer.from(update, 'base64')));
   const nombre = decoding.readVarUint(decoder);
@@ -89,6 +142,7 @@ function encoderAwareness(clientId, clock, etat) {
 
 function brancherRapport({ socket, pool, registre, presence, guard, user, logger = null, retirer = null }) {
   const abonnements = new Set();
+  const nonConfirmees = new Set();
   let fenetre = { debut: 0, compte: 0 };
   const seau = { instant: Date.now(), jetons: UPDATES_MAX_PAR_SECONDE, octets: OCTETS_MAX_PAR_SECONDE };
 
@@ -105,6 +159,78 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   };
 
   const dansLaSalle = (caseId) => socket.rooms.has(salle(caseId));
+
+  const appartient = (lien) => lien && lien.origine === 'editeur' && lien.userId !== null && String(lien.userId) === String(user.id);
+
+  const verifierCache = (cache, ids) => {
+    const inconnus = [];
+    for (const id of ids) {
+      const lien = cache.get(id);
+      if (!lien) inconnus.push(id);
+      else if (!appartient(lien)) return { ok: false, inconnus };
+    }
+    return { ok: true, inconnus };
+  };
+
+  const reclamerClients = async (caseId, ids) => {
+    const cache = presence.liaisonsDurables(caseId);
+    const premier = verifierCache(cache, ids);
+    if (!premier.ok) return false;
+    if (premier.inconnus.length === 0) return true;
+    for (const id of premier.inconnus) {
+      const cle = `${caseId}:${id}:${user.id}`;
+      let attente = reclamationsEnCours.get(cle);
+      if (!attente) {
+        attente = (async () => {
+          const lues = await lireLiaisons(pool, caseId, [id]);
+          const existante = lues.get(String(id));
+          if (existante) return { userId: existante.user_id, origine: existante.origine, cree: false };
+          if (nonConfirmees.size >= LIAISONS_NON_CONFIRMEES_MAX) return null;
+          if (nonConfirmeesActives(caseId, user.id) >= LIAISONS_NON_CONFIRMEES_MAX_UTILISATEUR) return null;
+          const ligne = await lierClient(pool, caseId, id, { userId: user.id, origine: 'editeur' });
+          return { userId: ligne.user_id, origine: ligne.origine, cree: true };
+        })().finally(() => { reclamationsEnCours.delete(cle); });
+        reclamationsEnCours.set(cle, attente);
+      }
+      let lien;
+      try {
+        lien = await attente;
+      } catch (err) {
+        if (!err || err.code !== 'quota') throw err;
+        socket.emit('report:error', { caseId, code: 'quota' });
+        if (typeof registre.tracerRefusLiaison === 'function') {
+          Promise.resolve(registre.tracerRefusLiaison(pool, caseId, user?.id ?? null)).catch((errTrace) => {
+            if (logger) logger.warn('[report] quota refusal audit failed', { caseId, err: errTrace?.message });
+          });
+        }
+        return 'quota';
+      }
+      if (!lien || !appartient(lien)) return false;
+      if (lien.cree) {
+        nonConfirmees.add(id);
+        memoriserNonConfirmee(caseId, user.id, id);
+      }
+      cache.set(id, lien);
+    }
+    return true;
+  };
+
+  const retirerEcouteurJournal = typeof registre.surJournalEcrit === 'function'
+    ? registre.surJournalEcrit((poolFlush, caseId) => {
+      if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      dernierSeqPartage(poolFlush, caseId).then((seq) => {
+        if (abonnements.has(caseId) && dansLaSalle(caseId)) socket.emit('report:historique', { caseId, seq });
+      }).catch((err) => {
+        if (logger) logger.warn('[report] history seq failed', { caseId, err: err?.message });
+      });
+    })
+    : null;
+
+  const retirerEcouteurQuota = typeof registre.surQuotaRefuse === 'function'
+    ? registre.surQuotaRefuse((_poolFlush, caseId) => {
+      if (abonnements.has(caseId) && dansLaSalle(caseId)) socket.emit('report:error', { caseId, code: 'quota' });
+    })
+    : null;
 
   const limite = () => {
     const maintenant = Date.now();
@@ -170,7 +296,7 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
       }
     } catch (err) {
       if (logger) logger.warn('[report] join failed', { caseId, err: err?.message });
-      socket.emit('report:error', { caseId });
+      socket.emit('report:error', err && err.code === 'historique_indisponible' ? { caseId, code: 'historique' } : { caseId });
       return;
     }
     socket.emit('report:state', {
@@ -199,14 +325,22 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         socket.emit('report:error', { caseId, code: 'taille' });
         return;
       }
+      if (typeof registre.quotaDepasse === 'function' && await registre.quotaDepasse(pool, caseId)) {
+        socket.emit('report:error', { caseId, code: 'quota' });
+        if (typeof registre.tracerRefusEdition === 'function') {
+          Promise.resolve(registre.tracerRefusEdition(pool, caseId, user?.id ?? null)).catch((err) => {
+            if (logger) logger.warn('[report] quota refusal audit failed', { caseId, err: err?.message });
+          });
+        }
+        return;
+      }
+      if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
       const octets = new Uint8Array(Buffer.from(update, 'base64'));
       const meta = Y.parseUpdateMeta(octets);
-      for (const clientId of meta.from.keys()) {
-        const lien = presence.liaison(caseId, clientId);
-        if (lien && lien.userId !== user.id) {
-          if (logger) logger.warn('[report] clientID spoofed', { caseId, userId: user.id });
-          return;
-        }
+      const ids = Array.from(meta.from.keys());
+      if (ids.length > CLIENTS_MAX_PAR_UPDATE) {
+        socket.emit('report:error', { caseId, code: 'update_refusee' });
+        return;
       }
       const verdict = validerUpdateRapport(doc, octets);
       if (!verdict.ok) {
@@ -214,7 +348,21 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         socket.emit('report:error', { caseId, code: 'update_refusee' });
         return;
       }
-      registre.applyRemoteUpdate(pool, caseId, octets, user?.id ?? null);
+      const liaison = await reclamerClients(caseId, ids);
+      if (liaison === 'quota') return;
+      if (!liaison) {
+        if (logger) logger.warn('[report] clientID refused', { caseId, userId: user.id });
+        socket.emit('report:error', { caseId, code: 'update_refusee' });
+        return;
+      }
+      if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      if (!registre.appliquerUpdateAudite(pool, caseId, octets, { userId: user?.id ?? null })) return;
+      for (const id of ids) {
+        if ((meta.to.get(id) ?? 0) > (meta.from.get(id) ?? 0)) {
+          nonConfirmees.delete(id);
+          oublierNonConfirmee(caseId, user.id, id);
+        }
+      }
     } catch (err) {
       if (logger) logger.warn('[report] rejected update', { caseId, err: err?.message });
       return;
@@ -222,7 +370,7 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
     socket.to(salle(caseId)).emit('report:update', { caseId, update });
   });
 
-  socket.on('report:awareness', (payload) => {
+  socket.on('report:awareness', async (payload) => {
     const { update } = payload || {};
     const caseId = normaliser((payload || {}).caseId);
     if (!caseId || typeof update !== 'string' || update.length > TAILLE_MAX_AWARENESS || !BASE64_RE.test(update)) return;
@@ -234,6 +382,8 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
       const { clientId, clock, etat } = message;
       const deja = presence.clientsDe(socket.id, caseId);
       if (deja.length && !deja.includes(clientId)) return;
+      if ((await reclamerClients(caseId, [clientId])) !== true) return;
+      if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
       if (!presence.lier(caseId, clientId, socket.id, user.id)) return;
       let propre = null;
       if (etat !== null) {
@@ -267,9 +417,11 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
       quitterDossier(caseId);
     },
     fermer() {
+      if (retirerEcouteurJournal) retirerEcouteurJournal();
+      if (retirerEcouteurQuota) retirerEcouteurQuota();
       for (const caseId of Array.from(abonnements)) quitterDossier(caseId);
     },
   };
 }
 
-module.exports = { brancherRapport };
+module.exports = { brancherRapport, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees };

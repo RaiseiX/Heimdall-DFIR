@@ -24,6 +24,8 @@ export function lireAutres(awareness) {
   return [...vus.values()];
 }
 
+const TEXTES_BLOCAGE = { taille: 'taille_texte', quota: 'quota_texte', historique: 'historique_texte' };
+
 export default function BarrePresence({ doc, autres = [], etat, obsolete = false, blocage = null, message = null, onRetry }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
@@ -98,8 +100,13 @@ export default function BarrePresence({ doc, autres = [], etat, obsolete = false
       )}
       {!obsolete && blocage && (
         <div className="fl-redac-bandeau" role="alert">
-          <p>{k(blocage === 'taille' ? 'taille_texte' : 'refus_texte')}</p>
-          <button type="button" className="fl-redac-action fl-redac-action-bandeau" onClick={() => window.location.reload()}>{k('recharger')}</button>
+          <p>{k(TEXTES_BLOCAGE[blocage] || 'refus_texte')}</p>
+          {blocage === 'historique' && (
+            <button type="button" className="fl-redac-action fl-redac-action-bandeau" onClick={onRetry}>{k('historique_reessayer')}</button>
+          )}
+          {blocage !== 'quota' && blocage !== 'historique' && (
+            <button type="button" className="fl-redac-action fl-redac-action-bandeau" onClick={() => window.location.reload()}>{k('recharger')}</button>
+          )}
         </div>
       )}
       {!obsolete && !blocage && etat === 'hors_ligne' && (

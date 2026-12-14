@@ -3,6 +3,9 @@ import { Pool } from 'pg';
 import { loadDraft, saveDraft } from './reportDraftStore';
 import { createDocRegistry } from './yDocRegistry';
 import { CLES_SECTIONS, migrerBrouillon } from './reportDraftMigration';
+import { assurerVersionInitiale, dernierSeq, sauvegarderAvecJournal, EntreeJournal } from './reportHistoryStore';
+import logger from '../config/logger';
+import { depasse, estErreurQuota, lireUsage, plafondOctets, seuilEdition, tracerQuota } from './reportHistoryQuota';
 import { Bloc, FRAGMENT, blocsVersTexte, contientIa, lireBlocs } from './reportRichText';
 
 function instantane(doc: Y.Doc): Record<string, string> {
@@ -11,8 +14,18 @@ function instantane(doc: Y.Doc): Record<string, string> {
   return snap;
 }
 
-async function persister(pool: Pool, caseId: string, doc: Y.Doc): Promise<void> {
-  await saveDraft(pool, caseId, Buffer.from(Y.encodeStateAsUpdate(doc)), instantane(doc));
+async function persister(pool: Pool, caseId: string, doc: Y.Doc, journal?: EntreeJournal[]): Promise<void> {
+  const ydoc = Y.encodeStateAsUpdate(doc);
+  const snapshot = instantane(doc);
+  if (!journal || journal.length === 0) {
+    await saveDraft(pool, caseId, Buffer.from(ydoc), snapshot);
+    return;
+  }
+  await sauvegarderAvecJournal(pool, caseId, {
+    sauver: (db) => saveDraft(db, caseId, Buffer.from(ydoc), snapshot),
+    entries: journal,
+    ydoc,
+  });
 }
 
 const registre = createDocRegistry({
@@ -21,10 +34,48 @@ const registre = createDocRegistry({
     const persisted = await loadDraft(pool, caseId);
     if (persisted) Y.applyUpdate(doc, new Uint8Array(persisted), 'db');
     if (migrerBrouillon(doc) && persisted) await persister(pool, caseId, doc);
+    try {
+      await assurerVersionInitiale(pool, caseId, doc);
+    } catch (err: any) {
+      logger.error('[reportDraft] initial version failed, document refused', { caseId, err: err?.message });
+      doc.destroy();
+      throw Object.assign(new Error('Historique du rapport indisponible.'), { code: 'historique_indisponible' });
+    }
     return doc;
   },
-  async save(pool: Pool, caseId: string, doc: Y.Doc) {
-    await persister(pool, caseId, doc);
+  async save(pool: Pool, caseId: string, doc: Y.Doc, meta, journal?: EntreeJournal[]) {
+    try {
+      await persister(pool, caseId, doc, journal);
+    } catch (err: any) {
+      if (estErreurQuota(err)) {
+        await tracerQuota(pool, caseId, meta.essaiFinal ? 'report_write_loss_risk' : 'report_write_refused_quota', {
+          usage: err.usage, plafond: err.plafond, entrees: journal?.length ?? 0, auteur: meta.auteur,
+        });
+      }
+      throw err;
+    }
+  },
+  async lirePersiste(pool: Pool, caseId: string) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const persisted = await loadDraft(client as any, caseId);
+      const logSeq = await dernierSeq(client as any, caseId);
+      await client.query('COMMIT');
+      const doc = new Y.Doc();
+      try {
+        if (persisted) Y.applyUpdate(doc, new Uint8Array(persisted), 'db');
+        migrerBrouillon(doc);
+        return { ydoc: Y.encodeStateAsUpdate(doc), logSeq };
+      } finally {
+        doc.destroy();
+      }
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   },
 }, { label: 'reportDraft' });
 
@@ -34,6 +85,7 @@ export interface Brouillon {
   iaUtilisee: boolean;
   iaNonValidee: Record<string, boolean>;
   modeleIa: string | null;
+  modificationsExclues?: boolean;
 }
 
 function premierModele(blocs: Bloc[]): string | null {
@@ -55,7 +107,15 @@ function premierModele(blocs: Bloc[]): string | null {
 
 export async function lireBrouillon(pool: Pool, caseIdBrut: string): Promise<Brouillon> {
   const caseId = String(caseIdBrut).toLowerCase();
-  if (registre.isLive(caseId)) await registre.flush(pool, caseId);
+  let modificationsExclues = false;
+  if (registre.isLive(caseId)) {
+    try {
+      await registre.flush(pool, caseId);
+    } catch (err) {
+      if (!estErreurQuota(err)) throw err;
+      modificationsExclues = true;
+    }
+  }
   const doc = new Y.Doc();
   try {
     const persisted = await loadDraft(pool, caseId);
@@ -77,7 +137,7 @@ export async function lireBrouillon(pool: Pool, caseIdBrut: string): Promise<Bro
       const valeur = meta.get('ia_modele');
       if (typeof valeur === 'string' && valeur) modeleIa = valeur;
     }
-    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa };
+    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa, ...(modificationsExclues ? { modificationsExclues } : {}) };
   } finally {
     doc.destroy();
   }
@@ -89,5 +149,51 @@ export const releaseDoc = registre.releaseDoc;
 export const addSubscriber = registre.addSubscriber;
 export const encodeState = registre.encodeState;
 export const applyRemoteUpdate = registre.applyRemoteUpdate;
+export const appliquerUpdateAudite = registre.appliquerUpdateAudite;
+export const editerAudite = registre.editerAudite;
+export const geler = registre.geler;
 export const flush = registre.flush;
+export const quotaAtteint = registre.quotaAtteint;
+
+const usages = new Map<string, { instant: number; promesse: Promise<number> }>();
+const USAGE_TTL_MS = 2000;
+
+export async function quotaDepasse(pool: Pool, caseIdBrut: string): Promise<boolean> {
+  const caseId = String(caseIdBrut).toLowerCase();
+  if (registre.quotaAtteint(caseId)) return true;
+  const maintenant = Date.now();
+  let mesure = usages.get(caseId);
+  if (!mesure || maintenant - mesure.instant >= USAGE_TTL_MS) {
+    mesure = { instant: maintenant, promesse: lireUsage(pool, caseId) };
+    usages.set(caseId, mesure);
+    mesure.promesse.catch(() => { if (usages.get(caseId) === mesure) usages.delete(caseId); });
+  }
+  return depasse(await mesure.promesse, 0, seuilEdition());
+}
+
+export async function tracerRefusEdition(pool: Pool, caseIdBrut: string, userId: string | null): Promise<void> {
+  const caseId = String(caseIdBrut).toLowerCase();
+  await tracerQuota(pool, caseId, 'report_write_refused_quota', async () => ({
+    usage: await lireUsage(pool, caseId), plafond: plafondOctets(), seuil: seuilEdition(), origine: 'edition',
+  }), userId);
+}
+
+export async function flushOuPersiste(pool: Pool, caseIdBrut: string): Promise<boolean> {
+  try {
+    await registre.flush(pool, String(caseIdBrut).toLowerCase());
+    return false;
+  } catch (err) {
+    if (estErreurQuota(err)) return true;
+    throw err;
+  }
+}
+
+export async function tracerRefusLiaison(pool: Pool, caseIdBrut: string, userId: string | null): Promise<void> {
+  const caseId = String(caseIdBrut).toLowerCase();
+  await tracerQuota(pool, caseId, 'report_write_refused_quota', async () => ({
+    usage: await lireUsage(pool, caseId), plafond: plafondOctets(), seuil: seuilEdition(), origine: 'liaison',
+  }), userId);
+}
+export const surJournalEcrit = registre.surJournalEcrit;
+export const surQuotaRefuse = registre.surQuotaRefuse;
 export const subscriberCount = registre.subscriberCount;

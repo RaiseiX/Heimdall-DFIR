@@ -23,7 +23,7 @@ function createPresenceRegistry() {
     if (!d) {
       const awareness = new Awareness(new Y.Doc());
       awareness.setLocalState(null);
-      d = { awareness, liens: new Map() };
+      d = { awareness, liens: new Map(), durables: new Map() };
       dossiers.set(caseId, d);
     }
     return d;
@@ -39,6 +39,9 @@ function createPresenceRegistry() {
       if (existant) return existant.socketId === socketId;
       liens.set(clientId, { socketId, userId });
       return true;
+    },
+    liaisonsDurables(caseId) {
+      return dossier(caseId).durables;
     },
     liaison(caseId, clientId) {
       const d = dossiers.get(caseId);

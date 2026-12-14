@@ -263,6 +263,8 @@ export const reportsAPI = {
   generate: (caseId, opts = {}) => api.post(`/reports/${caseId}/generate`, typeof opts === 'string' ? { templateId: opts } : (opts || {})),
   apercu: (caseId, opts = {}) => api.post(`/reports/${caseId}/generate`, { ...(opts || {}), apercu: true }, { responseType: 'blob' }),
   aiDraft: (caseId, opts = {}) => api.post(`/reports/${caseId}/ai-draft`, opts || {}),
+  aiFill: (caseId, opts = {}) => api.post(`/reports/${caseId}/ai-fill`, opts || {}),
+  aiFillAppliquer: (caseId, jeton, body) => api.post(`/reports/${caseId}/ai-fill/${encodeURIComponent(jeton)}`, body),
   list: (caseId) => api.get(`/reports/${caseId}`),
   download: (id) => api.get(`/reports/download/${id}`, { responseType: 'blob' }),
 
@@ -271,6 +273,16 @@ export const reportsAPI = {
   updateTemplate: (id, data) => api.put(`/reports/templates/${id}`, data),
   deleteTemplate: (id) => api.delete(`/reports/templates/${id}`),
   bookmarkNarrative: (caseId) => api.post(`/reports/${caseId}/bookmark-narrative`),
+
+  historique: (caseId, params = {}) => api.get(`/reports/${caseId}/historique`, { params }),
+  historiqueRejeu: (caseId, seq) => api.get(`/reports/${caseId}/historique/rejeu`, { params: { seq } }),
+  versions: (caseId, params) => (params ? api.get(`/reports/${caseId}/versions`, { params }) : api.get(`/reports/${caseId}/versions`)),
+  creerVersion: (caseId, libelle) => api.post(`/reports/${caseId}/versions`, { libelle }),
+  comparerVersions: (caseId, de, a) => api.get(`/reports/${caseId}/versions/comparer`, { params: { de, a } }),
+  version: (caseId, versionId) => api.get(`/reports/${caseId}/versions/${encodeURIComponent(versionId)}`),
+  verifierVersion: (caseId, versionId) => api.get(`/reports/${caseId}/versions/${encodeURIComponent(versionId)}/verifier`),
+  restaurerVersion: (caseId, versionId) => api.post(`/reports/${caseId}/versions/${encodeURIComponent(versionId)}/restaurer`),
+  attribution: (caseId, versionId) => api.get(`/reports/${caseId}/attribution`, { params: versionId && versionId !== 'courant' ? { version: versionId } : {} }),
 };
 
 export const notebookAPI = {

@@ -6,7 +6,7 @@ export async function loadDraft(pool: Pool, caseId: string): Promise<Buffer | nu
 }
 
 export async function saveDraft(
-  pool: Pool,
+  pool: Pick<Pool, 'query'>,
   caseId: string,
   ydoc: Buffer,
   textSnapshot: Record<string, string>,

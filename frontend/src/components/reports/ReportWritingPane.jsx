@@ -6,10 +6,13 @@ import ApercuPdf from './editor/ApercuPdf';
 import { libelleSection } from './editor/sections';
 
 const ReportSectionsEditor = lazy(() => import('./ReportSectionsEditor'));
+const ModeHistorique = lazy(() => import('./historique/ModeHistorique'));
+
+const LIVE_VIDE = { historique: 0, version: 0 };
 
 export default function ReportWritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
-  conflits = [], onRemplacer, onIgnorer, optionsApercu = {},
+  conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -19,14 +22,16 @@ export default function ReportWritingPane({
   const [mode, setMode] = useState('redaction');
   const apercuPossible = synchro && !obsolete && !blocage;
   const apercu = mode === 'apercu' && apercuPossible;
+  const historique = mode === 'historique';
+  const horsRedaction = apercu || historique;
   return (
     <div className="fl-redac">
-      <div className={carnetOuvert && !apercu ? 'fl-redac-grille' : 'fl-redac-grille fl-redac-sans-carnet'}>
+      <div className={carnetOuvert && !horsRedaction ? 'fl-redac-grille' : 'fl-redac-grille fl-redac-sans-carnet'}>
         <div className="fl-redac-colonne">
           <div className="fl-redac-barre fl-redac-barre-editeur">
             <h2 className="fl-redac-titre">{k('titre')}</h2>
             <div className="fl-redac-segments" role="group" aria-label={ke('mode')}>
-              <button type="button" className="fl-redac-segment" aria-pressed={apercu ? 'false' : 'true'} onClick={() => setMode('redaction')}>{ke('mode_redaction')}</button>
+              <button type="button" className="fl-redac-segment" aria-pressed={horsRedaction ? 'false' : 'true'} onClick={() => setMode('redaction')}>{ke('mode_redaction')}</button>
               <button
                 type="button"
                 className="fl-redac-segment"
@@ -37,10 +42,11 @@ export default function ReportWritingPane({
               >
                 {ke('mode_apercu')}
               </button>
+              <button type="button" className="fl-redac-segment" aria-pressed={historique ? 'true' : 'false'} onClick={() => setMode('historique')}>{ke('mode_historique')}</button>
               {!apercuPossible && <span className="sr-only" id="fl-redac-apercu-aide">{ke('apercu_hors_synchro')}</span>}
             </div>
             <span className="fl-redac-espace" />
-            {!apercu && (
+            {!horsRedaction && (
               <>
               {aiRaison && <span className="fl-redac-raison">{k(`raison_ia_${aiRaison}`)}</span>}
               <button
@@ -65,7 +71,12 @@ export default function ReportWritingPane({
             )}
           </div>
           {apercu && <ApercuPdf caseId={caseId} doc={doc} options={optionsApercu} />}
-          <div hidden={apercu}>
+          {historique && (
+            <Suspense fallback={<div className="fl-redac-attente"><Spinner text={ke('chargement')} /></div>}>
+              <ModeHistorique caseId={caseId} live={live} />
+            </Suspense>
+          )}
+          <div hidden={horsRedaction}>
           {etat === 'connexion' && (
             <div className="fl-redac-attente"><Spinner text={k('connexion_brouillon')} /></div>
           )}
@@ -90,7 +101,7 @@ export default function ReportWritingPane({
           </Suspense>
           </div>
         </div>
-        <div className="fl-redac-colonne fl-redac-colonne-carnet" id="fl-redac-carnet" hidden={!carnetOuvert || apercu}>
+        <div className="fl-redac-colonne fl-redac-colonne-carnet" id="fl-redac-carnet" hidden={!carnetOuvert || horsRedaction}>
           <NotebookSourcePane caseId={caseId} doc={doc} etat={etat} />
         </div>
       </div>

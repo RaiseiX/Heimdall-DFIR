@@ -185,6 +185,10 @@ function drawCover(doc, d, A) {
   const reportId = `HD-${(d.caseData.case_number || 'CASE').replace(/[^A-Za-z0-9]/g, '')}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
   doc.fillColor(FAINT).font(FM).fontSize(8).text(`RAPPORT ${reportId}`, MX, PH - 42, { lineBreak: false });
   doc.fillColor(FAINT).font(FM).fontSize(8).text(`${fmtDate(new Date())}  ·  ${d.generatedBy || ''}`, PW - MX - 280, PH - 42, { width: 280, align: 'right', lineBreak: false });
+  if (d.versionExport) {
+    doc.fillColor(FAINT).font(FM).fontSize(7).text(`SHA-256 ${d.versionExport.contentHash}`, MX, PH - 74, { width: CW, lineBreak: false });
+    doc.fillColor(FAINT).font(FM).fontSize(7).text(`Version ${d.versionExport.id || ''} · ${d.versionExport.hashAlgo || 'sha256-c1'}`, MX, PH - 86, { width: CW, lineBreak: false });
+  }
   const badge = d.aiNarrative ? libellesNarratif(d.narrativeOrigine).badge : null;
   if (badge) {
     doc.rect(MX, PH - 24, 5, 5).fill(A);
@@ -626,6 +630,9 @@ function addChrome(doc, d, A) {
     doc.moveTo(MX, PH - 34).lineTo(PW - MX, PH - 34).lineWidth(0.6).strokeColor(HAIR).stroke();
     doc.fillColor(FAINT).font(FM).fontSize(7).text(d.footerText || d.org || 'Heimdall DFIR', MX, PH - 26, { width: 280, lineBreak: false });
     doc.fillColor(FAINT).font(FM).fontSize(7).text(`Page ${pageNo} / ${totalNoCover}`, PW - MX - 120, PH - 26, { width: 120, align: 'right', lineBreak: false });
+    if (d.versionExport) {
+      doc.fillColor(FAINT).font(FM).fontSize(7).text(`Version v${d.versionExport.numero} · SHA-256 ${String(d.versionExport.contentHash).slice(0, 16)}… · ${d.versionExport.hashAlgo || 'sha256-c1'} · ${d.versionExport.id || ''}`, MX, PH - 16, { width: CW, lineBreak: false });
+    }
     doc.restore();
     void n;
   }
@@ -797,6 +804,13 @@ function renderReport(doc, donnees) {
   const d = { ...donnees, budgetPages: { pages: 0, max: donnees.pagesMax || PAGES_MAX, marque: false } };
   const A = (d.accentColor && /^#([0-9a-f]{6})$/i.test(d.accentColor) && d.accentColor.toLowerCase() !== '#00d4ff') ? d.accentColor : '#6E56CF';
   const sec = d.activeSections || new Set();
+
+  if (d.versionExport) {
+    doc.info.HeimdallVersion = String(d.versionExport.numero);
+    doc.info.HeimdallContentSha256 = String(d.versionExport.contentHash);
+    doc.info.HeimdallVersionId = String(d.versionExport.id || '');
+    doc.info.HeimdallHashAlgo = String(d.versionExport.hashAlgo || 'sha256-c1');
+  }
 
   drawCover(doc, d, A);
   drawExecutive(doc, d, A);

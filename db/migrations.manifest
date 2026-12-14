@@ -106,3 +106,7 @@ db/migrations/20261121130000_iocs_enrichment_and_notes.sql
 db/migrations/20261130120000_ai_providers.sql
 db/migrations/20261130150000_inbox_notifications.sql
 db/migrations/20261209120000_case_ai_provider.sql
+db/migrations/20261211120000_report_history.sql
+db/migrations/20261212090000_report_history_fixes.sql
+db/migrations/20261213090000_report_history_limits.sql
+db/migrations/20261214090000_report_templates_revisions.sql

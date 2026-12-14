@@ -25,16 +25,18 @@ import DetectionsTab from '../components/detections/DetectionsTab';
 import MitreAttackTab from '../components/mitre/MitreAttackTab';
 import { useSocket, useSocketEvent } from '../hooks/useSocket';
 import { useCaseAccessRevoked } from '../hooks/useCaseAccessRevoked';
-import { useToast } from '../components/ui/Toast';
+import { useToast, LONG_DURATION } from '../components/ui/Toast';
 import { makeEvidenceReadyHandler } from './evidenceReadyHandler';
 import MemoryUploadPanel from '../components/upload/MemoryUploadPanel';
 import ReportTemplateModal from '../components/reports/ReportTemplateModal';
 import { lancerGeneration, telechargerRapport, cleAvertissementIa } from '../components/reports/reportGeneration';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
+import { avisRestauration } from '../components/reports/historique/avisRestauration';
 import GlobalNetworkMapPage from './GlobalNetworkMapPage';
 
 const ReportWritingPane = lazy(() => import('../components/reports/ReportWritingPane'));
 const chargerEcritureRapport = () => import('../components/reports/reportWriting');
+const chargerRemplissageIa = () => import('../components/reports/reportAiFill');
 import NotebookPanel from '../components/notebook/NotebookPanel';
 import InvestigationWorkspace from '../components/investigation/InvestigationWorkspace';
 import { lienSur } from '../utils/safeUrl';
@@ -279,7 +281,7 @@ export default function CaseDetailPage({ user }) {
   const [reportGroups, setReportGroups] = useState(() => new Set(['mitre', 'killchain', 'findings', 'iocs', 'timeline', 'evidence']));
   const [aiEnabled, setAiEnabled] = useState(true);
   const [conflitsIa, setConflitsIa] = useState([]);
-  const [narratifIa, setNarratifIa] = useState(null);
+  const [jetonIa, setJetonIa] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
   const [aiDraftModel, setAiDraftModel] = useState(undefined);
@@ -339,11 +341,15 @@ export default function CaseDetailPage({ user }) {
   });
 
   const reportDocRef = useRef(null);
+  const reportProviderRef = useRef(null);
   const [reportDoc, setReportDoc] = useState(null);
   const [reportAwareness, setReportAwareness] = useState(null);
   const [reportObsolete, setReportObsolete] = useState(false);
   const [reportBlocage, setReportBlocage] = useState(null);
   const [reportSync, setReportSync] = useState('connexion');
+  const avisRestaurationRef = useRef(null);
+  avisRestaurationRef.current = (msg) => toast.info(avisRestauration(t, msg), LONG_DURATION);
+  const [reportLive, setReportLive] = useState({ historique: 0, version: 0 });
   useEffect(() => {
     if (!socket || !id) return;
     const doc = new Y.Doc();
@@ -353,10 +359,14 @@ export default function CaseDetailPage({ user }) {
     setReportBlocage(null);
     setReportSync(socket.connected === false ? 'hors_ligne' : 'connexion');
     const provider = createReportCollabProvider(socket, id, doc, {
-      onState: () => setReportSync('synchro'),
+      onState: () => { setReportSync('synchro'); setReportBlocage((b) => (b === 'historique' ? null : b)); },
       onObsolete: () => setReportObsolete(true),
       onError: (code) => (code ? setReportBlocage(code) : setReportSync('hors_ligne')),
+      onHistorique: () => setReportLive((l) => ({ ...l, historique: l.historique + 1 })),
+      onVersion: () => setReportLive((l) => ({ ...l, version: l.version + 1 })),
+      onRestauration: (msg) => avisRestaurationRef.current(msg),
     });
+    reportProviderRef.current = provider;
     setReportAwareness(provider.awareness);
     const surDeconnexion = () => setReportSync('hors_ligne');
     const surConnexion = () => setReportSync('connexion');
@@ -366,6 +376,7 @@ export default function CaseDetailPage({ user }) {
       socket.off('disconnect', surDeconnexion);
       socket.off('connect', surConnexion);
       provider.destroy();
+      reportProviderRef.current = null;
       doc.destroy();
       reportDocRef.current = null;
       setReportDoc(null);
@@ -375,9 +386,13 @@ export default function CaseDetailPage({ user }) {
 
   const retryReportSync = useCallback(() => {
     if (!socket) return;
+    if (reportBlocage === 'historique' && reportProviderRef.current) {
+      reportProviderRef.current.rejoindre();
+      return;
+    }
     if (socket.connected) socket.disconnect();
     socket.connect();
-  }, [socket]);
+  }, [socket, reportBlocage]);
 
   const refreshEvResultMap = useCallback(async () => {
     try {
@@ -730,29 +745,38 @@ export default function CaseDetailPage({ user }) {
   };
 
   const generateAiDraft = async () => {
-    const doc = reportDocRef.current;
-    if (!doc) return;
-    setAiLoading(true); setAiError(''); setConflitsIa([]); setNarratifIa(null); setAiDraftModel(undefined);
+    if (!reportDocRef.current) return;
+    setAiLoading(true); setAiError(''); setConflitsIa([]); setJetonIa(null); setAiDraftModel(undefined);
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
-      const { preRemplir } = await chargerEcritureRapport();
-      const { data } = await rAPI.aiDraft(c.id, {});
-      const narratif = data.narrative || {};
-      if (data.ai_generated === true) setAiDraftModel(data.model || null);
-      const { conflits } = preRemplir(doc, narratif, { modele: data.model || null });
-      if (conflits.length) { setNarratifIa(narratif); setConflitsIa(conflits); }
+      const { remplirParIa, avecErreursTraduites } = await chargerRemplissageIa();
+      const { conflits, jeton, modele } = await remplirParIa(avecErreursTraduites(rAPI, t), c.id);
+      setAiDraftModel(modele);
+      if (conflits.length && jeton) { setJetonIa(jeton); setConflitsIa(conflits); }
     } catch (e) {
-      setAiError(e?.response?.data?.error || t('casedetail.ai_generation_failed'));
+      const { erreurAiFill } = await chargerRemplissageIa();
+      const erreur = erreurAiFill(e, t('casedetail.ai_generation_failed'));
+      setAiError(erreur.cle ? t(erreur.cle) : erreur.message);
     }
     setAiLoading(false);
   };
 
   const remplacerConflitsIa = async () => {
-    const { preRemplir } = await chargerEcritureRapport();
-    preRemplir(reportDocRef.current, narratifIa, { forcer: conflitsIa, modele: aiDraftModel || null });
-    setConflitsIa([]); setNarratifIa(null);
+    const sections = conflitsIa;
+    const jeton = jetonIa;
+    setConflitsIa([]); setJetonIa(null);
+    if (!jeton || !sections.length) return;
+    try {
+      const { reportsAPI: rAPI } = await import('../utils/api');
+      const { appliquerConflitsIa, avecErreursTraduites } = await chargerRemplissageIa();
+      await appliquerConflitsIa(avecErreursTraduites(rAPI, t), c.id, jeton, sections);
+    } catch (e) {
+      const { erreurAiFill } = await chargerRemplissageIa();
+      const erreur = erreurAiFill(e, t('casedetail.ai_generation_failed'));
+      setAiError(erreur.cle ? t(erreur.cle) : erreur.message);
+    }
   };
-  const garderConflitsIa = () => { setConflitsIa([]); setNarratifIa(null); };
+  const garderConflitsIa = () => { setConflitsIa([]); setJetonIa(null); };
 
   const optionsRapport = () => ({
     aiEnabled,
@@ -769,14 +793,17 @@ export default function CaseDetailPage({ user }) {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { optionsDeGeneration } = await chargerEcritureRapport();
       const opts = optionsDeGeneration(optionsRapport());
-      const res = await lancerGeneration(rAPI, c.id, opts, t('casedetail.report_generation_failed'));
+      const { avecErreursTraduites } = await chargerRemplissageIa();
+      const res = await lancerGeneration(avecErreursTraduites(rAPI, t), c.id, opts, t('casedetail.report_generation_failed'));
+      if (res.erreur) setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportId(res.reportId);
       setReportDone(res.termine);
       const cleIa = cleAvertissementIa(res.aiStatus);
-      setReportAiWarning(cleIa ? t(cleIa) : '');
+      setReportAiWarning([cleIa ? t(cleIa) : '', res.avertissement].filter(Boolean).join(' '));
       setReportError(res.erreur);
     } catch (e) {
       setReportId(null);
+      setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportError(e?.response?.data?.error || t('casedetail.report_generation_failed'));
     }
     setGenerating(false);
@@ -787,7 +814,8 @@ export default function CaseDetailPage({ user }) {
     setReportError('');
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
-      const res = await telechargerRapport(rAPI, reportId, t('casedetail.report_download_failed'));
+      const { avecErreursTraduites } = await chargerRemplissageIa();
+      const res = await telechargerRapport(avecErreursTraduites(rAPI, t), reportId, t('casedetail.report_download_failed'));
       if (res.erreur) { setReportError(res.erreur); return; }
       const url = window.URL.createObjectURL(new Blob([res.blob], { type: 'application/pdf' }));
       const link = document.createElement('a');
@@ -1378,7 +1406,7 @@ export default function CaseDetailPage({ user }) {
                 )}
                 <button
                   onClick={() => { const tid = drawerEv.id; setDrawerEv(null); navigate(`/cases/${id}/collections/${tid}`); }}
-                  style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px 12px', borderRadius: 3, cursor: 'pointer', background: 'var(--fl-accent)', color: '#fff', border: 'none', fontFamily: 'var(--f-mono, monospace)', fontSize: FS_TEXTE, fontWeight: 600 }}>
+                  style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px 12px', borderRadius: 3, cursor: 'pointer', background: 'var(--fl-accent)', color: 'var(--fl-on-accent)', border: 'none', fontFamily: 'var(--f-mono, monospace)', fontSize: FS_TEXTE, fontWeight: 600 }}>
                   {t('casedetail.open_collection_arrow')}
                 </button>
               </div>
@@ -1880,6 +1908,7 @@ export default function CaseDetailPage({ user }) {
                       onRemplacer={remplacerConflitsIa}
                       onIgnorer={garderConflitsIa}
                       optionsApercu={optionsRapport()}
+                      live={reportLive}
                     />
                     </Suspense>
                     {aiDraftModel !== undefined && (
