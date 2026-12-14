@@ -43,6 +43,7 @@ const evidenceDeletionPreviewRoutes = require('./routes/evidenceDeletionPreview'
 const timelineRoutes = require('./routes/timeline');
 const iocRoutes = require('./routes/iocs');
 const networkRoutes = require('./routes/network');
+const reportTemplatesRoutes = require('./routes/reportTemplates');
 const reportHistoryRoutes = require('./routes/reportHistory');
 const reportAiFillRoutes = require('./routes/reportAiFill');
 const reportRoutes = require('./routes/reports');
@@ -173,6 +174,7 @@ app.use('/api/evidence', evidenceRoutes);
 app.use('/api/timeline', timelineRoutes);
 app.use('/api/iocs', iocRoutes);
 app.use('/api/network', networkRoutes);
+app.use('/api/reports/templates', reportTemplatesRoutes);
 app.use('/api/reports', reportHistoryRoutes);
 app.use('/api/reports', reportAiFillRoutes);
 app.use('/api/reports', reportRoutes);

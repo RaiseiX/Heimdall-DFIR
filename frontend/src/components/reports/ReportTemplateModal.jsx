@@ -2,6 +2,9 @@
 import { useState, useEffect } from 'react';
 import { X, Plus, Trash2, Save, FileText, Check } from 'lucide-react';
 import { reportsAPI } from '../../utils/api';
+import { currentUser } from '../../utils/auth';
+
+const ELEVATED = new Set(['admin', 'team_lead']);
 
 const ALL_SECTIONS = [
   { id: 'summary',      label: 'Case summary' },
@@ -43,6 +46,7 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
   const [editing, setEditing]     = useState(null);
   const [saving, setSaving]       = useState(false);
   const [error, setError]         = useState('');
+  const canWrite = ELEVATED.has(currentUser().role);
 
   useEffect(() => {
     reportsAPI.listTemplates()
@@ -148,7 +152,7 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
             borderRight: editing ? '1px solid var(--fl-card)' : 'none',
             padding: 12, display: 'flex', flexDirection: 'column', gap: 6,
           }}>
-            <button
+            {canWrite && <button
               onClick={startNew}
               style={{
                 display: 'flex', alignItems: 'center', gap: 6,
@@ -158,11 +162,11 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
               }}
             >
               <Plus size={11} /> New template
-            </button>
+            </button>}
 
             {templates.length === 0 && (
               <div style={{ fontSize: 11, color: 'var(--fl-muted)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', textAlign: 'center', padding: '16px 0' }}>
-                No templates - create one.
+                {canWrite ? 'No templates - create one.' : 'No templates available.'}
               </div>
             )}
 
@@ -177,7 +181,7 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <div style={{ flex: 1, minWidth: 0 }} onClick={() => startEdit(tpl)}>
+                  <div style={{ flex: 1, minWidth: 0 }} onClick={canWrite && tpl.origine !== 'integre' ? () => startEdit(tpl) : undefined}>
                     <div style={{ fontSize: 11, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-dim)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {tpl.name}
                     </div>
@@ -200,19 +204,21 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
                       <Check size={12} />
                     </button>
                   )}
-                  <button
-                    onClick={() => handleDelete(tpl.id)}
-                    title="Delete"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fl-muted)', padding: 2, flexShrink: 0 }}
-                  >
-                    <Trash2 size={11} />
-                  </button>
+                  {canWrite && tpl.origine !== 'integre' && (
+                    <button
+                      onClick={() => handleDelete(tpl.id)}
+                      title="Delete"
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fl-muted)', padding: 2, flexShrink: 0 }}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
           </div>
 
-          {editing && (
+          {canWrite && editing && (
             <div style={{ flex: 1, padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>

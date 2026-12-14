@@ -22,6 +22,8 @@ const { HASH_ALGO } = require('../services/reportCanonique');
 const { reserverVersionLourde, repondreLimite } = require('../services/reportRateLimite');
 const { reconcilierParDossier } = require('../services/reportExportOrphelins');
 const { produireNarratif, ErreurNarratif } = require('../services/reportAiDraft');
+const templatesStore = require('../services/reportTemplatesStore');
+const { configDepuisContenu } = require('../services/reportTemplates');
 
 const apercusEnCours = new Set();
 
@@ -61,72 +63,6 @@ function repondreErreurFournisseur(res, chemin, err) {
 const router = express.Router();
 router.use(authenticate);
 router.param('caseId', caseAccessParam);
-
-router.get('/templates', authenticate, async (req, res) => {
-  try {
-    const result = await pool.query(`
-      SELECT t.*, u.full_name as created_by_name
-      FROM report_templates t LEFT JOIN users u ON u.id = t.created_by
-      ORDER BY t.created_at DESC
-    `);
-    res.json(result.rows);
-  } catch (err) {
-    logger.error('List templates error:', err);
-    res.status(500).json({ error: 'Erreur serveur' });
-  }
-});
-
-router.post('/templates', authenticate, async (req, res) => {
-  try {
-    const { name, description, config } = req.body;
-    if (!name) return res.status(400).json({ error: 'Nom requis' });
-    const result = await pool.query(
-      `INSERT INTO report_templates (name, description, config, created_by)
-       VALUES ($1, $2, $3, $4) RETURNING *`,
-      [name, description || '', config || {}, req.user.id]
-    );
-    res.status(201).json(result.rows[0]);
-  } catch (err) {
-    logger.error('Create template error:', err);
-    res.status(500).json({ error: 'Erreur création template' });
-  }
-});
-
-const MODELE_INTROUVABLE = { error: 'Template non trouvé' };
-const estIdModele = (v) => typeof v === 'string' && /^\d{1,9}$/.test(v);
-
-router.put('/templates/:id', authenticate, async (req, res) => {
-  try {
-    if (!estIdModele(req.params.id)) return res.status(404).json(MODELE_INTROUVABLE);
-    const { name, description, config, is_default } = req.body;
-    const result = await pool.query(
-      `UPDATE report_templates
-       SET name=$1, description=$2, config=$3, is_default=$4, updated_at=NOW()
-       WHERE id=$5 AND (created_by=$6 OR $7::boolean) RETURNING *`,
-      [name, description || '', config || {}, !!is_default, req.params.id, req.user.id, ELEVATED.has(req.user.role)]
-    );
-    if (result.rows.length === 0) return res.status(404).json(MODELE_INTROUVABLE);
-    res.json(result.rows[0]);
-  } catch (err) {
-    logger.error('Update template error:', err);
-    res.status(500).json({ error: 'Erreur mise à jour template' });
-  }
-});
-
-router.delete('/templates/:id', authenticate, async (req, res) => {
-  try {
-    if (!estIdModele(req.params.id)) return res.status(404).json(MODELE_INTROUVABLE);
-    const result = await pool.query(
-      'DELETE FROM report_templates WHERE id=$1 AND (created_by=$2 OR $3::boolean) RETURNING id',
-      [req.params.id, req.user.id, ELEVATED.has(req.user.role)]
-    );
-    if (result.rows.length === 0) return res.status(404).json(MODELE_INTROUVABLE);
-    res.json({ deleted: true });
-  } catch (err) {
-    logger.error('Delete template error:', err);
-    res.status(500).json({ error: 'Erreur suppression template' });
-  }
-});
 
 // Generate the AI narrative ONLY (for the analyst to review/edit in the code editor
 // before it's baked into the PDF). Returns { narrative: {field: text, ...} }.
@@ -268,7 +204,42 @@ function presentationDuGabarit(v) {
   return undefined;
 }
 
-async function figerVersionExport(caseId, userId, ip) {
+const RE_ID_MODELE = /^\d{1,9}$/;
+
+function idModeleClient(v) {
+  if (typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 999999999) return v;
+  if (typeof v === 'string' && RE_ID_MODELE.test(v) && Number(v) > 0) return Number(v);
+  return null;
+}
+
+async function configDuModele(templateId, contenu) {
+  let extras = {};
+  try {
+    const { rows } = await pool.query('SELECT config FROM report_templates WHERE id = $1', [templateId]);
+    const stockee = rows[0] && rows[0].config;
+    if (stockee && typeof stockee === 'object' && typeof stockee.use_ai === 'boolean') extras = { use_ai: stockee.use_ai };
+  } catch (err) {
+    logger.warn('[report] template options unavailable:', err && err.message);
+  }
+  return configDepuisContenu(contenu, extras);
+}
+
+async function choisirModeleExport(caseId, templateIdClient, user) {
+  if (templateIdClient !== undefined && templateIdClient !== null && templateIdClient !== '') {
+    const id = idModeleClient(templateIdClient);
+    if (id === null) return null;
+    const modele = await templatesStore.lireModele(pool, id);
+    if (!modele || !modele.revision) return null;
+    if (modele.archive_le && !ELEVATED.has(user.role)) return null;
+    const stockee = modele.config && typeof modele.config === 'object' ? modele.config : {};
+    const extras = typeof stockee.use_ai === 'boolean' ? { use_ai: stockee.use_ai } : {};
+    return { revisionId: modele.revision.id, config: configDepuisContenu(modele.revision.contenu, extras) };
+  }
+  const resolu = await templatesStore.resoudreModele(pool, caseId);
+  return { revisionId: resolu.revision_id, config: await configDuModele(resolu.template_id, resolu.contenu) };
+}
+
+async function figerVersionExport(caseId, userId, ip, templateRevisionId = null) {
   const gele = await reportDocs.geler(pool, caseId);
   const modificationsExclues = gele.modificationsExclues === true;
   const empreinte = hashDepuisYdoc(gele.ydoc);
@@ -277,17 +248,18 @@ async function figerVersionExport(caseId, userId, ip) {
     await client.query('BEGIN');
     await verrouillerVersions(client, caseId);
     const derniere = await client.query(
-      `SELECT id, case_id, numero, nature, libelle, created_by, log_seq, content_hash, hash_algo, restaure_depuis, created_at
+      `SELECT id, case_id, numero, nature, libelle, created_by, log_seq, content_hash, hash_algo, restaure_depuis, template_revision_id, created_at
          FROM report_versions WHERE case_id = $1 AND nature = 'export' ORDER BY created_at DESC, id DESC LIMIT 1`,
       [caseId],
     );
     const existante = derniere.rows[0];
-    if (existante && existante.content_hash === empreinte && existante.hash_algo === HASH_ALGO) {
+    if (existante && existante.content_hash === empreinte && existante.hash_algo === HASH_ALGO
+      && (existante.template_revision_id ?? null) === (templateRevisionId ?? null)) {
       await client.query('COMMIT');
       return { version: existante, ydoc: gele.ydoc, reutilisee: true, modificationsExclues };
     }
     const version = await creerVersion(client, caseId, {
-      nature: 'export', createdBy: userId, logSeq: gele.logSeq, ydoc: gele.ydoc, ip, sansQuota: true, modificationsExclues,
+      nature: 'export', createdBy: userId, logSeq: gele.logSeq, ydoc: gele.ydoc, ip, sansQuota: true, modificationsExclues, templateRevisionId,
     });
     await client.query('COMMIT');
     return { version, ydoc: gele.ydoc, reutilisee: false, modificationsExclues };
@@ -389,11 +361,9 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       ai_narrative: bodyAiNarrative,   // analyst-edited AI narrative (from the code-editor) — used as-is when present
       use_draft: bodyUseDraft,
     } = req.body;
-    let tplConfig = null;
-    if (templateId) {
-      const tplResult = await pool.query('SELECT config FROM report_templates WHERE id=$1', [templateId]);
-      if (tplResult.rows.length > 0) tplConfig = tplResult.rows[0].config;
-    }
+    const modeleRetenu = await choisirModeleExport(caseId, templateId, req.user);
+    if (!modeleRetenu) return res.status(404).json({ error: 'Template non trouvé', code: 'modele_introuvable' });
+    const tplConfig = modeleRetenu.config;
     const ALL_SECTIONS = ['summary','evidence','timeline','iocs','mitre','killchain','workflow','triage','yara','threat_intel','bookmarks','hayabusa','sigma','custody','dfiq'];
     // Priority: explicit body selection → saved template → everything.
     const activeSections = new Set(
@@ -623,7 +593,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (useDraft && !apercu) {
       let fige;
       try {
-        fige = await figerVersionExport(caseId, req.user.id, req.ip);
+        fige = await figerVersionExport(caseId, req.user.id, req.ip, modeleRetenu.revisionId);
       } finally {
         libererReservation();
       }
@@ -771,6 +741,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
             report_id: inseree.rows[0].id,
             version_id: versionExport.id,
             version_numero: versionExport.numero,
+            template_revision_id: modeleRetenu.revisionId,
             content_hash: versionExport.contentHash,
             hash_algo: versionExport.hashAlgo,
             pdf_sha256: pdfSha256,
@@ -795,7 +766,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         [caseId, `Rapport - ${caseData.case_number}`, contenuRapport, req.user.id, filePath]
       );
 
-      await auditLog(req.user.id, 'generate_report', 'report', reportResult.rows[0].id, { case_number: caseData.case_number }, req.ip);
+      await auditLog(req.user.id, 'generate_report', 'report', reportResult.rows[0].id, { case_number: caseData.case_number, template_revision_id: modeleRetenu.revisionId }, req.ip);
 
       res.json({
         report: reportResult.rows[0],
