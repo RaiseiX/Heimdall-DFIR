@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useTimelineStore } from '../store/useTimelineStore';
 
 export default function GroupPanel() {
+  const { t } = useTranslation();
   const { groupByFields, addGroupByField, removeGroupByField, setGroupByFields } = useTimelineStore();
   const [dragOver, setDragOver]       = useState(false);
   const [chipDragIdx, setChipDragIdx] = useState(null);
@@ -68,15 +70,15 @@ export default function GroupPanel() {
       {!hasGroups && (
         <span style={{
           fontSize: 9, color: 'var(--fl-dim)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)',
-          letterSpacing: '0.06em', userSelect: 'none', pointerEvents: 'none',
+          userSelect: 'none', pointerEvents: 'none',
         }}>
-          Drag a column header here to group
+          {t('timeline.group_hint')}
         </span>
       )}
       {hasGroups && (
         <>
           <span style={{ fontSize: 8, color: 'var(--fl-dim)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', flexShrink: 0 }}>
-            Group by:
+            {t('timeline.group_by')}
           </span>
           {groupByFields.map((f, idx) => (
             <div

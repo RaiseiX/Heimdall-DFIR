@@ -4,6 +4,10 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Loader2, Palette, Columns, Download } from 'lucide-react';
 import { useTimelineStore } from '../store/useTimelineStore';
 import { collectionAPI } from '../../../utils/api';
+import { useToast } from '../../ui/Toast';
+import { buildExportParams } from '../utils/queryParams';
+import { activeFilters, describeFilter } from '../utils/activeFilters';
+import { controlStyle, controlHover } from '../../ui/controlIdiom';
 import ColorRulesManager from '../../../components/timeline/ColorRulesManager';
 import { EventRow } from './EventRow';
 import { GroupRow } from './GroupRow';
@@ -14,6 +18,12 @@ import GroupPanel from './GroupPanel';
 import ColumnManager from './ColumnManager';
 
 const INLINE_PICTO = { verticalAlign: '-1px' };
+
+const EMPTY_BOX = {
+  display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6,
+  height: 200, color: 'var(--fl-muted)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)',
+  fontSize: 11, textAlign: 'center', padding: '0 24px',
+};
 
 const PREFIX = '4px';
 const DEFAULT_PINNED = ['timestamp'];
@@ -49,8 +59,14 @@ export default function EventGrid() {
     groupByFields, caseId, page, totalPages, pageSize, dynamicColsRev,
     setSelectedRow, setSort, loadMore,
     artifactTypes, huntMessage, density,
-    rawKeys, loadRawKeys,
+    rawKeys, loadRawKeys, loadError, loadTimeline,
   } = useTimelineStore();
+  const { toast } = useToast();
+  const [exporting, setExporting] = useState(false);
+  const filterState = useTimelineStore();
+  const activeList = useMemo(
+    () => activeFilters(filterState).map(f => describeFilter(f, t)),
+    [filterState, t]);
 
   const countState = describeCount({ loading, total });
 
@@ -318,32 +334,23 @@ export default function EventGrid() {
 
   const handleExportCsv = useCallback(async () => {
     const s = useTimelineStore.getState();
-    const params = {
-      sort_dir: s.sortDir, sort_col: s.sortCol,
-      ...(s.search        ? { search: s.search, search_op: s.searchOp } : {}),
-      ...(s.artifactTypes.length ? { artifact_types: s.artifactTypes.join(',') } : {}),
-      ...(s.startTime     ? { start_time: new Date(s.startTime).toISOString() } : {}),
-      ...(s.endTime       ? { end_time:   new Date(s.endTime).toISOString()   } : {}),
-      ...(s.hostFilter    ? { host_name:  s.hostFilter  } : {}),
-      ...(s.userFilter    ? { user_name:  s.userFilter  } : {}),
-      ...(s.toolFilter    ? { tool:       s.toolFilter  } : {}),
-      ...(s.eventIdFilter ? { event_id:   s.eventIdFilter } : {}),
-      ...(s.extFilter     ? { ext:        s.extFilter   } : {}),
-      ...(s.tagFilter     ? { tag:        s.tagFilter   } : {}),
-      ...(s.hitsOnly      ? { detections: 'hits_only'  } : {}),
-    };
+    if (!s.caseId) return;
+    setExporting(true);
     try {
-      const res = await collectionAPI.exportCsv(s.caseId, params);
+      const res = await collectionAPI.exportCsv(s.caseId, buildExportParams(s));
       const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }));
       const a   = document.createElement('a');
       a.href     = url;
       a.download = `timeline-${s.caseId}-${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error('CSV export failed', err);
+      toast.success(t('timeline.feedback.export_done'));
+    } catch {
+      toast.error(t('timeline.feedback.export_failed'));
+    } finally {
+      setExporting(false);
     }
-  }, []);
+  }, [toast, t]);
 
   const [showColManager,   setShowColManager]   = useState(false);
   const [showRulesManager, setShowRulesManager] = useState(false);
@@ -369,7 +376,8 @@ export default function EventGrid() {
         {loading && <Loader2 size={12} style={{ color: 'var(--fl-accent)', animation: 'spin 1s linear infinite', flexShrink: 0 }} />}
         <button
           onClick={() => setShowRulesManager(true)}
-          title="Color rules"
+          title={t('timeline.color_rules')}
+          aria-label={t('timeline.color_rules')}
           style={{
             background: 'none', border: 'none', cursor: 'pointer', padding: '2px 5px',
             borderRadius: 3, display: 'flex', alignItems: 'center',
@@ -381,7 +389,8 @@ export default function EventGrid() {
         </button>
         <button
           onClick={handleExportCsv}
-          title="Export timeline as CSV (current filters)"
+          disabled={exporting}
+          title={t('timeline.export_csv_title')}
           style={{
             background: 'none', border: 'none', cursor: 'pointer', padding: '2px 6px',
             borderRadius: 3, display: 'flex', alignItems: 'center', gap: 3,
@@ -390,7 +399,7 @@ export default function EventGrid() {
           onMouseEnter={e => { e.currentTarget.style.color = 'var(--fl-accent)'; e.currentTarget.style.background = 'var(--fl-panel)'; }}
           onMouseLeave={e => { e.currentTarget.style.color = 'var(--fl-subtle)'; e.currentTarget.style.background = 'none'; }}
         >
-          <Download size={11} style={INLINE_PICTO} /> CSV
+          <Download size={11} style={INLINE_PICTO} /> {exporting ? t('timeline.export_csv_running') : 'CSV'}
         </button>
         <div style={{ flex: 1 }} />
         {artifactTypes.length === 1 && (
@@ -401,14 +410,14 @@ export default function EventGrid() {
           </span>
         )}
         <span style={{ fontSize: 9, color: countState.kind === 'count' ? 'var(--fl-muted)' : 'var(--fl-subtle)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)' }}>
-          {countState.kind === 'loading' ? t('timeline.count_loading')
+          {loadError ? '' : countState.kind === 'loading' ? t('timeline.count_loading')
             : countState.kind === 'empty' ? t('timeline.count_empty')
-            : `${countState.total.toLocaleString(i18n.language)} events`}
+            : t('timeline.events_count', { formatted: countState.total.toLocaleString(i18n.language) })}
         </span>
         <div style={{ position: 'relative' }}>
           <button
             onClick={() => setShowColManager(v => !v)}
-            title="Show/hide columns"
+            title={t('timeline.columns_toggle')}
             style={{
               background: 'none', border: 'none', cursor: 'pointer', padding: '2px 5px',
               borderRadius: 3, display: 'flex', alignItems: 'center',
@@ -501,13 +510,13 @@ export default function EventGrid() {
               return (
                 <div ref={loadMoreRef} key={vi.key} style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: 'center', height: rowHeightFor(density, item), borderTop: '1px solid var(--fl-border)', background: 'var(--fl-bg)' }}>
                   {loading
-                    ? <span style={{ fontSize: 10, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-muted)', display: 'flex', alignItems: 'center', gap: 6 }}><Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> Loading…</span>
+                    ? <span style={{ fontSize: 10, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-muted)', display: 'flex', alignItems: 'center', gap: 6 }}><Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> {t('timeline.loading_more')}</span>
                     : <button
                         onClick={loadMore}
                         style={{ padding: '5px 16px', borderRadius: 5, background: 'var(--fl-card)', border: '1px solid color-mix(in srgb, var(--fl-accent) 25%, transparent)', color: 'var(--fl-accent)', cursor: 'pointer', fontSize: 10, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)' }}
                       >
-                        ↓ Load next {pageSize} events
-                        <span style={{ color: 'var(--fl-muted)', marginLeft: 6 }}>(showing {records.length.toLocaleString(i18n.language)} of {total.toLocaleString(i18n.language)})</span>
+                        {t('timeline.load_next', { count: pageSize })}
+                        <span style={{ color: 'var(--fl-muted)', marginLeft: 6 }}>{t('timeline.load_next_showing', { shown: records.length.toLocaleString(i18n.language), total: total.toLocaleString(i18n.language) })}</span>
                       </button>
                   }
                 </div>
@@ -566,9 +575,26 @@ export default function EventGrid() {
           })}
         </div>
 
-        {!loading && records.length === 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 200, color: 'var(--fl-muted)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', fontSize: 11, textAlign: 'center', padding: '0 24px' }}>
-            {huntMessage || 'No events match current filters'}
+        {!loading && loadError && (
+          <div role="alert" style={EMPTY_BOX}>
+            <span style={{ color: 'var(--fl-danger)' }}>{t(loadError)}</span>
+            <span style={{ color: 'var(--fl-subtle)' }}>{t('timeline.load_error_hint')}</span>
+            <button onClick={() => loadTimeline()} style={controlStyle(false)} {...controlHover(false)}>
+              {t('timeline.retry')}
+            </button>
+          </div>
+        )}
+
+        {!loading && !loadError && records.length === 0 && (
+          <div style={EMPTY_BOX}>
+            {huntMessage ? <span>{huntMessage}</span> : activeList.length > 0 ? (
+              <>
+                <span>{t('timeline.empty_with_filters')}</span>
+                <span style={{ color: 'var(--fl-subtle)', maxWidth: 560, overflowWrap: 'anywhere' }}>
+                  {activeList.join(' · ')}
+                </span>
+              </>
+            ) : <span>{t('timeline.empty_no_filters')}</span>}
           </div>
         )}
       </div>

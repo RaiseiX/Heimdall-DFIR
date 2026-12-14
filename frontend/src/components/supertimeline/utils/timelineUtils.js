@@ -176,10 +176,6 @@ export function splitPathTail(path) {
   return { head: s.slice(0, cut + 1), tail: s.slice(cut + 1) };
 }
 
-export function initialExplorerOpen(stored) {
-  return stored === 'true';
-}
-
 export const ANCIENT_BEFORE_YEAR = 1980;
 const ANCIENT_BEFORE_MS = Date.UTC(ANCIENT_BEFORE_YEAR, 0, 1);
 
