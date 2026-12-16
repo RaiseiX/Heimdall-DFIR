@@ -573,7 +573,7 @@ async function casePlatforms(pool: Pool, caseId: string): Promise<Set<string>> {
 
   // Fallback only — parser_results.platform (Task 2) is provenance, never the
   // source of truth. Guarded separately: that column only exists once
-  // db/migrations/20260807010000_collection_platform.sql has run, and this
+  // db/migrations/collection_platform.sql has run, and this
   // hunt must not hard-fail on a database where it hasn't (or hasn't yet on
   // every environment) — the whole point of this policy is that "unknown" is
   // handled by running everything, never by erroring out.

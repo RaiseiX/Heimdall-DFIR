@@ -15,7 +15,7 @@ const COLLECTION_TIMELINE_STATEMENTS = [
      result_id     UUID REFERENCES parser_results(id) ON DELETE CASCADE,
      evidence_id   UUID REFERENCES evidence(id) ON DELETE CASCADE,
      -- Nullable: inventory rows (timestamp_kind = 'inventory') carry no date of
-     -- their own. See db/migrations/20260818150000_collection_timeline_nullable_timestamp.sql
+     -- their own. See db/migrations/collection_timeline_nullable_timestamp.sql
      -- — that migration is what converts an *existing* table; this CREATE only
      -- shapes a table born from this file, since the guarded batch below skips
      -- when every expected column is already present.

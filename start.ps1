@@ -232,6 +232,10 @@ $onDisk += Get-ChildItem (Join-Path $dbPath "migrations\*.sql") -ErrorAction Sil
     ForEach-Object { "db/migrations/$($_.Name)" }
 $missing = $false
 foreach ($f in $onDisk) {
+    if ((Split-Path $f -Leaf) -match '^\d{14}_') {
+        Write-Err "Migration names carry no date prefix: $f"
+        $missing = $true
+    }
     if ($manifestEntries -notcontains $f) {
         Write-Err "Migration not listed in db/migrations.manifest: $f"
         $missing = $true
@@ -249,6 +253,17 @@ docker run --rm `
     postgres:16-alpine `
     psql -h yggdrasil -U forensiclab forensiclab -c `
     "CREATE TABLE IF NOT EXISTS schema_migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT NOW());" 2>&1 | Out-Null
+
+docker run --rm `
+    --network $network `
+    -e "PGPASSWORD=$DB_PASSWORD_VAL" `
+    postgres:16-alpine `
+    psql -h yggdrasil -U forensiclab forensiclab -v ON_ERROR_STOP=1 -c `
+    "UPDATE schema_migrations m SET filename = regexp_replace(filename, '^[0-9]{14}_', '') WHERE m.filename ~ '^[0-9]{14}_' AND NOT EXISTS (SELECT 1 FROM schema_migrations d WHERE d.filename = regexp_replace(m.filename, '^[0-9]{14}_', ''));" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Err "Could not rename the recorded migrations to their undated names."
+    exit 1
+}
 
 foreach ($rel in $manifestEntries) {
     # repo-root-relative -> absolute path under $dbPath; track by basename (as migrate.sh does)
