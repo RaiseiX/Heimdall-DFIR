@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { SECTIONS_EDITEUR, libelleSection } from './editor/sections';
@@ -10,6 +10,9 @@ import PlanRapport from './editor/PlanRapport';
 import SelecteurCarnet from './editor/SelecteurCarnet';
 import { prochainePlageIa } from './editor/etatSection';
 import { contenuInsertion, insererDansSection, preparerEntree } from './reportWriting';
+import useStyleModele from './style/useStyleModele';
+import EtatModele from './style/EtatModele';
+import ReperesPage from './style/ReperesPage';
 
 const DUREE_MESSAGE_MS = 7000;
 
@@ -28,6 +31,9 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const [autres, setAutres] = useState(() => lireAutres(awareness));
   const barreRef = useRef(null);
   const racineRef = useRef(null);
+  const pageRef = useRef(null);
+  const styleModele = useStyleModele(caseId);
+  const variables = styleModele.variables;
   const minuteurMessage = useRef(null);
   const aFocalise = useRef(false);
 
@@ -216,9 +222,17 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     if (!actif) setLien(null);
   }, [actif]);
 
+  useLayoutEffect(() => {
+    const el = racineRef.current;
+    if (!el || !variables) return undefined;
+    Object.entries(variables).forEach(([cle, valeur]) => el.style.setProperty(cle, valeur));
+    return () => Object.keys(variables).forEach((cle) => el.style.removeProperty(cle));
+  }, [variables]);
+
   return (
-    <div className="fl-redac-editeur" ref={racineRef}>
+    <div className="fl-redac-editeur" ref={racineRef} data-style-modele={variables ? '' : undefined}>
       <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
+      <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} />
       <BarreOutils editor={editeur} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onEchap={rendreFocus} barreRef={barreRef} />
       {lien && createPortal(
         <DialogueLien
@@ -244,7 +258,8 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
         onProchaineVide={prochaineVide}
         onProchainIa={prochainIa}
       />
-      <article className="fl-redac-page" aria-label={ke('page')}>
+      <article className="fl-redac-page" aria-label={ke('page')} ref={pageRef}>
+        {variables && <ReperesPage cible={pageRef} hauteurUtile={variables['--rpt-hauteur-utile']} />}
         {SECTIONS_EDITEUR.map((cle) => (
           <SectionEditeur
             key={cle}

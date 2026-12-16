@@ -1103,7 +1103,7 @@
       "search_save_failed": "La recherche n'a pas été enregistrée",
       "search_rename_failed": "La recherche n'a pas été renommée",
       "notes_load_failed": "Les notes n'ont pas pu être chargées",
-    "search_delete_failed": "La recherche n'a pas été supprimée"
+      "search_delete_failed": "La recherche n'a pas été supprimée"
     },
     "help_header": "Aide — recherche et filtres",
     "tips": {
@@ -2833,7 +2833,11 @@
         "apercu_erreur": "Aperçu impossible",
         "apercu_reessayer": "Réessayer",
         "apercu_hors_synchro": "L'aperçu est disponible quand le brouillon est synchronisé.",
-        "apercu_deja_en_cours": "Un aperçu est déjà en cours"
+        "apercu_deja_en_cours": "Un aperçu est déjà en cours",
+        "modele_nom": "Modèle « {{nom}} », révision {{numero}}",
+        "modele_polices_indisponibles": "Polices du modèle non chargées : les retours à la ligne peuvent différer de ceux du PDF, qui garde les polices du modèle.",
+        "modele_erreur": "Style du modèle non chargé : la page garde l'apparence de l'éditeur. Le PDF utilise toujours le modèle.",
+        "fin_page": "Fin de page {{n}}, environ"
       },
       "historique": {
         "onglets": "Vues de l'historique",
