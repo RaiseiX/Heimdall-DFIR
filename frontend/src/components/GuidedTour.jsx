@@ -183,7 +183,7 @@ export default function GuidedTour({ onClose }) {
               ) : (
                 <button onClick={() => setIdx(i => i + 1)} style={{
                   display: 'flex', alignItems: 'center', gap: 6, padding: '7px 16px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, cursor: 'pointer',
-                  border: '1px solid var(--fl-accent)', color: '#fff', fontFamily: 'var(--f-ui, "Inter", sans-serif)',
+                  border: '1px solid var(--fl-accent)', color: 'var(--fl-on-accent)', fontFamily: 'var(--f-ui, "Inter", sans-serif)',
                   background: 'linear-gradient(180deg, color-mix(in srgb, var(--fl-accent) 90%, white), var(--fl-accent))',
                 }}>
                   {t('tour.next')} <ArrowRight size={15} />

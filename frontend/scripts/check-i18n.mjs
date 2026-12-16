@@ -10,6 +10,15 @@ export function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+const localePaths = {
+  fr: [frPath, path.join(srcDir, 'i18n', 'inbox.fr.json')],
+  en: [enPath, path.join(srcDir, 'i18n', 'inbox.en.json')],
+};
+
+export function localeDict(lang) {
+  return flatten(Object.assign({}, ...localePaths[lang].map(readJson)));
+}
+
 export function flatten(value, prefix = '', out = {}) {
   for (const [key, child] of Object.entries(value)) {
     const next = prefix ? `${prefix}.${key}` : key;
@@ -167,8 +176,8 @@ function cyberchefSourceFiles() {
 function main() {
   const auditHardcoded = process.argv.includes('--hardcoded');
 
-  const fr = flatten(readJson(frPath));
-  const en = flatten(readJson(enPath));
+  const fr = localeDict('fr');
+  const en = localeDict('en');
   const frKeys = new Set(Object.keys(fr));
   const enKeys = new Set(Object.keys(en));
 

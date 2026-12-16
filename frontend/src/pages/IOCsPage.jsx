@@ -123,7 +123,7 @@ function DgaPanel({ caseId }) {
           <Dna size={12} style={INLINE_PICTO} /> {t('iocs.dga_title')}
           {data && <span style={{ fontSize: 11, color: 'var(--fl-dim)', fontWeight: 400 }}>— {t('iocs.dga_summary', { total: data.total, suspicious: data.suspicious_count })}</span>}
         </div>
-        <button onClick={analyze} disabled={loading} style={{ fontSize: 11, padding: '4px 10px', background: 'var(--fl-accent)', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer' }}>
+        <button onClick={analyze} disabled={loading} style={{ fontSize: 11, padding: '4px 10px', background: 'var(--fl-accent)', color: 'var(--fl-on-accent)', border: 'none', borderRadius: 6, cursor: 'pointer' }}>
           {loading ? '…' : t('iocs.analyze')}
         </button>
       </div>

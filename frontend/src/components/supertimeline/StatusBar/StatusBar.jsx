@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useTimelineStore } from '../store/useTimelineStore';
 import { artifactColor } from '../../../constants/artifactColors';
 import { countImplausible, pagePosition } from '../utils/timelineUtils';
+import { activeFilters } from '../utils/activeFilters';
 
 const DENSITY_ICONS = {
   compact: AlignJustify,
@@ -16,10 +17,10 @@ const ETAT_RANG = { ...ETAT, display: 'flex', alignItems: 'center', gap: 4 };
 
 export default function StatusBar() {
   const { t, i18n } = useTranslation();
+  const filterState = useTimelineStore();
   const {
     page, totalPages, pageSize, total, sortCol, sortDir, multiSort, loading,
-    search, artifactTypes, hostFilter, userFilter, startTime, endTime,
-    hitsOnly, detSeverity, tagFilter, toolFilter, eventIdFilter, extFilter,
+    artifactTypes,
     setPage, setPageSize, density, setDensity, records, bounds, setFilter, applyFilters, hostTime,
   } = useTimelineStore();
 
@@ -45,11 +46,7 @@ export default function StatusBar() {
   const detailFuseau = useMemo(() => (hostTime || [])
     .map(h => `${h.host_name} — ${h.utc_offset || '?'}`).join('\n'), [hostTime]);
 
-  const filterCount =
-    [search, hostFilter, userFilter, startTime, endTime, toolFilter, eventIdFilter, extFilter, tagFilter].filter(Boolean).length +
-    (artifactTypes.length > 0 ? 1 : 0) +
-    (hitsOnly ? 1 : 0) +
-    (detSeverity ? 1 : 0);
+  const filterCount = useMemo(() => activeFilters(filterState).length, [filterState]);
 
   const sortLabel = multiSort.length > 1
     ? multiSort.map(s => `${s.col} ${s.dir}`).join(', ')
@@ -74,17 +71,17 @@ export default function StatusBar() {
       {filterCount > 0 && (
         <>
           <span style={ETAT_RANG}>
-            <span style={{ color: 'var(--fl-accent)', fontWeight: 700 }}>{filterCount}</span> filter{filterCount !== 1 ? 's' : ''} active
+            <span style={{ color: 'var(--fl-accent)', fontWeight: 700 }}>{t('timeline.filters_active', { count: filterCount })}</span>
           </span>
           <span style={{ width: 1, height: 12, background: 'var(--fl-card)' }} />
         </>
       )}
       <span style={ETAT}>
-        <span style={{ color: 'var(--fl-dim)', fontWeight: 700 }}>{from}–{to}</span> / {total.toLocaleString(i18n.language)} events
+        <span style={{ color: 'var(--fl-dim)', fontWeight: 700 }}>{from}–{to}</span> / {t('timeline.events_count', { formatted: total.toLocaleString(i18n.language) })}
       </span>
       <span style={{ width: 1, height: 12, background: 'var(--fl-card)' }} />
       <span style={{ fontSize: 9, color: 'var(--fl-subtle)' }}>
-        sort: <span style={{ color: 'var(--fl-muted)', fontWeight: 700 }}>{sortLabel}</span>
+        {t('timeline.sort_label')} : <span style={{ color: 'var(--fl-muted)', fontWeight: 700 }}>{sortLabel}</span>
       </span>
       {totalPages > 1 && (
         <>
@@ -184,12 +181,12 @@ export default function StatusBar() {
         </>
       )}
       <div style={{ flex: 1 }} />
-      {loading && <span style={{ fontSize: 9, color: 'var(--fl-dim)' }}>loading…</span>}
+      {loading && <span style={{ fontSize: 9, color: 'var(--fl-dim)' }}>{t('timeline.loading')}</span>}
       <div style={{ display: 'flex', gap: 5 }}>
-        {[['E','explorer'],['/', 'search'],['↑↓','navigate'],['Esc','close']].map(([key, label]) => (
+        {[['/', 'search'],['↑↓','navigate'],['Esc','close']].map(([key, label]) => (
           <span key={key} style={{ display: 'flex', gap: 3, alignItems: 'center', fontSize: 8, color: 'var(--fl-dim)' }}>
             <span style={{ background: 'var(--fl-bg)', border: '1px solid var(--fl-raised)', borderRadius: 2, padding: '0 3px', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)' }}>{key}</span>
-            {label}
+            {t(`timeline.status_keys.${label}`)}
           </span>
         ))}
       </div>

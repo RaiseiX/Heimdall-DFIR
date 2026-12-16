@@ -68,8 +68,9 @@
   --fl-on-dark:  #c0c8d8;
 
   /* ── Accent — aurora violet ───────────────────────────── */
-  --fl-accent:      #8b7fff;
-  --fl-accent-dark: #6c5be8;  /* état pressé / variante sourde */
+  --fl-accent:      #a08fd6;
+  --fl-accent-dark: #8673c2;  /* état pressé / variante sourde */
+  --fl-on-accent:   #0a0c11;
 
   /* ── Semantic ─────────────────────────────────────────── */
   --fl-danger:   #e0556d;
@@ -89,7 +90,7 @@
   --fl-collab-on: #0a0c11;
 
   /* ── Interaction ──────────────────────────────────────── */
-  --fl-hover-bg: rgba(139, 127, 255, 0.05);
+  --fl-hover-bg: rgba(160, 143, 214, 0.05);
 
   /* ── Artifact color system ────────────────────────────── */
   /* Ces teintes sont désormais des couleurs de TEXTE : la colonne « type » les porte
@@ -126,7 +127,7 @@
   --fl-shadow-lg:  0 16px 48px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.03);
 
   /* ── Glow — used sparingly ────────────────────────────── */
-  --fl-glow-accent: 0 0 10px rgba(139, 127, 255, 0.14);
+  --fl-glow-accent: 0 0 10px rgba(160, 143, 214, 0.14);
   --fl-glow-danger: 0 0 10px rgba(224, 85, 109, 0.15);
 
   /* ── Font system ──────────────────────────────────────── */
@@ -188,8 +189,9 @@ body.theme-light {
   --fl-subtle:   #9baab8;
   --fl-sep:      #d0d8e8;
   --fl-on-dark:  #111827;
-  --fl-accent:      #6c5df5;
-  --fl-accent-dark: #5246e8;
+  --fl-accent:      #6f5ab3;
+  --fl-accent-dark: #5c4899;
+  --fl-on-accent:   #ffffff;
   --fl-danger:   #cc3355;
   --fl-warn:     #c4721e;
   --fl-ok:       #2d9e6e;
@@ -227,7 +229,7 @@ body.theme-light {
   --fl-shadow-sm: 0 1px 3px rgba(0,0,0,0.07), 0 0 0 1px rgba(0,0,0,0.03);
   --fl-shadow-md: 0 4px 12px rgba(0,0,0,0.09), 0 0 0 1px rgba(0,0,0,0.04);
   --fl-shadow-lg: 0 12px 32px rgba(0,0,0,0.12), 0 0 0 1px rgba(0,0,0,0.05);
-  --fl-glow-accent: 0 0 8px rgba(108, 93, 245, 0.16);
+  --fl-glow-accent: 0 0 8px rgba(111, 90, 179, 0.16);
   --fl-glow-danger: 0 0 8px rgba(204, 51, 85, 0.14);
 }
 
@@ -436,7 +438,7 @@ body.fl-density-comfortable th {
 /* Primary — violet fill */
 .fl-btn-primary {
   background: var(--fl-accent);
-  color: #100e1e;
+  color: var(--fl-on-accent);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -1426,7 +1428,7 @@ body.theme-light [style*="color: #5bb8d4"],
 body.theme-light [style*="color:#5bb8d4"],
 body.theme-light [style*="color: #4d82c0"],
 body.theme-light [style*="color:#4d82c0"] {
-  color: #6c5df5 !important;
+  color: #6f5ab3 !important;
 }
 body.theme-light [style*="background: #8b7fff"],
 body.theme-light [style*="background:#8b7fff"],
@@ -1437,8 +1439,8 @@ body.theme-light [style*="background:#4d82c0"],
 body.theme-light [style*="background-color: #8b7fff"],
 body.theme-light [style*="background-color: #5bb8d4"],
 body.theme-light [style*="background-color: #4d82c0"] {
-  background-color: #6c5df5 !important;
-  background:       #6c5df5 !important;
+  background-color: #6f5ab3 !important;
+  background:       #6f5ab3 !important;
 }
 
 /* Form elements */
@@ -2806,3 +2808,84 @@ svg.lucide { stroke-width: 1.6px; }
 .fl-redac-apercu-cadre { display: block; width: 100%; height: 78vh; border: 1px solid var(--fl-border); border-radius: var(--fl-radius-md); background: var(--fl-panel); }
 .fl-redac-apercu-erreur { display: flex; align-items: baseline; gap: 16px; color: var(--fl-text); }
 .fl-redac-apercu-erreur p { margin: 0; color: var(--fl-danger); }
+
+.fl-hist { display: grid; grid-template-columns: minmax(0, 1fr) 440px; height: 78vh; min-height: 480px; border-top: 1px solid var(--fl-border); font-size: 13px; color: var(--fl-text); }
+.fl-hist-principal { min-width: 0; min-height: 0; overflow-y: auto; padding: 24px 32px; border-right: 1px solid var(--fl-border); }
+.fl-hist-lateral { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.fl-hist-panneau { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.fl-hist-onglet-contenu { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.fl-hist-onglets { display: flex; gap: 24px; padding: 16px 24px 0; border-bottom: 1px solid var(--fl-border); }
+.fl-hist-onglet { font: inherit; font-size: 13px; color: var(--fl-dim); background: none; border: 0; border-radius: 0; padding: 0 0 10px; cursor: pointer; box-shadow: inset 0 -1px 0 transparent; }
+.fl-hist-onglet:hover { color: var(--fl-text); }
+.fl-hist-onglet[aria-selected="true"] { color: var(--fl-text); box-shadow: inset 0 -1px 0 var(--fl-accent); }
+.fl-hist-onglet:focus-visible, .fl-hist-filtre:focus-visible, .fl-hist-saisie:focus-visible, .fl-hist .fl-redac-action:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+.fl-hist-filtres { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 14px 24px; border-bottom: 1px solid var(--fl-border); }
+.fl-hist-filtre { font: inherit; font-size: 12.5px; color: var(--fl-dim); background: none; border: 0; border-radius: 0; padding: 0; max-width: 100%; cursor: pointer; }
+.fl-hist-filtre option { color: var(--fl-text); background: var(--fl-panel); }
+.fl-hist-defilant { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 24px; }
+.fl-hist-journal, .fl-hist-versions { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.fl-hist-liste { list-style: none; margin: 0; padding: 0; }
+.fl-hist-entree { display: flex; flex-direction: column; gap: 4px; padding: 11px 0; border-bottom: 1px solid var(--fl-border2); }
+.fl-hist-ligne { display: flex; justify-content: space-between; gap: 12px; }
+.fl-hist-qui { font-weight: 500; }
+.fl-hist-quoi { color: var(--fl-dim); }
+.fl-hist-numero, .fl-hist-quand, .fl-hist-resume { font-family: var(--f-mono, "JetBrains Mono", ui-monospace, monospace); color: var(--fl-muted); }
+.fl-hist-quand { font-size: 12px; white-space: nowrap; }
+.fl-hist-resume { margin: 0 0 16px; font-size: 12px; }
+.fl-hist-detail, .fl-hist-secondaire, .fl-hist-pied { font-size: 12px; color: var(--fl-muted); }
+.fl-hist-pied { margin: 0; padding: 12px 24px; border-top: 1px solid var(--fl-border); }
+.fl-hist-attribution .fl-hist-pied { padding: 8px 0 0; border-top: 0; }
+.fl-hist-lien { font-size: 12px; }
+.fl-hist-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; font-size: 12.5px; }
+.fl-hist-suite { margin: 12px 0; }
+.fl-hist-etat { margin: 12px 0; color: var(--fl-muted); }
+.fl-hist-erreur { margin: 12px 0; color: var(--fl-danger); }
+.fl-hist-marge { margin: 0; padding: 8px 24px 0; }
+.fl-hist-verif { font-size: 12px; color: var(--fl-ok); }
+.fl-hist-verif-echec { color: var(--fl-danger); }
+.fl-hist-creation { display: flex; align-items: baseline; gap: 10px; padding: 14px 24px; border-bottom: 1px solid var(--fl-border); }
+.fl-hist-saisie { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; color: var(--fl-text); background: var(--fl-panel); border: 1px solid var(--fl-border3); border-radius: var(--fl-radius-sm); padding: 6px 8px; }
+.fl-hist-confirme { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--fl-border3); border-radius: var(--fl-radius-md); background: var(--fl-panel); }
+.fl-hist-confirme p { margin: 0; line-height: 1.5; }
+.fl-hist-confirme .fl-hist-erreur { margin: 0; }
+.fl-hist-vue-tete { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.fl-hist-vue-titre { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.fl-hist-vues { display: flex; gap: 22px; }
+.fl-hist-vues .fl-hist-onglet { padding-bottom: 4px; }
+.fl-hist-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+.fl-hist-section h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.fl-hist-contenu { line-height: 1.7; color: var(--fl-text); overflow-wrap: anywhere; }
+.fl-hist-contenu p, .fl-hist-contenu ul, .fl-hist-contenu ol, .fl-hist-contenu blockquote, .fl-hist-contenu pre, .fl-hist-contenu table { margin: 0 0 8px; }
+.fl-hist-contenu pre { white-space: pre-wrap; font-family: var(--f-mono, "JetBrains Mono", ui-monospace, monospace); }
+.fl-hist-contenu code { font-family: var(--f-mono, "JetBrains Mono", ui-monospace, monospace); }
+.fl-hist-contenu table { border-collapse: collapse; }
+.fl-hist-contenu th, .fl-hist-contenu td { border: 1px solid var(--fl-border3); padding: 4px 8px; text-align: left; }
+.fl-hist-contenu a { color: var(--fl-accent); text-decoration: underline; }
+.fl-hist-bloc { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; line-height: 1.6; color: var(--fl-dim); }
+.fl-hist-bloc-ajoute, .fl-hist-bloc-modifie, .fl-hist-bloc-supprime { color: var(--fl-text); }
+.fl-hist-repere { font-family: var(--f-mono, "JetBrains Mono", ui-monospace, monospace); font-size: 12px; color: var(--fl-muted); }
+.fl-hist-bloc-texte { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fl-hist-bloc-texte ins { text-decoration: none; color: var(--fl-text); border-bottom: 1px solid var(--fl-ok); }
+.fl-hist-bloc-texte del { color: var(--fl-muted); text-decoration: line-through; }
+.fl-hist-format { color: var(--fl-muted); }
+.fl-hist-paragraphe { margin: 0 0 8px; line-height: 1.75; color: var(--fl-dim); overflow-wrap: anywhere; }
+.fl-hist-legende { display: flex; flex-wrap: wrap; gap: 6px 22px; list-style: none; margin: 0 0 18px; padding: 0; font-size: 12px; color: var(--fl-dim); }
+.fl-hist-legende li { display: flex; align-items: center; gap: 7px; }
+.fl-hist-trait { display: inline-block; width: 14px; }
+.fl-auteur, .fl-hist-trait { border-bottom: 2px var(--hist-style, solid) var(--hist-teinte, var(--fl-muted)); }
+.fl-auteur-0 { --hist-teinte: var(--fl-collab-0); }
+.fl-auteur-1 { --hist-teinte: var(--fl-collab-1); }
+.fl-auteur-2 { --hist-teinte: var(--fl-collab-2); }
+.fl-auteur-3 { --hist-teinte: var(--fl-collab-3); }
+.fl-auteur-4 { --hist-teinte: var(--fl-collab-4); }
+.fl-auteur-5 { --hist-teinte: var(--fl-collab-5); }
+.fl-auteur-6 { --hist-teinte: var(--fl-collab-6); }
+.fl-auteur-7 { --hist-teinte: var(--fl-collab-7); }
+.fl-auteur-ia { --hist-teinte: var(--fl-dim); --hist-style: dotted; }
+.fl-auteur-anterieur { --hist-teinte: var(--fl-border3); }
+.fl-auteur-inconnu { --hist-teinte: var(--fl-muted); --hist-style: dashed; }
+@media (max-width: 960px) {
+  .fl-hist { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .fl-hist-principal { border-right: 0; border-bottom: 1px solid var(--fl-border); }
+  .fl-hist-defilant { max-height: 60vh; }
+}

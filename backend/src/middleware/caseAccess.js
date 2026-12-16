@@ -24,9 +24,14 @@ async function canAccessCase(user, caseId, queryable = pool) {
 }
 
 // Express param middleware — use via router.param('id'|'caseId', caseAccessParam).
-function caseAccessParam(req, res, next, value) {
+function caseAccessParam(req, res, next, value, name) {
   canAccessCase(req.user, value)
-    .then((ok) => (ok ? next() : res.status(403).json({ error: 'Accès refusé : ce cas ne vous est pas attribué.' })))
+    .then((ok) => {
+      if (ok && typeof value === 'string' && name && req.params && req.params[name] === value) {
+        req.params[name] = value.toLowerCase();
+      }
+      return ok ? next() : res.status(403).json({ error: 'Accès refusé : ce cas ne vous est pas attribué.' });
+    })
     .catch(() => res.status(500).json({ error: "Erreur de contrôle d'accès." }));
 }
 

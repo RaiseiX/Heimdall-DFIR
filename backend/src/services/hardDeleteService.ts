@@ -283,6 +283,7 @@ async function deleteLockedCase(
   }
   await markDeletionOperation(journalPool, operation.id, 'ready_to_commit');
   setOperationPrepared();
+  await client.query("SELECT set_config('heimdall.purge_dossier', $1, true)", [String(caseId).toLowerCase()]);
   await client.query('DELETE FROM cases WHERE id = $1', [caseId]);
   await markDeletionOperation(client, operation.id, 'completed', null, {
     files_destroyed: filesDestroyed,

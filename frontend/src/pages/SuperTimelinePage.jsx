@@ -15,6 +15,7 @@ import DetailPanel from '../components/supertimeline/DetailPanel/DetailPanel';
 import ContextPanel from '../components/supertimeline/ContextPanel/ContextPanel';
 import TipsTab     from '../components/supertimeline/ExplorerPanel/TipsTab';
 import TimelineDiff from '../components/supertimeline/TimelineDiff/TimelineDiff';
+import TimelineNotices from '../components/supertimeline/TimelineNotices';
 
 const SEGMENT_ROW = { display: 'flex', alignItems: 'center', gap: 16 };
 
@@ -57,6 +58,7 @@ export default function SuperTimelinePage() {
     <div style={{ height: '100%', background: 'var(--fl-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <HeaderStrip showDiff={showDiff} setShowDiff={setShowDiff}
         showHeatmap={showHeatmap} setShowHeatmap={setShowHeatmap} />
+      <TimelineNotices />
       <CommandBar />
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
         <EventGrid />
@@ -154,7 +156,7 @@ function HeaderStrip({ showDiff, setShowDiff, showHeatmap, setShowHeatmap }) {
           }}>
             <div style={{ padding: '9px 12px 7px', borderBottom: '1px solid var(--fl-border2)',
               fontSize: 9, color: 'var(--fl-muted)', fontWeight: 600, fontFamily: MONO, flexShrink: 0 }}>
-              Help - search &amp; filters
+              {t('timeline.help_header')}
             </div>
             <TipsTab />
           </div>

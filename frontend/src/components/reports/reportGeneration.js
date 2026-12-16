@@ -1,9 +1,9 @@
 export async function lancerGeneration(api, caseId, opts, messageDefaut) {
   try {
     const { data } = await api.generate(caseId, opts);
-    return { reportId: data.report?.id ?? null, termine: true, erreur: '', aiStatus: data.ai_narrative_status ?? null };
+    return { reportId: data.report?.id ?? null, termine: true, erreur: '', aiStatus: data.ai_narrative_status ?? null, avertissement: data.avertissement_message || '' };
   } catch (e) {
-    return { reportId: null, termine: false, erreur: e?.response?.data?.error || messageDefaut, aiStatus: null };
+    return { reportId: null, termine: false, erreur: e?.response?.data?.error || messageDefaut, aiStatus: null, avertissement: '' };
   }
 }
 

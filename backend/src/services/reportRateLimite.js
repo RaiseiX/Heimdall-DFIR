@@ -1,0 +1,55 @@
+const LIMITE_HORAIRE = 20;
+const ATTENTE_CONCURRENCE_S = 5;
+const enVol = new Map();
+
+async function reserverVersionLourde(db, userId) {
+  const { rows } = await db.query(
+    `SELECT EXTRACT(EPOCH FROM (e.t + interval '1 hour' - now()))::float AS reste
+     FROM (
+       SELECT created_at AS t FROM report_versions
+        WHERE created_by = $1 AND nature IN ('export', 'restauration') AND created_at > now() - interval '1 hour'
+       UNION ALL
+       SELECT r.created_at AS t FROM reports r JOIN report_versions v ON v.id = r.report_version_id
+        WHERE r.generated_by = $1 AND r.created_at > now() - interval '1 hour'
+          AND NOT (
+            v.created_by = $1 AND v.nature = 'export' AND v.created_at > now() - interval '1 hour'
+            AND NOT EXISTS (
+              SELECT 1 FROM reports r0
+               WHERE r0.report_version_id = r.report_version_id AND (r0.created_at, r0.id) < (r.created_at, r.id)
+            )
+          )
+     ) e
+     ORDER BY e.t ASC LIMIT 500`,
+    [userId],
+  );
+  const actifs = enVol.get(userId) ?? 0;
+  const total = rows.length + actifs;
+  if (total >= LIMITE_HORAIRE) {
+    const index = rows.length - LIMITE_HORAIRE;
+    const attente = index >= 0 ? Math.ceil(rows[index].reste) : ATTENTE_CONCURRENCE_S;
+    return { ok: false, retryAfter: Math.max(1, attente) };
+  }
+  enVol.set(userId, actifs + 1);
+  let libere = false;
+  return {
+    ok: true,
+    liberer() {
+      if (libere) return;
+      libere = true;
+      const reste = (enVol.get(userId) ?? 1) - 1;
+      if (reste <= 0) enVol.delete(userId);
+      else enVol.set(userId, reste);
+    },
+  };
+}
+
+function repondreLimite(res, retryAfter) {
+  res.set('Retry-After', String(retryAfter));
+  return res.status(429).json({
+    error: 'Limite atteinte : 20 exports ou restaurations par heure.',
+    code: 'limite_horaire',
+    retry_after: retryAfter,
+  });
+}
+
+module.exports = { LIMITE_HORAIRE, reserverVersionLourde, repondreLimite };

@@ -7,6 +7,7 @@ import { tabColor } from '../utils/timelineUtils';
 import { groupArtifactTypes, stripTypes, sumRows } from '../utils/artifactGroups';
 import { parseToken } from '../utils/commandTokens';
 import { currentUser } from '../../../utils/auth';
+import { useToast } from '../../ui/Toast';
 
 const FS_TINY = 9;
 const FS_XS = 10;
@@ -105,6 +106,10 @@ export default function CommandBar() {
   const [saveName, setSaveName] = useState('');
   const [saveShared, setSaveShared] = useState(false);
   const me = currentUser().id;
+  const { toast } = useToast();
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   useEffect(() => {
     function onKey(e) {
@@ -188,7 +193,29 @@ export default function CommandBar() {
       await saveCurrentSearch(name, saveShared ? 'case' : 'personal');
       setSaveName(''); setSaveShared(false);
     } catch (e) {
-      alert(e?.response?.data?.error || 'Échec de la sauvegarde');
+      toast.error(e?.response?.data?.error || tr('timeline.feedback.search_save_failed'));
+    }
+  };
+
+  const startRename = s => { setConfirmDeleteId(null); setRenamingId(s.id); setRenameValue(s.name); };
+  const cancelRename = () => { setRenamingId(null); setRenameValue(''); };
+  const submitRename = async s => {
+    const name = renameValue.trim();
+    if (!name) return;
+    if (name === s.name) { cancelRename(); return; }
+    try {
+      await updateSavedSearch(s.id, { name });
+      cancelRename();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || tr('timeline.feedback.search_rename_failed'));
+    }
+  };
+  const confirmDelete = async s => {
+    setConfirmDeleteId(null);
+    try {
+      await deleteSavedSearch(s.id);
+    } catch (err) {
+      toast.error(err?.response?.data?.error || tr('timeline.feedback.search_delete_failed'));
     }
   };
 
@@ -201,7 +228,7 @@ export default function CommandBar() {
           <input ref={inputRef} value={inputVal}
             onChange={e => setInputVal(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={chips.length === 0 ? 'Search… or type:evtx · host:DC01 · provider:…Security-Auditing · eid:4688' : ''}
+            placeholder={chips.length === 0 ? tr('timeline.search_placeholder') : ''}
             style={{ flex: 1, background: 'none', border: 'none', outline: 'none',
               fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', fontSize: 11, color: 'var(--fl-dim)', minWidth: 100 }} />
         </div>
@@ -216,7 +243,7 @@ export default function CommandBar() {
         <div ref={searchesRef} style={{ position: 'relative' }}>
           <button onClick={() => setShowSearches(v => !v)} aria-pressed={showSearches}
             style={controlStyle(showSearches)} {...controlHover(showSearches)}>
-            Recherches
+            {tr('timeline.searches_label')}
           </button>
           {showSearches && (
             <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 500, marginTop: 4,
@@ -242,7 +269,7 @@ export default function CommandBar() {
                 </div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: 'var(--fl-dim)', cursor: 'pointer' }}>
                   <input type="checkbox" checked={saveShared} onChange={e => setSaveShared(e.target.checked)} />
-                  Partager avec toute l'équipe du cas
+                  {tr('timeline.share_all_team')}
                 </label>
               </div>
 
@@ -251,30 +278,56 @@ export default function CommandBar() {
                 {mine.length === 0 && <span style={{ fontSize: 10, color: 'var(--fl-muted)' }}>{tr('timeline.no_saved_search')}</span>}
                 {mine.map(s => (
                   <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <button onClick={() => { applySavedSearch(s.query); setShowSearches(false); }}
-                      title={tr('timeline.apply_search')}
-                      style={{ flex: 1, textAlign: 'left', background: 'transparent', border: 'none', color: 'var(--fl-on-dark)', cursor: 'pointer', padding: '4px 6px', borderRadius: 4, fontSize: 11, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', display: 'flex', alignItems: 'center', gap: 6 }}
-                      onMouseEnter={e => { e.currentTarget.style.background = 'var(--fl-card)'; }}
-                      onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
-                      {s.name}
-                      {s.scope === 'case' && <span style={{ fontSize: 8, color: 'var(--fl-purple)' }}>partagée</span>}
-                    </button>
-                    {s.scope !== 'case' && (
-                      <button onClick={() => promoteSavedSearch(s.id)} title={tr('timeline.share_with_case')}
-                        style={{ background: 'none', border: 'none', color: 'var(--fl-muted)', cursor: 'pointer', padding: 2 }}>
-                        <Share2 size={12} />
-                      </button>
+                    {renamingId === s.id ? (
+                      <>
+                        <input autoFocus value={renameValue} aria-label={tr('timeline.rename_label')}
+                          onChange={e => setRenameValue(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') submitRename(s);
+                            else if (e.key === 'Escape') cancelRename();
+                          }}
+                          style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', borderBottom: '1px solid var(--fl-accent)', color: 'var(--fl-on-dark)', padding: '3px 0', fontFamily: MONO, fontSize: 11, outline: 'none' }} />
+                        <button onClick={() => submitRename(s)} disabled={!renameValue.trim()}
+                          style={controlStyle(false)} {...controlHover(false)}>{tr('timeline.rename_confirm')}</button>
+                        <button onClick={cancelRename} style={controlStyle(false)} {...controlHover(false)}>{tr('timeline.cancel')}</button>
+                      </>
+                    ) : confirmDeleteId === s.id ? (
+                      <>
+                        <span style={{ flex: 1, minWidth: 0, fontSize: 11, color: 'var(--fl-on-dark)', overflowWrap: 'anywhere' }}>
+                          {tr('timeline.delete_confirm_question', { name: s.name })}
+                        </span>
+                        <button onClick={() => confirmDelete(s)}
+                          style={{ ...controlStyle(false), color: 'var(--fl-danger)' }}>{tr('timeline.delete_confirm_yes')}</button>
+                        <button onClick={() => setConfirmDeleteId(null)} style={controlStyle(false)} {...controlHover(false)}>{tr('timeline.cancel')}</button>
+                      </>
+                    ) : (
+                      <>
+                        <button onClick={() => { applySavedSearch(s.query); setShowSearches(false); }}
+                          title={tr('timeline.apply_search')}
+                          style={{ flex: 1, textAlign: 'left', background: 'transparent', border: 'none', color: 'var(--fl-on-dark)', cursor: 'pointer', padding: '4px 6px', borderRadius: 4, fontSize: 11, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', display: 'flex', alignItems: 'center', gap: 6 }}
+                          onMouseEnter={e => { e.currentTarget.style.background = 'var(--fl-card)'; }}
+                          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
+                          {s.name}
+                          {s.scope === 'case' && <span style={{ fontSize: 8, color: 'var(--fl-purple)' }}>{tr('timeline.shared_badge')}</span>}
+                        </button>
+                        {s.scope !== 'case' && (
+                          <button onClick={() => promoteSavedSearch(s.id)} title={tr('timeline.share_with_case')}
+                            style={{ background: 'none', border: 'none', color: 'var(--fl-muted)', cursor: 'pointer', padding: 2 }}>
+                            <Share2 size={12} />
+                          </button>
+                        )}
+                        <button onClick={() => startRename(s)} title={tr('timeline.rename')}
+                          style={{ background: 'none', border: 'none', color: 'var(--fl-muted)', cursor: 'pointer', padding: 2 }}>
+                          <Pencil size={12} />
+                        </button>
+                        <button onClick={() => { cancelRename(); setConfirmDeleteId(s.id); }} title={tr('timeline.delete')}
+                          style={{ background: 'none', border: 'none', color: 'var(--fl-muted)', cursor: 'pointer', padding: 2 }}
+                          onMouseEnter={e => { e.currentTarget.style.color = 'var(--fl-danger)'; }}
+                          onMouseLeave={e => { e.currentTarget.style.color = 'var(--fl-muted)'; }}>
+                          <Trash2 size={12} />
+                        </button>
+                      </>
                     )}
-                    <button onClick={() => { const n = prompt('Nouveau nom', s.name); if (n && n.trim()) updateSavedSearch(s.id, { name: n.trim() }).catch(err => alert(err?.response?.data?.error || 'Échec du renommage')); }} title={tr('timeline.rename')}
-                      style={{ background: 'none', border: 'none', color: 'var(--fl-muted)', cursor: 'pointer', padding: 2 }}>
-                      <Pencil size={12} />
-                    </button>
-                    <button onClick={() => { if (confirm(`Supprimer « ${s.name} » ?`)) deleteSavedSearch(s.id).catch(err => alert(err?.response?.data?.error || 'Échec de la suppression')); }} title={tr('timeline.delete')}
-                      style={{ background: 'none', border: 'none', color: 'var(--fl-muted)', cursor: 'pointer', padding: 2 }}
-                      onMouseEnter={e => { e.currentTarget.style.color = 'var(--fl-danger)'; }}
-                      onMouseLeave={e => { e.currentTarget.style.color = 'var(--fl-muted)'; }}>
-                      <Trash2 size={12} />
-                    </button>
                   </div>
                 ))}
               </div>
@@ -284,7 +337,7 @@ export default function CommandBar() {
                   <span style={{ fontSize: 9, color: 'var(--fl-dim)', }}>{tr('timeline.shared_to_case')}</span>
                   {shared.map(s => (
                     <button key={s.id} onClick={() => { applySavedSearch(s.query); setShowSearches(false); }}
-                      title={`Par ${s.author_name || s.username || 'un membre'}`}
+                      title={tr('timeline.shared_by', { name: s.author_name || s.username || tr('timeline.shared_by_unknown') })}
                       style={{ textAlign: 'left', background: 'transparent', border: 'none', color: 'var(--fl-on-dark)', cursor: 'pointer', padding: '4px 6px', borderRadius: 4, fontSize: 11, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', display: 'flex', alignItems: 'center', gap: 6 }}
                       onMouseEnter={e => { e.currentTarget.style.background = 'var(--fl-card)'; }}
                       onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
@@ -301,7 +354,7 @@ export default function CommandBar() {
         <div ref={advancedRef} style={{ position: 'relative' }}>
           <button onClick={() => setShowAdvanced(v => !v)} aria-pressed={showAdvanced}
             style={controlStyle(showAdvanced)} {...controlHover(showAdvanced)}>
-            Filters
+            {tr('timeline.filters_label')}
           </button>
           {showAdvanced && (
             <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 500, marginTop: 4,
@@ -333,7 +386,7 @@ export default function CommandBar() {
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 5, border: '1px solid var(--fl-raised)', background: 'var(--fl-panel)', cursor: 'pointer' }}>
                 <input type="checkbox" checked={hitsOnly} onChange={e => setFilter('hitsOnly', e.target.checked)} style={{ accentColor: 'var(--fl-warn)' }} />
                 <span style={{ color: hitsOnly ? 'var(--fl-warn)' : 'var(--fl-dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Crosshair size={12} strokeWidth={1.6} />Detections only (hits)
+                  <Crosshair size={12} strokeWidth={1.6} />{tr('timeline.hits_only')}
                 </span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

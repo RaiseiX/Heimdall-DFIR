@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Maximize2, Minimize2, X, History, BookOpen } from 'lucide-react';
 import { useTimelineStore } from '../store/useTimelineStore';
+import { useToast } from '../../ui/Toast';
 import { artifactColor } from '../../../constants/artifactColors';
 import { fmtTs } from '../../../utils/formatters';
 import {
@@ -41,14 +42,15 @@ export default function DetailPanel() {
   const [expanded, setExpanded] = useState(false);
 
   const { t } = useTranslation();
+  const { toast } = useToast();
   const record = records.find(r => r.id === selectedRowId) || null;
   const [carnet, setCarnet] = useState(null);
   const versLeCarnet = () => {
     if (!record || !caseId) return;
     setCarnet('envoi');
     notebookAPI.append(caseId, entreeEvenement(record, { source: 'Super Timeline', caseId }))
-      .then(() => setCarnet('ok'))
-      .catch(() => setCarnet('echec'));
+      .then(() => { setCarnet('ok'); toast.success(t('timeline.feedback.notebook_sent')); })
+      .catch(() => { setCarnet('echec'); toast.error(t('timeline.feedback.notebook_failed')); });
   };
   const acol   = record ? artifactColor(record.artifact_type) : 'var(--fl-accent)';
   const td     = record ? (tagData.get(record.id) || {}) : {};
@@ -134,7 +136,7 @@ export default function DetailPanel() {
             )}
             <button
               onClick={() => record && toggleBookmark(record)}
-              title={isBookmarked ? 'Remove bookmark' : 'Bookmark this event'}
+              title={isBookmarked ? t('timeline.bookmark_remove') : t('timeline.bookmark_add')}
               style={{
                 width: 20, height: 18, borderRadius: 3, background: 'transparent',
                 border: `1px solid ${isBookmarked ? 'color-mix(in srgb, var(--fl-gold) 25%, transparent)' : 'var(--fl-border)'}`,
@@ -155,10 +157,10 @@ export default function DetailPanel() {
                   maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis',
                 }}
               >
-                Favori non enregistré — {bookmarkError}
+                {t('timeline.bookmark_failed', { reason: bookmarkError })}
               </span>
             )}
-            <button onClick={() => setExpanded(v => !v)} title={expanded ? 'Collapse' : 'Expand'}
+            <button onClick={() => setExpanded(v => !v)} title={expanded ? t('timeline.panel_collapse') : t('timeline.panel_expand')}
               style={{ width: 20, height: 18, borderRadius: 3, background: 'transparent',
                 border: '1px solid var(--fl-border)', color: 'var(--fl-muted)', cursor: 'pointer',
                 display: 'flex', alignItems: 'center', justifyContent: 'center' }}

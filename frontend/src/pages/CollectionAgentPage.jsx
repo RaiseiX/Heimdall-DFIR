@@ -431,7 +431,7 @@ export default function CollectionAgentPage() {
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
               padding: '9px 0', fontSize: 12, fontFamily: MONO, fontWeight: 600,
-              background: 'var(--fl-accent)', color: '#fff', border: '1px solid var(--fl-accent)', borderRadius: 7, cursor: 'pointer',
+              background: 'var(--fl-accent)', color: 'var(--fl-on-accent)', border: '1px solid var(--fl-accent)', borderRadius: 7, cursor: 'pointer',
             }}
           >
             <Download size={13} />

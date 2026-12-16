@@ -2,7 +2,7 @@ import * as Y from 'yjs';
 import { creerAwarenessRapport, brancherAwareness, appliquerAwarenessDistante } from './reportAwareness';
 import { toB64, fromB64 } from './base64';
 
-export const PROTOCOLE_RAPPORT = 2;
+export const PROTOCOLE_RAPPORT = 3;
 const DELAI_REJOIN_MS = 1000;
 
 export function createCollabProvider(socket, caseId, doc, canal, { onState } = {}) {
@@ -46,24 +46,32 @@ export function createCollabProvider(socket, caseId, doc, canal, { onState } = {
   return { destroy: detach };
 }
 
-export function createReportCollabProvider(socket, caseId, doc, { onState, onObsolete, onError } = {}) {
+export function createReportCollabProvider(socket, caseId, doc, { onState, onObsolete, onError, onHistorique, onVersion, onRestauration } = {}) {
   const awareness = creerAwarenessRapport(doc);
   const liaison = brancherAwareness(socket, caseId, awareness);
   const origine = { provider: 'report' };
   let detached = false;
   let minuterie = null;
+  const clientsPropres = new Set([doc.clientID]);
 
   const memeDossier = (msg) => msg?.caseId === caseId;
 
   const onLocalUpdate = (update, origin) => {
     if (origin === origine) return;
+    clientsPropres.add(doc.clientID);
     socket.emit('report:update', { caseId, update: toB64(update) });
   };
   const renvoyerManquant = (etatServeur) => {
     const temp = new Y.Doc();
     try {
       Y.applyUpdate(temp, fromB64(etatServeur));
-      const manque = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(temp));
+      const vecteurServeur = Y.decodeStateVector(Y.encodeStateVector(temp));
+      const vecteurLocal = Y.decodeStateVector(Y.encodeStateVector(doc));
+      const borne = new Map();
+      for (const [client, horloge] of vecteurLocal) {
+        borne.set(client, clientsPropres.has(client) ? (vecteurServeur.get(client) || 0) : horloge);
+      }
+      const manque = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(borne));
       const contenu = Y.decodeUpdate(manque);
       if (contenu.structs.length > 0 || contenu.ds.clients.size > 0) {
         socket.emit('report:update', { caseId, update: toB64(manque) });
@@ -85,6 +93,18 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
     if (!memeDossier(msg)) return;
     Y.applyUpdate(doc, fromB64(msg.update), origine);
   };
+  const onHistoriqueMsg = (msg) => {
+    if (!memeDossier(msg)) return;
+    if (onHistorique) onHistorique({ caseId: msg.caseId, seq: msg.seq });
+  };
+  const onVersionMsg = (msg) => {
+    if (!memeDossier(msg)) return;
+    if (onVersion) onVersion({ caseId: msg.caseId, version: msg.version });
+  };
+  const onRestaurationMsg = (msg) => {
+    if (!memeDossier(msg)) return;
+    if (onRestauration) onRestauration({ caseId: msg.caseId, par: msg.par, numero_source: msg.numero_source });
+  };
   const join = () => socket.emit('report:join', { caseId, v: PROTOCOLE_RAPPORT });
   const onConnect = () => {
     join();
@@ -99,6 +119,9 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
     doc.off('update', onLocalUpdate);
     socket.off('report:state', onStateMsg);
     socket.off('report:update', onRemoteUpdate);
+    socket.off('report:historique', onHistoriqueMsg);
+    socket.off('report:version', onVersionMsg);
+    socket.off('report:restauration', onRestaurationMsg);
     socket.off('report:obsolete', onObsoleteMsg);
     socket.off('report:error', onErrorMsg);
     socket.off('connect', onConnect);
@@ -123,8 +146,12 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
       }, DELAI_REJOIN_MS);
       return;
     }
-    if (code === 'update_refusee' || code === 'taille') {
+    if (code === 'update_refusee' || code === 'taille' || code === 'quota') {
       detach({ envoyerRetrait: false });
+      if (onError) onError(code);
+      return;
+    }
+    if (code === 'historique') {
       if (onError) onError(code);
       return;
     }
@@ -138,11 +165,18 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
   doc.on('update', onLocalUpdate);
   socket.on('report:state', onStateMsg);
   socket.on('report:update', onRemoteUpdate);
+  socket.on('report:historique', onHistoriqueMsg);
+  socket.on('report:version', onVersionMsg);
+  socket.on('report:restauration', onRestaurationMsg);
   socket.on('report:obsolete', onObsoleteMsg);
   socket.on('report:error', onErrorMsg);
   socket.on('connect', onConnect);
   socket.on('case:access:revoked', onAccessRevoked);
   join();
 
-  return { awareness, destroy: () => detach({ envoyerRetrait: true }) };
+  return {
+    awareness,
+    rejoindre: () => { if (!detached) join(); },
+    destroy: () => detach({ envoyerRetrait: true }),
+  };
 }

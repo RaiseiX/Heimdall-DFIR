@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { ChevronRight, ChevronDown } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const S = {
   section: { borderBottom: '1px solid var(--fl-panel)', paddingBottom: 8, marginBottom: 2 },
   heading: {
     fontSize: 9, color: 'var(--fl-muted)',
-    letterSpacing: '0.08em', fontWeight: 700, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)',
+    fontWeight: 700, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)',
     display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer',
     padding: '6px 12px 4px',
     userSelect: 'none',
@@ -56,118 +57,111 @@ function Row({ badge, badgeColor = 'var(--fl-accent)', children }) {
 }
 
 const OPS = [
-  { op: 'contains',     color: 'var(--fl-accent)', desc: 'The value appears anywhere in the field.' },
-  { op: 'not contains', color: 'var(--fl-purple)', desc: 'Excludes rows containing the value.' },
-  { op: 'equals',       color: 'var(--fl-ok)', desc: 'Exact match, case-insensitive.' },
-  { op: 'not equals',   color: 'var(--fl-danger)', desc: 'Excludes the exact match.' },
-  { op: 'starts with',  color: 'var(--fl-gold)', desc: 'The field starts with the value.' },
-  { op: 'ends with',    color: 'var(--fl-gold)', desc: 'The field ends with the value.' },
-  { op: 'regex',        color: 'var(--fl-purple)', desc: <>PostgreSQL regex. Ex: <span style={S.code}>^cmd\.exe$</span></> },
-  { op: 'is empty',     color: 'var(--fl-muted)', desc: 'Field empty or NULL. No value required.' },
-  { op: 'is not empty', color: 'var(--fl-dim)', desc: 'Non-empty field.' },
+  { op: 'contains',     color: 'var(--fl-accent)', desc: 'op_contains' },
+  { op: 'not contains', color: 'var(--fl-purple)', desc: 'op_not_contains' },
+  { op: 'equals',       color: 'var(--fl-ok)', desc: 'op_equals' },
+  { op: 'not equals',   color: 'var(--fl-danger)', desc: 'op_not_equals' },
+  { op: 'starts with',  color: 'var(--fl-gold)', desc: 'op_starts_with' },
+  { op: 'ends with',    color: 'var(--fl-gold)', desc: 'op_ends_with' },
+  { op: 'regex',        color: 'var(--fl-purple)', desc: 'op_regex', example: '^cmd\\.exe$' },
+  { op: 'is empty',     color: 'var(--fl-muted)', desc: 'op_empty' },
+  { op: 'is not empty', color: 'var(--fl-dim)', desc: 'op_not_empty' },
 ];
 
 const PREFIXES = [
-  { prefix: 'host:',   color: 'var(--fl-purple)', desc: <>Filter by machine. Ex: <span style={S.code}>host:DC01</span></> },
-  { prefix: 'user:',   color: 'var(--fl-pink)', desc: <>Filter by user. Ex: <span style={S.code}>user:Administrator</span></> },
-  { prefix: 'type:',   color: 'var(--fl-ok)', desc: <>Artifact type. Ex: <span style={S.code}>type:evtx</span></> },
-  { prefix: 'tool:',   color: 'var(--fl-accent)', desc: <>Parsing tool. Ex: <span style={S.code}>tool:Hayabusa</span></> },
-  { prefix: 'eid:',    color: 'var(--fl-dim)', desc: <>Event ID. Ex: <span style={S.code}>eid:4624</span></> },
-  { prefix: 'ext:',    color: 'var(--fl-dim)', desc: <>Extension. Ex: <span style={S.code}>ext:ps1</span></> },
-  { prefix: 'tag:',    color: 'var(--fl-purple)', desc: <>YARA/detection tag. Ex: <span style={S.code}>tag:T1059</span></> },
-  { prefix: 'sev:',    color: 'var(--fl-danger)', desc: <>Severity. Ex: <span style={S.code}>sev:critical</span></> },
-  { prefix: 'after:',  color: 'var(--fl-gold)', desc: <>Start date. Ex: <span style={S.code}>after:2024-01-15</span></> },
-  { prefix: 'before:', color: 'var(--fl-gold)', desc: <>End date. Ex: <span style={S.code}>before:2024-06-01</span></> },
+  { prefix: 'host:',   color: 'var(--fl-purple)', desc: 'prefix_host',   example: 'host:DC01' },
+  { prefix: 'user:',   color: 'var(--fl-pink)',   desc: 'prefix_user',   example: 'user:Administrator' },
+  { prefix: 'type:',   color: 'var(--fl-ok)',     desc: 'prefix_type',   example: 'type:evtx' },
+  { prefix: 'tool:',   color: 'var(--fl-accent)', desc: 'prefix_tool',   example: 'tool:Hayabusa' },
+  { prefix: 'eid:',    color: 'var(--fl-dim)',    desc: 'prefix_eid',    example: 'eid:4624' },
+  { prefix: 'ext:',    color: 'var(--fl-dim)',    desc: 'prefix_ext',    example: 'ext:ps1' },
+  { prefix: 'tag:',    color: 'var(--fl-purple)', desc: 'prefix_tag',    example: 'tag:T1059' },
+  { prefix: 'sev:',    color: 'var(--fl-danger)', desc: 'prefix_sev',    example: 'sev:critical' },
+  { prefix: 'after:',  color: 'var(--fl-gold)',   desc: 'prefix_after',  example: 'after:2024-01-15' },
+  { prefix: 'before:', color: 'var(--fl-gold)',   desc: 'prefix_before', example: 'before:2024-06-01' },
 ];
 
+const SEARCH_KEYS = [
+  { key: '/', desc: 'key_focus' },
+  { key: 'Ctrl+K', desc: 'key_focus' },
+  { key: 'Enter', desc: 'key_enter' },
+  { key: 'Esc', desc: 'key_esc' },
+];
+
+const SHORTCUTS = [
+  { key: 'd', desc: 'sc_d' },
+  { key: 'Esc', desc: 'sc_esc' },
+  { key: '↑ ↓', desc: 'sc_arrows' },
+  { key: 'Ctrl+C', desc: 'sc_copy' },
+  { key: 'key_ctrl_click', desc: 'sc_ctrl_click', translate: true },
+  { key: 'key_shift_click', desc: 'sc_shift_click', translate: true },
+  { key: 'key_drag', desc: 'sc_drag', translate: true },
+];
+
+const COLUMNS = [
+  ['col_description', 'var(--fl-dim)'], ['col_host', 'var(--fl-purple)'], ['col_user', 'var(--fl-pink)'],
+  ['col_tool', 'var(--fl-accent)'], ['col_ext', 'var(--fl-dim)'],
+];
+
+const SUBHEAD = { fontSize: 9, color: 'var(--fl-muted)', marginBottom: 5, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)' };
+
+function Kbd({ children }) {
+  return <span data-kbd style={S.kbd}>{children}</span>;
+}
+
 export default function TipsTab() {
+  const { t } = useTranslation();
+  const k = key => t(`timeline.tips.${key}`);
   return (
     <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', paddingTop: 4 }}>
 
-      <Section title="Search bar" defaultOpen>
-        <div style={{ ...S.desc, marginBottom: 8 }}>
-          Type free text to filter on <b style={{ color: 'var(--fl-dim)' }}>description</b>,{' '}
-          <b style={{ color: 'var(--fl-dim)' }}>source</b> and{' '}
-          <b style={{ color: 'var(--fl-dim)' }}>artifact_type</b> at the same time.
-        </div>
-        <div style={{ ...S.desc, marginBottom: 8 }}>
-          Prefix <span style={S.code}>-</span> to exclude:{' '}
-          <span style={S.code}>-Logon</span> filters out rows that do not contain "Logon".
-        </div>
-        <div style={{ fontSize: 9, color: 'var(--fl-muted)', marginBottom: 5, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)' }}>
-          Keys
-        </div>
-        <div style={S.row}>
-          <span style={S.kbd}>/</span>
-          <span style={S.desc}>Focus the search bar</span>
-        </div>
-        <div style={S.row}>
-          <span style={S.kbd}>Ctrl+K</span>
-          <span style={S.desc}>Focus the search bar</span>
-        </div>
-        <div style={S.row}>
-          <span style={S.kbd}>Enter</span>
-          <span style={S.desc}>Apply the filter</span>
-        </div>
-        <div style={S.row}>
-          <span style={S.kbd}>Esc</span>
-          <span style={S.desc}>Cancel input</span>
-        </div>
+      <Section title={k('search_title')} defaultOpen>
+        <div style={{ ...S.desc, marginBottom: 8 }}>{k('search_free')}</div>
+        <div style={{ ...S.desc, marginBottom: 8 }}>{k('search_exclude')}</div>
+        <div style={SUBHEAD}>{k('keys')}</div>
+        {SEARCH_KEYS.map(row => (
+          <div key={row.key} style={S.row}>
+            <Kbd>{row.key}</Kbd>
+            <span style={S.desc}>{k(row.desc)}</span>
+          </div>
+        ))}
       </Section>
 
-      <Section title="Quick search prefixes" defaultOpen>
-        <div style={{ ...S.desc, marginBottom: 8 }}>
-          Type a prefix directly in the search bar to target a specific field.
-        </div>
+      <Section title={k('prefixes_title')} defaultOpen>
+        <div style={{ ...S.desc, marginBottom: 8 }}>{k('prefixes_intro')}</div>
         {PREFIXES.map(p => (
           <Row key={p.prefix} badge={p.prefix} badgeColor={p.color}>
-            {p.desc}
+            {k(p.desc)} {k('example')} <span style={S.code}>{p.example}</span>
           </Row>
         ))}
       </Section>
 
-      <Section title="Column filters" defaultOpen>
-        <div style={{ ...S.desc, marginBottom: 8 }}>
-          Hover a column header, then click the filter icon to open the popover.
-          The blue dot indicates an active filter on that column.
-        </div>
-        <div style={{ fontSize: 9, color: 'var(--fl-muted)', marginBottom: 5, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)' }}>
-          Filterable columns
-        </div>
+      <Section title={k('columns_title')}>
+        <div style={{ ...S.desc, marginBottom: 8 }}>{k('columns_intro')}</div>
+        <div style={SUBHEAD}>{k('columns_filterable')}</div>
         <div style={{ ...S.desc, marginBottom: 8, lineHeight: 1.7 }}>
-          <span style={{ color: 'var(--fl-dim)' }}>Description</span> ·{' '}
-          <span style={{ color: 'var(--fl-purple)' }}>Host</span> ·{' '}
-          <span style={{ color: 'var(--fl-pink)' }}>User</span> ·{' '}
-          <span style={{ color: 'var(--fl-accent)' }}>Tool</span> ·{' '}
-          <span style={{ color: 'var(--fl-dim)' }}>Ext</span>
+          {COLUMNS.map(([name, color], i) => (
+            <span key={name}>
+              {i > 0 && ' · '}
+              <span style={{ color }}>{k(name)}</span>
+            </span>
+          ))}
         </div>
-        <div style={{ fontSize: 9, color: 'var(--fl-muted)', marginBottom: 5, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)' }}>
-          Available operators
-        </div>
+        <div style={SUBHEAD}>{k('operators')}</div>
         {OPS.map(o => (
           <Row key={o.op} badge={o.op} badgeColor={o.color}>
-            {o.desc}
+            {k(o.desc)}{o.example && <> <span style={S.code}>{o.example}</span></>}
           </Row>
         ))}
       </Section>
 
-      <Section title="Keyboard shortcuts">
-        <div style={S.row}>
-          <span style={S.kbd}>E</span>
-          <span style={S.desc}>Open / close this panel</span>
-        </div>
-        <div style={S.row}>
-          <span style={S.kbd}>←&nbsp;→</span>
-          <span style={S.desc}>Previous / next page</span>
-        </div>
-        <div style={S.row}>
-          <span style={S.kbd}>Shift+clic</span>
-          <span style={S.desc}>Multi-column sorting (up to 3 columns)</span>
-        </div>
-        <div style={S.row}>
-          <span style={S.kbd}>Ctrl+C</span>
-          <span style={S.desc}>Copy the selected row</span>
-        </div>
+      <Section title={k('shortcuts_title')} defaultOpen>
+        {SHORTCUTS.map(row => (
+          <div key={row.desc} style={S.row}>
+            <Kbd>{row.translate ? k(row.key) : row.key}</Kbd>
+            <span style={S.desc}>{k(row.desc)}</span>
+          </div>
+        ))}
       </Section>
 
     </div>
