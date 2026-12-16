@@ -1,5 +1,6 @@
 'use strict';
 const { MX, CW, TOP, BOTTOM, PH, INK, SUB, FAINT, HAIR, PANEL, F, FB, FI, FBI, FM, FMB, ensure } = require('./reportPdfTheme');
+const { nettoyerTexteUnicode } = require('./reportTexte');
 
 const PAGES_MAX = 200;
 
@@ -27,57 +28,72 @@ const STYLE_BLOCS = {
 const HORS_WINANSI = /[^\u0009\u000A -~ -ÿ€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/g;
 const LIEN_HTTP = /^https?:\/\/[^/\\\s]\S*$/i;
 
-const propre = (t) => String(t == null ? '' : t).replace(/\t/g, '  ').replace(HORS_WINANSI, '?');
+const propre = (t, style) => {
+  if (style && style.unicode) return nettoyerTexteUnicode(t);
+  return String(t == null ? '' : t).replace(/\t/g, '  ').replace(HORS_WINANSI, '?');
+};
+
+function ecartLigne(doc, style, taille) {
+  if (!style.interligneFacteur) return style.interligne;
+  return Math.max(0, taille * style.interligneFacteur - doc.currentLineHeight());
+}
 
 function policeSpan(s, style, ctx) {
   const p = style.polices;
   if (s.code) return s.bold ? p.codeGras : p.code;
   const italique = s.italic || (style.iaItalique && s.ia !== undefined) || ctx.italique;
+  if (ctx.titre && p.titres) {
+    if (s.bold || ctx.gras) return italique ? p.titresGrasItalique : p.titresGras;
+    return italique ? p.titresItalique : p.titres;
+  }
   if (s.bold || ctx.gras) return italique ? p.grasItalique : p.gras;
   return italique ? p.italique : p.normal;
 }
 
 function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
-  const liste = (spans || []).filter((s) => s && s.text !== undefined && propre(s.text) !== '');
+  const liste = (spans || []).filter((s) => s && s.text !== undefined && propre(s.text, style) !== '');
   if (!liste.length) return false;
   const taille = ctx.taille || style.taille;
   liste.forEach((s, i) => {
     const lien = typeof s.link === 'string' && LIEN_HTTP.test(s.link) ? s.link : null;
-    doc.font(policeSpan(s, style, ctx)).fontSize(s.code ? Math.min(taille, style.tailleCode + 1) : taille)
+    const tailleSpan = s.code ? Math.min(taille, style.tailleCode + 1) : taille;
+    doc.font(policeSpan(s, style, ctx)).fontSize(tailleSpan)
       .fillColor(lien ? style.couleurs.lien : (ctx.couleur || style.couleurs.texte));
     const opts = {
       width: largeur,
-      lineGap: style.interligne,
+      lineGap: ecartLigne(doc, style, tailleSpan),
       continued: i < liste.length - 1,
       underline: !!(s.underline || lien),
       strike: !!s.strike,
     };
     if (lien) opts.link = lien;
-    if (i === 0) doc.text(propre(s.text), x, y, opts);
-    else doc.text(propre(s.text), opts);
+    if (i === 0) doc.text(propre(s.text, style), x, y, opts);
+    else doc.text(propre(s.text, style), opts);
   });
   return true;
 }
 
-function texteBrut(spans) {
-  return (spans || []).map((s) => propre(s && s.text)).join('');
+function texteBrut(spans, style) {
+  return (spans || []).map((s) => propre(s && s.text, style)).join('');
 }
 
 function hauteurSpans(doc, spans, largeur, style, ctx = {}) {
-  const t = texteBrut(spans);
+  const t = texteBrut(spans, style);
   if (!t) return 0;
   const gras = ctx.gras || (spans || []).some((s) => s && s.bold);
-  doc.font(gras ? style.polices.gras : style.polices.normal).fontSize(ctx.taille || style.taille);
-  return doc.heightOfString(t, { width: largeur, lineGap: style.interligne });
+  const taille = ctx.taille || style.taille;
+  doc.font(gras ? style.polices.gras : style.polices.normal).fontSize(taille);
+  return doc.heightOfString(t, { width: largeur, lineGap: ecartLigne(doc, style, taille) });
 }
 
 function hauteurLigne(doc, style, taille) {
-  doc.font(style.polices.normal).fontSize(taille || style.taille);
-  return doc.currentLineHeight() + style.interligne;
+  const t = taille || style.taille;
+  doc.font(style.polices.normal).fontSize(t);
+  return doc.currentLineHeight() + ecartLigne(doc, style, t);
 }
 
 function paragraphe(doc, spans, c, style) {
-  if (!texteBrut(spans)) { doc.y += style.espaceBloc; return; }
+  if (!texteBrut(spans, style)) { doc.y += style.espaceBloc; return; }
   ensure(doc, hauteurLigne(doc, style) * 2);
   ecrireSpans(doc, spans, c.x, doc.y, c.largeur, style);
   doc.y += style.espaceBloc;
@@ -87,7 +103,12 @@ function titre(doc, bloc, c, style) {
   const taille = style.tailleTitres[bloc.level] || style.tailleTitres[3];
   ensure(doc, taille * 1.25 + style.margeTitre);
   doc.y += style.espaceTitre;
-  ecrireSpans(doc, bloc.spans, c.x, doc.y, c.largeur, style, { gras: true, taille });
+  const niveau = style.tailleTitres[bloc.level] ? bloc.level : 3;
+  const ctx = { gras: true, taille };
+  if (style.polices.titres) ctx.titre = true;
+  if (style.grasTitres) ctx.gras = style.grasTitres[niveau] !== false;
+  if (style.couleursTitres && style.couleursTitres[niveau]) ctx.couleur = style.couleursTitres[niveau];
+  ecrireSpans(doc, bloc.spans, c.x, doc.y, c.largeur, style, ctx);
   doc.y += style.espaceBloc;
 }
 
@@ -140,7 +161,7 @@ function code(doc, bloc, c, style) {
   doc.save().rect(c.x, doc.y, c.largeur, m / 2).fillColor(style.couleurs.fond).fill().restore();
   doc.y += m / 2;
   for (const brute of lignes) {
-    const ligne = propre(brute) || ' ';
+    const ligne = propre(brute, style) || ' ';
     doc.font(style.polices.code).fontSize(style.tailleCode);
     const h = Math.max(lh, doc.heightOfString(ligne, { width: l }));
     ensure(doc, h);

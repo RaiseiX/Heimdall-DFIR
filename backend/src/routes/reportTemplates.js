@@ -5,6 +5,8 @@ const { pool } = require('../config/database');
 const logger = require('../config/logger').default;
 const store = require('../services/reportTemplatesStore');
 const { reserverEcriture } = require('../services/reportTemplatesLimite');
+const { POLICES, empreintePolice, empreintesPolice, lirePoliceVerifiee } = require('../services/reportFonts');
+const { resoudreStyle, styleVersCss, styleVersPdf } = require('../services/reportStyle');
 
 const router = express.Router();
 router.use(authenticate);
@@ -76,6 +78,59 @@ function idDansCorps(valeur) {
   if (typeof valeur === 'string' && RE_ID.test(valeur)) return Number(valeur);
   return null;
 }
+
+const POLICE_INTROUVABLE = { error: 'Police introuvable', code: 'police_introuvable' };
+
+router.get('/polices', (req, res) => {
+  res.json(Object.entries(POLICES).map(([cle, p]) => ({
+    cle, famille: p.famille, classe: p.classe, fichiers: { ...p.fichiers }, empreintes: empreintesPolice(cle),
+  })));
+});
+
+router.get('/polices/:fichier', async (req, res) => {
+  try {
+    const octets = await lirePoliceVerifiee(req.params.fichier);
+    if (!octets) return res.status(404).json(POLICE_INTROUVABLE);
+    const versionnee = typeof req.query.v === 'string' && req.query.v === empreintePolice(req.params.fichier);
+    res.set({
+      'Content-Type': 'font/ttf',
+      'Content-Length': String(octets.length),
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': versionnee ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+    });
+    return res.end(octets);
+  } catch (err) {
+    if (err && err.message === 'police_alteree') {
+      logger.error('[report-templates] police alteree sur le disque');
+      return res.status(500).json({ error: 'Police alteree', code: 'police_alteree' });
+    }
+    return repondreErreur(res, 'font', err);
+  }
+});
+
+router.use('/polices', (err, req, res, next) => {
+  if (err && err.status === 400 && err instanceof URIError) return res.status(404).json(POLICE_INTROUVABLE);
+  return next(err);
+});
+
+router.get('/affaires/:caseId/style', async (req, res) => {
+  try {
+    if (!(await store.dossierExiste(pool, req.params.caseId))) {
+      return res.status(404).json({ error: 'Dossier introuvable', code: 'dossier_introuvable' });
+    }
+    const resolu = await store.resoudreModele(pool, req.params.caseId);
+    const style = resoudreStyle(resolu.contenu);
+    const polices = style
+      ? styleVersPdf(style).cles.map((cle) => ({
+        cle, famille: POLICES[cle].famille, fichiers: { ...POLICES[cle].fichiers }, empreintes: empreintesPolice(cle),
+      }))
+      : [];
+    const modele = { id: resolu.template_id, nom: resolu.nom, numero: resolu.numero, source: resolu.source };
+    return res.json({ revision_id: resolu.revision_id, css: styleVersCss(style), polices, modele });
+  } catch (err) {
+    return repondreErreur(res, 'style', err);
+  }
+});
 
 router.get('/', async (req, res) => {
   try {
