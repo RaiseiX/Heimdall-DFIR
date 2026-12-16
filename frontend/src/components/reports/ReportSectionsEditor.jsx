@@ -11,12 +11,14 @@ import SelecteurCarnet from './editor/SelecteurCarnet';
 import { prochainePlageIa } from './editor/etatSection';
 import { contenuInsertion, insererDansSection, preparerEntree } from './reportWriting';
 import useStyleModele from './style/useStyleModele';
+import useSectionsModele from './style/useSectionsModele';
 import EtatModele from './style/EtatModele';
 import ReperesPage from './style/ReperesPage';
+import './style/modeleRapport.css';
 
 const DUREE_MESSAGE_MS = 7000;
 
-export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry }) {
+export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry, peutChoisirModele = false }) {
   const { t } = useTranslation();
   const k = useCallback((cle) => t(`casedetail.redaction.${cle}`), [t]);
   const ke = useCallback((cle, o) => t(`casedetail.redaction.editeur.${cle}`, o), [t]);
@@ -34,6 +36,8 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const pageRef = useRef(null);
   const styleModele = useStyleModele(caseId);
   const variables = styleModele.variables;
+  const sectionsModele = useSectionsModele(caseId, styleModele.modele, SECTIONS_EDITEUR);
+  const plan = sectionsModele.plan;
   const minuteurMessage = useRef(null);
   const aFocalise = useRef(false);
 
@@ -158,7 +162,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
 
   const aller = useCallback((cle) => {
     flushSync(() => basculer(cle, true));
-    const bloc = racineRef.current && racineRef.current.querySelector(`[data-section-bloc="${cle}"]`);
+    const bloc = racineRef.current && racineRef.current.querySelector(`[data-section-bloc="${cle}"], [data-section-fixe="${cle}"]`);
     if (bloc && bloc.scrollIntoView) {
       const reduit = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       bloc.scrollIntoView({ block: 'start', behavior: reduit ? 'auto' : 'smooth' });
@@ -229,10 +233,30 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     return () => Object.keys(variables).forEach((cle) => el.style.removeProperty(cle));
   }, [variables]);
 
+  const rendreSection = (cle, titre) => (
+    <SectionEditeur
+      cle={cle}
+      doc={doc}
+      awareness={awareness}
+      editable={actif}
+      libelle={titre || libelleSection(k, cle)}
+      consigne={ke(`consigne_${cle}`)}
+      ouvert={ouvertes[cle] !== false}
+      onOuvert={basculer}
+      onEtat={majEtat}
+      onEditor={enregistrer}
+      onFocusSection={surFocusSection}
+      onMessage={annoncer}
+      onLien={ouvrirLien}
+      onCarnet={ouvrirCarnet}
+      onDepot={deposer}
+    />
+  );
+
   return (
     <div className="fl-redac-editeur" ref={racineRef} data-style-modele={variables ? '' : undefined}>
       <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
-      <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} />
+      <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} caseId={caseId} onChange={styleModele.recharger} peutChoisir={peutChoisirModele} />
       <BarreOutils editor={editeur} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onEchap={rendreFocus} barreRef={barreRef} />
       {lien && createPortal(
         <DialogueLien
@@ -251,6 +275,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       )}
       <div className="fl-redac-document">
       <PlanRapport
+        plan={plan}
         etats={etats}
         courante={courante}
         presences={presences}
@@ -260,26 +285,35 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       />
       <article className="fl-redac-page" aria-label={ke('page')} ref={pageRef}>
         {variables && <ReperesPage cible={pageRef} hauteurUtile={variables['--rpt-hauteur-utile']} />}
-        {SECTIONS_EDITEUR.map((cle) => (
-          <SectionEditeur
-            key={cle}
-            cle={cle}
-            doc={doc}
-            awareness={awareness}
-            editable={actif}
-            libelle={libelleSection(k, cle)}
-            consigne={ke(`consigne_${cle}`)}
-            ouvert={ouvertes[cle] !== false}
-            onOuvert={basculer}
-            onEtat={majEtat}
-            onEditor={enregistrer}
-            onFocusSection={surFocusSection}
-            onMessage={annoncer}
-            onLien={ouvrirLien}
-            onCarnet={ouvrirCarnet}
-            onDepot={deposer}
-          />
+        {sectionsModele.statut === 'erreur' && (
+          <div className="fl-redac-modele fl-redac-modele-alerte" role="status" data-sections-modele-erreur>
+            <span>{ke('modele_sections_erreur')}</span>
+            <button type="button" className="fl-redac-action" onClick={sectionsModele.recharger}>{ke('reessayer')}</button>
+          </div>
+        )}
+        {(plan ? plan.ordre : SECTIONS_EDITEUR.map((cle) => ({ type: 'reliee', cle }))).map((entree) => (
+          entree.type === 'fixe' ? (
+            <section key={entree.cle} className="fl-redac-section fl-redac-section-fixe" data-section-fixe={entree.cle} aria-labelledby={`fixe-${entree.cle}`}>
+              <h3 className="fl-redac-section-titre" id={`fixe-${entree.cle}`}>{entree.titre}</h3>
+              {entree.obligatoire && <p className="fl-redac-obligatoire">{ke('obligatoire')}</p>}
+              <p className="fl-redac-texte-fixe">{entree.texte}</p>
+            </section>
+          ) : (
+            <div key={entree.cle} className="fl-redac-bloc-modele">
+              {entree.obligatoire && <p className="fl-redac-obligatoire">{ke('obligatoire')}</p>}
+              {rendreSection(entree.cle, entree.titre)}
+            </div>
+          )
         ))}
+        {plan && plan.autres.length > 0 && (
+          <div className="fl-redac-autres" data-autres-sections>
+            <h2 className="fl-redac-autres-titre">{ke('autres_sections')}</h2>
+            <p className="fl-redac-aide-generation">{ke('autres_sections_aide')}</p>
+            {plan.autres.map((cle) => (
+              <div key={cle} className="fl-redac-bloc-modele">{rendreSection(cle)}</div>
+            ))}
+          </div>
+        )}
       </article>
       </div>
     </div>

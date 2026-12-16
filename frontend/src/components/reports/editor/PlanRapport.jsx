@@ -1,15 +1,24 @@
 import { useTranslation } from 'react-i18next';
 import { SECTIONS_EDITEUR, libelleSection } from './sections';
 
-export default function PlanRapport({ etats, courante, presences, onAller, onProchaineVide, onProchainIa }) {
+export default function PlanRapport({ plan = null, etats, courante, presences, onAller, onProchaineVide, onProchainIa }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
   const kl = (cle) => t(`casedetail.redaction.${cle}`);
 
-  const lignes = SECTIONS_EDITEUR.map((cle) => ({ cle, ...(etats[cle] || { mots: 0, ia: 0 }) }));
-  const redigees = lignes.filter((l) => l.mots > 0).length;
+  const etatDe = (cle) => etats[cle] || { mots: 0, ia: 0 };
+  const lignes = plan
+    ? [
+      ...plan.ordre.map((e) => (e.type === 'fixe'
+        ? { cle: e.cle, nom: e.titre, fixe: true, obligatoire: e.obligatoire, mots: 0, ia: 0 }
+        : { cle: e.cle, nom: e.titre, fixe: false, obligatoire: e.obligatoire, ...etatDe(e.cle) })),
+      ...plan.autres.map((cle) => ({ cle, nom: libelleSection(kl, cle), fixe: false, obligatoire: false, ...etatDe(cle) })),
+    ]
+    : SECTIONS_EDITEUR.map((cle) => ({ cle, nom: libelleSection(kl, cle), fixe: false, obligatoire: false, ...etatDe(cle) }));
+  const redigeables = lignes.filter((l) => !l.fixe);
+  const redigees = redigeables.filter((l) => l.mots > 0).length;
   const passagesIa = lignes.reduce((n, l) => n + l.ia, 0);
-  const bilan = [k('plan_redigees', { count: redigees, total: lignes.length })];
+  const bilan = [k('plan_redigees', { count: redigees, total: redigeables.length })];
   if (passagesIa > 0) bilan.push(k('plan_ia', { count: passagesIa }));
 
   return (
@@ -27,9 +36,10 @@ export default function PlanRapport({ etats, courante, presences, onAller, onPro
                 aria-current={courante === l.cle ? 'location' : undefined}
                 onClick={() => onAller(l.cle)}
               >
-                <span className="fl-redac-plan-nom">{libelleSection(kl, l.cle)}</span>
+                <span className="fl-redac-plan-nom">{l.nom}</span>
                 <span className="fl-redac-plan-etat">
-                  {l.mots ? k('mots', { count: l.mots }) : k('vide')}
+                  {l.fixe ? k('plan_texte_fixe') : l.mots ? k('mots', { count: l.mots }) : k('vide')}
+                  {l.obligatoire && <span>{` · ${k('obligatoire')}`}</span>}
                   {l.ia > 0 && <span className="fl-redac-etat-ia">{` · ${k('ia_a_verifier', { n: l.ia })}`}</span>}
                 </span>
                 {presents.length > 0 && (
@@ -46,7 +56,7 @@ export default function PlanRapport({ etats, courante, presences, onAller, onPro
         })}
       </ol>
       <div className="fl-redac-plan-actions">
-        <button type="button" className="fl-redac-action" disabled={!lignes.some((l) => l.mots === 0)} onClick={onProchaineVide}>{k('plan_prochaine_vide')}</button>
+        <button type="button" className="fl-redac-action" disabled={!redigeables.some((l) => l.mots === 0)} onClick={onProchaineVide}>{k('plan_prochaine_vide')}</button>
         <button type="button" className="fl-redac-action" disabled={passagesIa === 0} onClick={onProchainIa}>{k('plan_prochain_ia')}</button>
       </div>
     </nav>

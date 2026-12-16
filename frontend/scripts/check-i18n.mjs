@@ -11,8 +11,8 @@ export function readJson(file) {
 }
 
 const localePaths = {
-  fr: [frPath, path.join(srcDir, 'i18n', 'inbox.fr.json')],
-  en: [enPath, path.join(srcDir, 'i18n', 'inbox.en.json')],
+  fr: [frPath, path.join(srcDir, 'i18n', 'inbox.fr.json'), path.join(srcDir, 'i18n', 'modeles.fr.json')],
+  en: [enPath, path.join(srcDir, 'i18n', 'inbox.en.json'), path.join(srcDir, 'i18n', 'modeles.en.json')],
 };
 
 export function localeDict(lang) {

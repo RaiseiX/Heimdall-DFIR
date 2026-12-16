@@ -1,8 +1,10 @@
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, Plus, Trash2, Save, FileText, Check } from 'lucide-react';
 import { reportsAPI } from '../../utils/api';
 import { currentUser } from '../../utils/auth';
+import EditeurModele from './modele/EditeurModele';
 
 const ELEVATED = new Set(['admin', 'team_lead']);
 
@@ -46,13 +48,29 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
   const [editing, setEditing]     = useState(null);
   const [saving, setSaving]       = useState(false);
   const [error, setError]         = useState('');
+  const [ouvert, setOuvert]       = useState(null);
   const canWrite = ELEVATED.has(currentUser().role);
+  const { t } = useTranslation();
 
-  useEffect(() => {
-    reportsAPI.listTemplates()
-      .then(r => setTemplates(r.data))
-      .catch(() => setTemplates([]));
-  }, []);
+  const charger = useCallback(() => reportsAPI.listTemplates()
+    .then(r => setTemplates(r.data))
+    .catch(() => setTemplates([])), []);
+
+  useEffect(() => { charger(); }, [charger]);
+
+  if (ouvert !== null) {
+    return (
+      <div className="fl-mod-plein" role="dialog" aria-modal="true">
+        <EditeurModele
+          key={ouvert}
+          id={ouvert}
+          ecriture={canWrite}
+          onFermer={() => { setOuvert(null); charger(); }}
+          onDuplique={(copie) => { charger(); setOuvert(copie.id); }}
+        />
+      </div>
+    );
+  }
 
   const startNew = () => {
     setEditing(deepCopy(EMPTY_TPL));
@@ -191,6 +209,7 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
                       </div>
                     )}
                   </div>
+                  <button type="button" className="fl-mod-action" onClick={() => setOuvert(tpl.id)}>{t('modeleEditeur.ouvrir')}</button>
                   {onSelect && (
                     <button
                       onClick={() => onSelect(tpl)}

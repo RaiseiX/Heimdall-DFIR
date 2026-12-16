@@ -12,7 +12,7 @@ const LIVE_VIDE = { historique: 0, version: 0 };
 
 export default function ReportWritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
-  conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE,
+  conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -97,7 +97,7 @@ export default function ReportWritingPane({
             </div>
           )}
           <Suspense fallback={<div className="fl-redac-attente"><Spinner text={k('editeur.chargement')} /></div>}>
-            <ReportSectionsEditor caseId={caseId} doc={doc} awareness={awareness} etat={etat} obsolete={obsolete} blocage={blocage} onRetry={onRetry} />
+            <ReportSectionsEditor caseId={caseId} doc={doc} awareness={awareness} etat={etat} obsolete={obsolete} blocage={blocage} onRetry={onRetry} peutChoisirModele={peutChoisirModele} />
           </Suspense>
           </div>
         </div>
