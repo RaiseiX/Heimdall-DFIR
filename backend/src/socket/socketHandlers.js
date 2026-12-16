@@ -6,6 +6,9 @@ const { createPresenceRegistry } = require('./reportPresence');
 const { brancherRapport } = require('./reportSocket');
 const notebookDocs = require('../services/notebookDocs');
 const { brancherCarnet } = require('./notebookSocket');
+const modeleCollab = require('../services/modeleCollab');
+const { creerDroits } = require('../services/modeleDroits');
+const { brancherModele } = require('./modeleSocket');
 
 function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
   enregistrer(io, { pool, logger });
@@ -44,6 +47,8 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
   });
 
   const presenceRapport = createPresenceRegistry();
+  const presenceModele = createPresenceRegistry();
+  const droitsModele = creerDroits(pool);
   const presenceMap = new Map();
   const netmapPresenceMap = new Map();
 
@@ -70,6 +75,7 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
     // sessionMap: socketId → { caseId, sessionId, startedAt }
     const sessionMap = new Map();
     const rapport = brancherRapport({ socket, pool, registre: reportDocs, presence: presenceRapport, guard, user, logger, retirer: (caseId) => retirerEtNotifier(caseId) });
+    const modele = brancherModele({ socket, io, pool, collab: modeleCollab, droits: droitsModele, presence: presenceModele, user, logger });
     const carnet = brancherCarnet({ socket, pool, registre: notebookDocs, guard, user, logger, retirer: (caseId) => retirerEtNotifier(caseId) });
 
     socket.on('case:join', async (payload) => {
@@ -375,6 +381,7 @@ function registerSocketHandlers(io, { pool, logger, JWT_SECRET }) {
       }
       rapport.fermer();
       carnet.fermer();
+      modele.fermer();
     });
 
     socket.on('error', (err) => {
