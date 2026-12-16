@@ -194,3 +194,28 @@ export function noterEdition(id: string, userId: string, cles: string[], mainten
   if (etat.journal.length > JOURNAL_MAX) etat.journal.splice(0, etat.journal.length - JOURNAL_MAX);
   return ajoutees;
 }
+
+export async function semerBrouillonModele(
+  db: Pick<Pool, 'query'>,
+  templateId: number,
+  baseNumero: number,
+  contenu: any,
+  userId: string | null,
+): Promise<void> {
+  const doc = new Y.Doc();
+  const carte = purgerCarte(aplatir(contenu));
+  doc.transact(() => {
+    const m = doc.getMap(RACINE);
+    for (const [k, v] of Object.entries(carte)) m.set(k, v);
+  }, 'db');
+  const ydoc = Buffer.from(Y.encodeStateAsUpdate(doc));
+  doc.destroy();
+  await db.query(
+    `INSERT INTO report_template_drafts (template_id, base_numero, ydoc, registre, updated_by, updated_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5, NOW())
+     ON CONFLICT (template_id) DO UPDATE
+       SET base_numero = EXCLUDED.base_numero, ydoc = EXCLUDED.ydoc, registre = EXCLUDED.registre,
+           updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+    [templateId, baseNumero, ydoc, JSON.stringify({ contributeurs: {}, journal: [] }), userId],
+  );
+}
