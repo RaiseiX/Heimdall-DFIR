@@ -1,11 +1,15 @@
 const express = require('express');
-const { authenticate, requireRole } = require('../middleware/auth');
+const { authenticate, requireRole, auditCritical } = require('../middleware/auth');
 const { caseAccessParam, ELEVATED } = require('../middleware/caseAccess');
 const { pool } = require('../config/database');
 const logger = require('../config/logger').default;
 const store = require('../services/reportTemplatesStore');
-const { reserverEcriture } = require('../services/reportTemplatesLimite');
+const { reserverEcriture, reserverApercu } = require('../services/reportTemplatesLimite');
+const { validerContenu, jsonCanonique } = require('../services/reportTemplates');
+const crypto = require('crypto');
+const { genererApercu } = require('../services/reportApercuModele');
 const { POLICES, empreintePolice, empreintesPolice, lirePoliceVerifiee } = require('../services/reportFonts');
+const { geometrie } = require('../services/reportGeometrie');
 const { resoudreStyle, styleVersCss, styleVersPdf } = require('../services/reportStyle');
 
 const router = express.Router();
@@ -126,7 +130,7 @@ router.get('/affaires/:caseId/style', async (req, res) => {
       }))
       : [];
     const modele = { id: resolu.template_id, nom: resolu.nom, numero: resolu.numero, source: resolu.source };
-    return res.json({ revision_id: resolu.revision_id, css: styleVersCss(style), polices, modele });
+    return res.json({ revision_id: resolu.revision_id, css: styleVersCss(style, geometrie(resolu.contenu)), polices, modele });
   } catch (err) {
     return repondreErreur(res, 'style', err);
   }
@@ -176,6 +180,18 @@ router.put('/affaires/:caseId', ecriture, limiteEcritures, async (req, res) => {
     return res.json(await store.definirModeleAffaire(pool, req.params.caseId, id, acteur(req)));
   } catch (err) {
     return repondreErreur(res, 'case-template', err);
+  }
+});
+
+router.put('/affaires/:caseId/rapport', ecriture, limiteEcritures, async (req, res) => {
+  try {
+    const b = corps(req);
+    if (b.revision_id === undefined || (b.revision_id !== null && typeof b.revision_id !== 'string')) {
+      return res.status(400).json({ error: 'revision_id requis (identifiant ou null)', code: 'revision_id_invalide' });
+    }
+    return res.json(await store.choisirRevisionRapport(pool, req.params.caseId, b.revision_id, acteur(req)));
+  } catch (err) {
+    return repondreErreur(res, 'case-report-revision', err);
   }
 });
 
@@ -251,11 +267,44 @@ router.post('/:id/revisions', ecriture, limiteEcritures, async (req, res) => {
     if (id === null) return undefined;
     const b = corps(req);
     const modele = await store.reviserModele(pool, id, {
-      nom: b.name, description: b.description, ...entreeContenu(b), ...acteur(req),
+      nom: b.name, description: b.description, baseNumero: b.base_numero, ...entreeContenu(b), ...acteur(req),
     });
     return res.status(modele.inchangee ? 200 : 201).json(modele);
   } catch (err) {
     return repondreErreur(res, 'revise', err);
+  }
+});
+
+router.post('/:id/apercu', ecriture, async (req, res) => {
+  let reservation = null;
+  try {
+    const id = idModele(req, res);
+    if (id === null) return undefined;
+    const existe = await pool.query('SELECT 1 FROM report_templates WHERE id = $1', [id]);
+    if (existe.rowCount === 0) return res.status(404).json(INTROUVABLE);
+    const r = reserverApercu(req.user.id);
+    if (!r.ok) {
+      res.set('Retry-After', String(r.retryAfter));
+      return res.status(429).json({ error: 'Trop d\'apercus, reessayer plus tard', code: r.code });
+    }
+    reservation = r;
+    const contenuApercu = corps(req).contenu;
+    const validation = validerContenu(contenuApercu, { assets: await store.assetsDuModele(pool, id) });
+    if (!validation.ok) {
+      return res.status(400).json({ error: 'Contenu de modele invalide', code: 'contenu_invalide', details: validation.erreurs });
+    }
+    await auditCritical(pool, req.user.id, 'report_template_preview', 'report_template', null, {
+      template_id: id,
+      content_sha256: crypto.createHash('sha256').update(jsonCanonique(contenuApercu)).digest('hex'),
+    }, req.ip);
+    const pdf = await genererApercu(pool, id, contenuApercu);
+    res.status(200);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline', 'Cache-Control': 'no-store', 'Content-Length': String(pdf.length) });
+    return res.end(pdf);
+  } catch (err) {
+    return repondreErreur(res, 'preview', err);
+  } finally {
+    if (reservation) reservation.liberer();
   }
 });
 
