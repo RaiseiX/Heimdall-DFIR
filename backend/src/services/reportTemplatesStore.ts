@@ -226,12 +226,53 @@ function refuserArchive(t: any) {
   if (t.archive_le) throw new ErreurModeleStore(409, 'modele_archive', 'Le modele est archive');
 }
 
+export interface CollaborationAudit {
+  base_numero: number;
+  contributeurs: Array<{ user_id: string; champs: string[] }>;
+  champs_modifies: string[];
+  tronque: boolean;
+}
+
+const COLLAB_CONTRIBUTEURS_MAX = 50;
+const COLLAB_CHAMPS_MAX = 100;
+const COLLAB_MODIFIES_MAX = 300;
+const COLLAB_CHAMP_LONGUEUR_MAX = 120;
+
+function collaborationBornee(entree: unknown): CollaborationAudit | null {
+  if (!entree || typeof entree !== 'object' || Array.isArray(entree)) return null;
+  const e = entree as Record<string, any>;
+  if (!Number.isInteger(e.base_numero) || e.base_numero < 1) return null;
+  let tronque = e.tronque === true;
+  const chaines = (liste: unknown, max: number): string[] => {
+    if (!Array.isArray(liste)) return [];
+    const propres = liste.filter((c) => typeof c === 'string').map((c: string) => c.slice(0, COLLAB_CHAMP_LONGUEUR_MAX));
+    if (propres.length > max || propres.length < liste.length) tronque = true;
+    return propres.slice(0, max);
+  };
+  const sources = Array.isArray(e.contributeurs) ? e.contributeurs : [];
+  if (sources.length > COLLAB_CONTRIBUTEURS_MAX) tronque = true;
+  const contributeurs = sources
+    .filter((c: any) => c && typeof c === 'object' && typeof c.user_id === 'string')
+    .slice(0, COLLAB_CONTRIBUTEURS_MAX)
+    .map((c: any) => ({ user_id: String(c.user_id).slice(0, 64), champs: chaines(c.champs, COLLAB_CHAMPS_MAX) }));
+  return {
+    base_numero: e.base_numero,
+    contributeurs,
+    champs_modifies: chaines(e.champs_modifies, COLLAB_MODIFIES_MAX),
+    tronque,
+  };
+}
+
 export async function reviserModele(
   pool: Pool,
   id: number,
-  options: Acteur & { nom?: unknown; description?: unknown } & EntreeContenu,
+  options: Acteur & { nom?: unknown; description?: unknown; baseNumero?: unknown; collaboration?: unknown } & EntreeContenu,
 ): Promise<any> {
+  if (options.baseNumero !== undefined && !(Number.isInteger(options.baseNumero) && (options.baseNumero as number) >= 1)) {
+    throw new ErreurModeleStore(400, 'base_numero_invalide', 'base_numero doit etre un entier positif');
+  }
   const entree = contenuDepuisEntree(options);
+  const collaboration = options.collaboration === undefined ? null : collaborationBornee(options.collaboration);
   return enTransaction(pool, async (c) => {
     const t = await verrouillerModele(c, id);
     refuserIntegre(t);
@@ -240,6 +281,9 @@ export async function reviserModele(
       'SELECT id, numero, empreinte, contenu FROM report_template_revisions WHERE template_id = $1 ORDER BY numero DESC LIMIT 1',
       [id],
     )).rows[0];
+    if (options.baseNumero !== undefined && derniere && derniere.numero !== options.baseNumero) {
+      throw new ErreurModeleStore(409, 'revision_depassee', 'Une autre revision a ete enregistree entre-temps', { derniere: derniere.numero });
+    }
     const contenu = options.configLegacy !== undefined && derniere
       ? fusionnerConfigLegacy(derniere.contenu, options.configLegacy)
       : entree;
@@ -281,6 +325,7 @@ export async function reviserModele(
         nom_apres: nom,
         description_avant: t.description ?? '',
         description_apres: description,
+        ...(collaboration ? { collaboration } : {}),
       },
       ipAddress: options.ip ?? null,
     });
@@ -320,6 +365,69 @@ export async function majIdentiteModele(
         nom_apres: nom,
         description_avant: t.description ?? '',
         description_apres: description,
+      },
+      ipAddress: options.ip ?? null,
+    });
+    return lireModele(c, id);
+  });
+}
+
+function logosCites(contenu: any): string[] {
+  const sortie = new Set<string>();
+  const parcourir = (v: any, profondeur: number) => {
+    if (profondeur > 8 || !v || typeof v !== 'object') return;
+    if (Array.isArray(v)) { for (const e of v) parcourir(e, profondeur + 1); return; }
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'asset' && typeof x === 'string' && /^[0-9a-f]{64}$/.test(x)) sortie.add(x);
+      else parcourir(x, profondeur + 1);
+    }
+  };
+  parcourir(contenu?.identite?.pages, 0);
+  return [...sortie];
+}
+
+function nomDeCopie(source: string): string {
+  const prefixe = 'Copie de ';
+  const points = Array.from(prefixe + source);
+  return points.length <= 255 ? points.join('') : points.slice(0, 254).join('') + '…';
+}
+
+export async function dupliquerModele(pool: Pool, sourceId: number, options: Acteur & { nom?: unknown }): Promise<any> {
+  const nomDemande = options.nom === undefined || options.nom === null || options.nom === '' ? null : nomValide(options.nom);
+  return enTransaction(pool, async (c) => {
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
+    const source = (await c.query('SELECT id, name, description, config FROM report_templates WHERE id = $1 FOR SHARE', [sourceId])).rows[0];
+    if (!source) throw new ErreurModeleStore(404, 'modele_introuvable', 'Template non trouvé');
+    const rev = (await c.query(
+      'SELECT id, numero, contenu, empreinte FROM report_template_revisions WHERE template_id = $1 ORDER BY numero DESC LIMIT 1', [sourceId])).rows[0];
+    if (!rev) throw new ErreurModeleStore(409, 'modele_sans_revision', 'Le modele source n a pas de revision');
+    const total = await c.query('SELECT count(*)::int AS n FROM report_templates WHERE archive_le IS NULL');
+    if (total.rows[0].n >= MAX_MODELES) {
+      throw new ErreurModeleStore(409, 'modeles_max', `${MAX_MODELES} modeles non archives au plus`);
+    }
+    const nom = nomDemande ?? nomValide(nomDeCopie(source.name));
+    const config = configDepuisContenu(rev.contenu, extrasLegacy(source.config));
+    const t = await c.query(
+      `INSERT INTO report_templates (name, description, config, origine, created_by, duplique_de)
+       VALUES ($1, $2, $3::jsonb, 'cree', $4, $5) RETURNING id`,
+      [nom, source.description ?? '', JSON.stringify(config), options.userId, rev.id],
+    );
+    const id = t.rows[0].id as number;
+    const copie = await insererRevision(c, id, 1, rev.contenu, options.userId);
+    const cites = logosCites(rev.contenu);
+    const logos = cites.length ? await c.query(
+      `INSERT INTO report_template_assets (template_id, sha256, mime, taille, octets, cree_par)
+       SELECT $1, sha256, mime, taille, octets, $2 FROM report_template_assets WHERE template_id = $3 AND sha256 = ANY($4::text[])`,
+      [id, options.userId, sourceId, cites],
+    ) : { rowCount: 0 };
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_duplicated',
+      entityType: 'report_template_rev',
+      entityId: copie.id,
+      details: {
+        template_id: id, nom, source_template_id: sourceId, source_revision_id: rev.id, source_numero: rev.numero,
+        empreinte: copie.empreinte, logos_copies: logos.rowCount ?? 0,
       },
       ipAddress: options.ip ?? null,
     });

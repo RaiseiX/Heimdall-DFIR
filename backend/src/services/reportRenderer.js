@@ -15,11 +15,16 @@ const { integrityLabel, integritySummary, formatUtcDateTime } = require('./repor
 // ─────────────────────────────────────────────────────────────────────────────
 
 const {
-  PW, PH, MX, CW, TOP, BOTTOM,
   INK, SUB, FAINT, HAIR, PANEL, PAPER, COVER, COVER2,
-  F, FB, FI, FM, FMB, ensure,
+  F, FB, FI, FM, FMB, ensure, geoDe,
 } = require('./reportPdfTheme');
 const { rendreBlocs, STYLE_BLOCS, PAGES_MAX } = require('./reportRichRenderer');
+const { nettoyerTexteUnicode } = require('./reportTexte');
+const { sectionsDuModele } = require('./reportSectionsModele');
+const { CLES_SECTIONS } = require('./reportDraftMigration');
+const { estPersonnalise, ouvrirRapport, fermerRapport, sectionsVides } = require('./reportRenduModele');
+const { geometrie } = require('./reportGeometrie');
+const { dessinerFiligrane, dessinerMarqueApercu } = require('./reportIdentite');
 
 const SEV = {
   CRITIQUE: '#D7263D', 'ÉLEVÉ': '#E8730C', MOYEN: '#C99A06', FAIBLE: '#2E9E5B',
@@ -48,6 +53,7 @@ function chip(doc, x, y, text, color, { fill = true } = {}) {
 }
 
 function sectionTitle(doc, num, title, A) {
+  const { MX, CW } = geoDe(doc);
   ensure(doc, 46);
   const y = doc.y;
   doc.save();
@@ -61,14 +67,18 @@ function sectionTitle(doc, num, title, A) {
 }
 
 function subLabel(doc, text, color) {
+  const { MX } = geoDe(doc);
   ensure(doc, 18);
   doc.font(FB).fontSize(8.5).fillColor(color || SUB)
     .text(String(text).toUpperCase(), MX, doc.y, { characterSpacing: 0.6, lineBreak: false });
   doc.y += 14;
 }
 
-function para(doc, text, { color = SUB, size = 9.5, x = MX, width = CW, gap = 6 } = {}) {
+function para(doc, text, { color = SUB, size = 9.5, x, width, gap = 6 } = {}) {
   if (!text) return;
+  const g = geoDe(doc);
+  if (x === undefined) x = g.MX;
+  if (width === undefined) width = g.CW;
   ensure(doc, 30);
   doc.font(F).fontSize(size).fillColor(color).text(String(text), x, doc.y, { width, align: 'justify', lineGap: 1.5 });
   doc.y += gap;
@@ -92,6 +102,7 @@ function blocsDe(d, cle) {
 }
 
 function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14 } = {}) {
+  const { MX } = geoDe(doc);
   const nonValide = !!(d.iaNonValidee && d.iaNonValidee[cle]);
   ensure(doc, 40);
   const ly = doc.y;
@@ -107,6 +118,7 @@ function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14 } = {}) {
 
 // AI / highlight callout box.
 function callout(doc, title, text, A) {
+  const { MX, CW } = geoDe(doc);
   if (!text) return;
   doc.font(F).fontSize(9.5);
   const inset = 12;
@@ -126,6 +138,7 @@ function callout(doc, title, text, A) {
 // ── Cover ────────────────────────────────────────────────────────────────────
 
 function drawCover(doc, d, A) {
+  const { PW, PH, MX, MR, CW } = geoDe(doc);
   doc.rect(0, 0, PW, PH).fill(COVER);
   doc.rect(0, 0, PW, 250).fill(COVER2);
   doc.rect(0, 0, PW, 4).fill(A);   // accent rule top
@@ -134,7 +147,7 @@ function drawCover(doc, d, A) {
   doc.font(FB).fontSize(13);
   doc.fillColor('#FFFFFF').text('HEIMDALL', MX, 56, { characterSpacing: 3, continued: true });
   doc.fillColor(A).text(' DFIR', { characterSpacing: 3 });
-  doc.fillColor(FAINT).font(FM).fontSize(8).text((d.org || 'Heimdall DFIR'), PW - MX - 240, 60, { width: 240, align: 'right', lineBreak: false });
+  doc.fillColor(FAINT).font(FM).fontSize(8).text((d.org || 'Heimdall DFIR'), PW - MR - 240, 60, { width: 240, align: 'right', lineBreak: false });
 
   // classification banner
   const cls = (d.classification || 'CONFIDENTIEL').toUpperCase();
@@ -184,7 +197,7 @@ function drawCover(doc, d, A) {
   doc.rect(0, PH - 60, PW, 2).fill(A);
   const reportId = `HD-${(d.caseData.case_number || 'CASE').replace(/[^A-Za-z0-9]/g, '')}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
   doc.fillColor(FAINT).font(FM).fontSize(8).text(`RAPPORT ${reportId}`, MX, PH - 42, { lineBreak: false });
-  doc.fillColor(FAINT).font(FM).fontSize(8).text(`${fmtDate(new Date())}  ·  ${d.generatedBy || ''}`, PW - MX - 280, PH - 42, { width: 280, align: 'right', lineBreak: false });
+  doc.fillColor(FAINT).font(FM).fontSize(8).text(`${fmtDate(new Date())}  ·  ${d.generatedBy || ''}`, PW - MR - 280, PH - 42, { width: 280, align: 'right', lineBreak: false });
   if (d.versionExport) {
     doc.fillColor(FAINT).font(FM).fontSize(7).text(`SHA-256 ${d.versionExport.contentHash}`, MX, PH - 74, { width: CW, lineBreak: false });
     doc.fillColor(FAINT).font(FM).fontSize(7).text(`Version ${d.versionExport.id || ''} · ${d.versionExport.hashAlgo || 'sha256-c1'}`, MX, PH - 86, { width: CW, lineBreak: false });
@@ -250,6 +263,7 @@ function severityBars(doc, x, y, w, counts) {
 }
 
 function drawExecutive(doc, d, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   doc.addPage(); doc.y = TOP;
   sectionTitle(doc, 1, 'Synthèse exécutive', A);
 
@@ -322,6 +336,7 @@ function drawExecutive(doc, d, A) {
 // ── Generic styled table ─────────────────────────────────────────────────────
 
 function table(doc, cols, rows, { rowH = 18, headerColor } = {}) {
+  const { MX } = geoDe(doc);
   const total = cols.reduce((a, c) => a + c.w, 0);
   // header
   ensure(doc, rowH + 4);
@@ -361,6 +376,7 @@ function table(doc, cols, rows, { rowH = 18, headerColor } = {}) {
 // ── MITRE ────────────────────────────────────────────────────────────────────
 
 function drawMitre(doc, d, num, A) {
+  const { MX, CW, TOP, BOTTOM } = geoDe(doc);
   const rows = d.mitre || [];
   if (!rows.length) return false;
   doc.addPage(); doc.y = TOP;
@@ -396,6 +412,7 @@ function drawMitre(doc, d, num, A) {
 // ── Findings (Hayabusa + Sigma + YARA) ───────────────────────────────────────
 
 function drawFindings(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   const hay = d.hayabusa || [], sigma = d.sigma || [], yara = d.yara || [];
   if (!hay.length && !sigma.length && !yara.length) return false;
   doc.addPage(); doc.y = TOP;
@@ -443,6 +460,7 @@ function drawFindings(doc, d, num, A) {
 // ── IOCs ─────────────────────────────────────────────────────────────────────
 
 function drawIocs(doc, d, num, A) {
+  const { CW, TOP } = geoDe(doc);
   const iocs = d.iocs || [];
   if (!iocs.length) return false;
   doc.addPage(); doc.y = TOP;
@@ -466,6 +484,7 @@ function drawIocs(doc, d, num, A) {
 // ── Analyst timeline ─────────────────────────────────────────────────────────
 
 function drawTimeline(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   const bm = d.bookmarks || [], pins = d.pins || [], notes = d.notes || [];
   const total = bm.length + pins.length + notes.length;
   doc.addPage(); doc.y = TOP;
@@ -504,6 +523,7 @@ function drawTimeline(doc, d, num, A) {
 // ── Evidence + chain of custody ──────────────────────────────────────────────
 
 function drawEvidence(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   const ev = d.evidence || [];
   doc.addPage(); doc.y = TOP;
   sectionTitle(doc, num, 'Preuves & chaîne de custody', A);
@@ -541,6 +561,7 @@ function drawEvidence(doc, d, num, A) {
 // ── Consolidated AI analysis (ties every AI-generated part together) ─────────
 
 function drawAiAnalysis(doc, d, num, A) {
+  const { MX, TOP } = geoDe(doc);
   const ai = d.aiNarrative;
   if (d.blocs) {
     const blocParts = [
@@ -588,6 +609,7 @@ function drawAiAnalysis(doc, d, num, A) {
 // ── Analyst free-text notes (explicit — never shown by default) ──────────────
 
 function drawNotes(doc, d, num, A) {
+  const { TOP } = geoDe(doc);
   if (d.blocs) {
     if (!Array.isArray(d.noteBlocs) || !d.noteBlocs.length) return false;
     doc.addPage(); doc.y = TOP;
@@ -613,6 +635,7 @@ function drawNotes(doc, d, num, A) {
 // ── Running header / footer (chrome pass over buffered pages) ─────────────────
 
 function addChrome(doc, d, A) {
+  const { PW, PH, MX, MR, CW } = geoDe(doc);
   const range = doc.bufferedPageRange();
   const cls = (d.classification || 'CONFIDENTIEL').toUpperCase();
   for (let i = range.start; i < range.start + range.count; i++) {
@@ -624,12 +647,12 @@ function addChrome(doc, d, A) {
     doc.rect(0, 0, PW, 2).fillColor(A).fillOpacity(0.5).fill().fillOpacity(1);
     doc.fillColor(FAINT).font(FB).fontSize(7).text('HEIMDALL DFIR', MX, 22, { characterSpacing: 1, lineBreak: false });
     doc.fillColor(FAINT).font(FM).fontSize(7).text(cls, 0, 22, { width: PW, align: 'center', lineBreak: false });
-    doc.fillColor(FAINT).font(FM).fontSize(7).text(d.caseData.case_number || '', PW - MX - 160, 22, { width: 160, align: 'right', lineBreak: false });
-    doc.moveTo(MX, 36).lineTo(PW - MX, 36).lineWidth(0.6).strokeColor(HAIR).stroke();
+    doc.fillColor(FAINT).font(FM).fontSize(7).text(d.caseData.case_number || '', PW - MR - 160, 22, { width: 160, align: 'right', lineBreak: false });
+    doc.moveTo(MX, 36).lineTo(PW - MR, 36).lineWidth(0.6).strokeColor(HAIR).stroke();
     // footer
-    doc.moveTo(MX, PH - 34).lineTo(PW - MX, PH - 34).lineWidth(0.6).strokeColor(HAIR).stroke();
+    doc.moveTo(MX, PH - 34).lineTo(PW - MR, PH - 34).lineWidth(0.6).strokeColor(HAIR).stroke();
     doc.fillColor(FAINT).font(FM).fontSize(7).text(d.footerText || d.org || 'Heimdall DFIR', MX, PH - 26, { width: 280, lineBreak: false });
-    doc.fillColor(FAINT).font(FM).fontSize(7).text(`Page ${pageNo} / ${totalNoCover}`, PW - MX - 120, PH - 26, { width: 120, align: 'right', lineBreak: false });
+    doc.fillColor(FAINT).font(FM).fontSize(7).text(`Page ${pageNo} / ${totalNoCover}`, PW - MR - 120, PH - 26, { width: 120, align: 'right', lineBreak: false });
     if (d.versionExport) {
       doc.fillColor(FAINT).font(FM).fontSize(7).text(`Version v${d.versionExport.numero} · SHA-256 ${String(d.versionExport.contentHash).slice(0, 16)}… · ${d.versionExport.hashAlgo || 'sha256-c1'} · ${d.versionExport.id || ''}`, MX, PH - 16, { width: CW, lineBreak: false });
     }
@@ -641,6 +664,7 @@ function addChrome(doc, d, A) {
 // ── Kill chain (ATT&CK phases, weighted coverage, blind spots) ───────────────
 
 function drawKillChain(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   const { TACTICS, weightedCoverage, blindSpots } = require('./killChain');
   const f = (d.bookmarks || []).filter((b) => b.mitre_tactic);
   if (!f.length) return false;
@@ -683,6 +707,7 @@ function drawKillChain(doc, d, num, A) {
 // ── Investigation workflow (phases + tasks) ──────────────────────────────────
 
 function drawWorkflow(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   const steps = d.steps || [];
   if (!steps.length) return false;
   doc.addPage(); doc.y = TOP;
@@ -740,6 +765,7 @@ function buildDfiqReportData(rows) {
 }
 
 function drawDfiq(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   const scenarios = d.dfiq || [];
   if (!scenarios.length) return false;
   doc.addPage(); doc.y = TOP;
@@ -781,6 +807,7 @@ const STATUT_SOURCE = {
 };
 
 function drawSources(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
   const sources = d.sources || [];
   if (!sources.length) return false;
   doc.addPage(); doc.y = TOP;
@@ -800,7 +827,103 @@ function drawSources(doc, d, num, A) {
   return true;
 }
 
+const LIBELLE_CLE = {
+  executive_summary: 'Synthèse exécutive',
+  key_findings: 'Découvertes principales',
+  ioc_analysis: 'Analyse des indicateurs (IOC)',
+  mitre_analysis: "Techniques & chaîne d'attaque (ATT&CK)",
+  timeline_narrative: 'Déroulé chronologique',
+  recommendations: 'Recommandations',
+  analyst_note: "Note de l'analyste",
+};
+
+const MENTION_VIDE = 'Section obligatoire non renseignée.';
+
+function blocsDeCle(d, cle) {
+  const b = cle === 'analyst_note' ? d.noteBlocs : d.blocs && d.blocs[cle];
+  return Array.isArray(b) && b.length ? b : null;
+}
+
+function drawSectionsModele(doc, d, sections, A, num) {
+  const { MX } = geoDe(doc);
+  const dansModele = new Set(sections.map((s) => s.cle));
+  const etiquette = (label) => {
+    ensure(doc, 40);
+    const ly = doc.y;
+    doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
+    doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
+    doc.y = ly + 15;
+  };
+  let ia = false;
+  for (const s of sections) {
+    const titre = nettoyerTexteUnicode(s.titre);
+    if (s.reliee) {
+      const blocs = blocsDeCle(d, s.cle);
+      if (blocs) {
+        blocEtiquette(doc, d, s.cle, titre, blocs, A);
+        ia = true;
+      } else if (s.obligatoire) {
+        etiquette(titre);
+        para(doc, MENTION_VIDE, { color: FAINT, size: 8.5, gap: 14 });
+      }
+    } else if (s.texte_fixe) {
+      etiquette(titre);
+      para(doc, nettoyerTexteUnicode(s.texte_fixe), { color: INK, size: 9.5, gap: 14 });
+    }
+  }
+  if (ia) avertissementIa(doc, d);
+  const autres = CLES_SECTIONS.filter((cle) => cle !== 'executive_summary' && !dansModele.has(cle) && blocsDeCle(d, cle));
+  if (!autres.length) return false;
+  sectionTitle(doc, num, 'Autres sections', A);
+  for (const cle of autres) blocEtiquette(doc, d, cle, LIBELLE_CLE[cle] || cle, blocsDeCle(d, cle), A);
+  return true;
+}
+
+function renderModele(doc, d, A, contenu) {
+  const diffusion = d.diffusion === 'finale' ? 'finale' : 'brouillon';
+  const images = d.images instanceof Map ? d.images : new Map();
+  const sec = d.activeSections || new Set();
+  const polices = {};
+  const pb = d.styleBlocs && d.styleBlocs.polices;
+  if (pb && typeof pb.normal === 'string') polices.police = pb.normal;
+  if (pb && typeof pb.gras === 'string') polices.policeGrasse = pb.gras;
+
+  const geo = geometrie(contenu);
+  doc.heimdallGeo = geo;
+  const ouvert = ouvrirRapport(doc, contenu, d, images, diffusion, polices);
+  const sections = sectionsDuModele(contenu);
+  const dExec = d.blocs ? { ...d, blocs: { ...d.blocs, executive_summary: [] } } : d;
+  drawExecutive(doc, sections.some((s) => s.cle === 'executive_summary') ? dExec : d, A);
+
+  let n = 2;
+  if (drawSectionsModele(doc, d, sections, A, n)) n++;
+  if (sec.has('mitre') && drawMitre(doc, d, n, A)) n++;
+  if (sec.has('killchain') && drawKillChain(doc, d, n, A)) n++;
+  if (sec.has('workflow') && drawWorkflow(doc, d, n, A)) n++;
+  if (sec.has('dfiq') && drawDfiq(doc, d, n, A)) n++;
+  if ((sec.has('hayabusa') || sec.has('sigma') || sec.has('yara')) && drawFindings(doc, d, n, A)) n++;
+  if (sec.has('iocs') && drawIocs(doc, d, n, A)) n++;
+  if (sec.has('timeline') && drawTimeline(doc, d, n, A)) n++;
+  if (sec.has('evidence') || sec.has('custody')) { if (drawEvidence(doc, d, n, A)) n++; }
+
+  const annexesDes = doc.bufferedPageRange().count;
+  drawSources(doc, d, n, A);
+
+  const ferme = fermerRapport(doc, contenu, d, { geo, diffusion, annexesDes, images, apercu: d.apercu === true, ...polices });
+  const vus = new Set();
+  const logosIgnores = [];
+  for (const ig of [...ouvert.ignores, ...ferme.ignores]) {
+    const cle = `${ig.asset}:${ig.raison}`;
+    if (vus.has(cle)) continue;
+    vus.add(cle);
+    logosIgnores.push(ig);
+  }
+  const etat = { ...(d.blocs || {}), analyst_note: d.noteBlocs || [] };
+  return { logosIgnores, sectionsVides: sectionsVides({ blocs: etat }, contenu) };
+}
+
 function renderReport(doc, donnees) {
+  const { TOP } = geoDe(doc);
   const d = { ...donnees, budgetPages: { pages: 0, max: donnees.pagesMax || PAGES_MAX, marque: false } };
   const A = (d.accentColor && /^#([0-9a-f]{6})$/i.test(d.accentColor) && d.accentColor.toLowerCase() !== '#00d4ff') ? d.accentColor : '#6E56CF';
   const sec = d.activeSections || new Set();
@@ -811,6 +934,9 @@ function renderReport(doc, donnees) {
     doc.info.HeimdallVersionId = String(d.versionExport.id || '');
     doc.info.HeimdallHashAlgo = String(d.versionExport.hashAlgo || 'sha256-c1');
   }
+
+  const contenu = d.modeleContenu;
+  if (estPersonnalise(contenu)) return renderModele(doc, d, A, contenu);
 
   drawCover(doc, d, A);
   drawExecutive(doc, d, A);
@@ -839,6 +965,9 @@ function renderReport(doc, donnees) {
   drawSources(doc, d, n, A);
 
   addChrome(doc, d, A);
+  if (d.diffusion === 'brouillon') dessinerFiligrane(doc, null, geoDe(doc));
+  if (d.apercu === true) dessinerMarqueApercu(doc, geoDe(doc));
+  return { logosIgnores: [], sectionsVides: [] };
 }
 
 module.exports = { renderReport, buildDfiqReportData };

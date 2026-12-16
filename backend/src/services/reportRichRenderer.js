@@ -1,5 +1,5 @@
 'use strict';
-const { MX, CW, TOP, BOTTOM, PH, INK, SUB, FAINT, HAIR, PANEL, F, FB, FI, FBI, FM, FMB, ensure } = require('./reportPdfTheme');
+const { MX, CW, geoDe, INK, SUB, FAINT, HAIR, PANEL, F, FB, FI, FBI, FM, FMB, ensure } = require('./reportPdfTheme');
 const { nettoyerTexteUnicode } = require('./reportTexte');
 
 const PAGES_MAX = 200;
@@ -144,7 +144,7 @@ function citation(doc, bloc, c, style, etat) {
   const y0 = doc.y;
   const dx = style.retraitCitation;
   blocsDans(doc, bloc.blocs, { x: c.x + dx, largeur: c.largeur - dx }, style, etat);
-  const debut = etat.pages === page0 ? y0 : TOP;
+  const debut = etat.pages === page0 ? y0 : geoDe(doc).TOP;
   const fin = doc.y - style.espaceBloc;
   if (fin > debut) {
     doc.save().rect(c.x, debut, style.filetCitation, fin - debut).fillColor(style.couleurs.citation).fill().restore();
@@ -235,8 +235,9 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
   const touchees = new Set([doc.page]);
   const regler = () => {
     touchees.add(doc.page);
-    doc.page.margins.top = TOP;
-    doc.page.margins.bottom = PH - BOTTOM;
+    const g = geoDe(doc);
+    doc.page.margins.top = g.TOP;
+    doc.page.margins.bottom = g.PH - g.BOTTOM;
   };
   const budget = style.budget || { pages: 0, max: PAGES_MAX, marque: false };
   const pagesMax = style.pagesMax || budget.max;
@@ -251,7 +252,7 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
     etat.pages += 1;
     budget.pages += 1;
     regler();
-    doc.y = TOP;
+    doc.y = geoDe(doc).TOP;
     if (budget.pages >= pagesMax) throw new PlafondPages();
   };
   regler();

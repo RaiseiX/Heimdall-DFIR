@@ -107,13 +107,14 @@ function validerStructure(c: Validation, v: unknown) {
     const vues = new Set<string>();
     liste?.forEach((e, i) => {
       const p = `structure.sections[${i}]`;
-      const o = c.objet(e, p, ['cle', 'titre', 'texte_fixe']);
+      const o = c.objet(e, p, ['cle', 'titre', 'texte_fixe', 'obligatoire']);
       if (!o) return;
       if (typeof o.cle !== 'string' || !RE_CLE_SECTION.test(o.cle)) c.err(`${p}.cle`, 'cle [a-z0-9_] de 1 a 40 caracteres attendue');
       else if (vues.has(o.cle)) c.err(`${p}.cle`, 'cle dupliquee');
       else vues.add(o.cle);
       c.texte(o.titre, `${p}.titre`, 120, { min: 1 });
       if (aCle(o, 'texte_fixe')) c.texte(o.texte_fixe, `${p}.texte_fixe`, 5000, { multiligne: true });
+      if (aCle(o, 'obligatoire') && typeof o.obligatoire !== 'boolean') c.err(`${p}.obligatoire`, 'booleen attendu');
     });
   }
   if (aCle(s, 'sections_donnees')) {
@@ -195,9 +196,18 @@ function validerFond(c: Validation, v: unknown, p: string) {
 }
 
 function validerBande(c: Validation, v: unknown, p: string) {
-  const b = c.objet(v, p, ['hauteur_mm', 'fond', 'zones']);
+  const b = c.objet(v, p, ['hauteur_mm', 'fond', 'zones', 'filet_pt', 'texte']);
   if (!b) return;
   c.nombre(b.hauteur_mm, `${p}.hauteur_mm`, 0, 80);
+  if (aCle(b, 'filet_pt')) c.nombre(b.filet_pt, `${p}.filet_pt`, 0, 3);
+  if (aCle(b, 'texte')) {
+    const t = c.objet(b.texte, `${p}.texte`, ['police', 'taille_pt', 'couleur']);
+    if (t) {
+      if (aCle(t, 'police')) c.enumere(t.police, `${p}.texte.police`, CATALOGUE_POLICES);
+      if (aCle(t, 'taille_pt')) c.nombre(t.taille_pt, `${p}.texte.taille_pt`, 6, 14);
+      if (aCle(t, 'couleur')) c.couleur(t.couleur, `${p}.texte.couleur`);
+    }
+  }
   if (aCle(b, 'fond')) validerFond(c, b.fond, `${p}.fond`);
   if (aCle(b, 'zones')) {
     const z = c.objet(b.zones, `${p}.zones`, ['gauche', 'centre', 'droite']);
@@ -211,19 +221,31 @@ function validerVariante(c: Validation, v: unknown, p: string) {
   if (aCle(o, 'entete')) validerBande(c, o.entete, `${p}.entete`);
   if (aCle(o, 'pied')) validerBande(c, o.pied, `${p}.pied`);
   if (aCle(o, 'logos')) {
+    const vus = new Set<string>();
     c.tableau(o.logos, `${p}.logos`, 8)?.forEach((e, i) => {
       const q = `${p}.logos[${i}]`;
       const l = c.objet(e, q, ['asset', 'x_mm', 'y_mm', 'largeur_mm']);
       if (!l) return;
       c.asset(l.asset, `${q}.asset`);
+      if (typeof l.asset === 'string') {
+        if (vus.has(l.asset)) c.err(`${q}.asset`, 'asset duplique dans les logos de la page');
+        vus.add(l.asset);
+      }
       c.nombre(l.x_mm, `${q}.x_mm`, 0, 300);
       c.nombre(l.y_mm, `${q}.y_mm`, 0, 400);
       c.nombre(l.largeur_mm, `${q}.largeur_mm`, 1, 300);
     });
   }
   if (aCle(o, 'garde')) {
-    const g = c.objet(o.garde, `${p}.garde`, ['titre', 'sous_titre']);
-    if (g) for (const k of Object.keys(g)) c.texte(g[k], `${p}.garde.${k}`, 200, { champs: true });
+    const g = c.objet(o.garde, `${p}.garde`, ['titre', 'sous_titre', 'bloc_affaire', 'fond']);
+    if (g) {
+      for (const k of ['titre', 'sous_titre']) if (aCle(g, k)) c.texte(g[k], `${p}.garde.${k}`, 200, { champs: true });
+      if (aCle(g, 'bloc_affaire') && typeof g.bloc_affaire !== 'boolean') c.err(`${p}.garde.bloc_affaire`, 'booleen attendu');
+      if (aCle(g, 'fond')) {
+        if (estObjet(g.fond) && g.fond.type === 'degrade') c.err(`${p}.garde.fond.type`, 'fond couleur ou image attendu');
+        else validerFond(c, g.fond, `${p}.garde.fond`);
+      }
+    }
   }
 }
 

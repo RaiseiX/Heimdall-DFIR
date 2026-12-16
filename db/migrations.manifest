@@ -110,3 +110,6 @@ db/migrations/report_history.sql
 db/migrations/report_history_fixes.sql
 db/migrations/report_history_limits.sql
 db/migrations/report_templates_revisions.sql
+db/migrations/report_templates_identite.sql
+db/migrations/report_template_asset_guard_fonds.sql
+db/migrations/report_template_drafts.sql
