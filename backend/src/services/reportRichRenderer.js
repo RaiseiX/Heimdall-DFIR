@@ -92,10 +92,52 @@ function hauteurLigne(doc, style, taille) {
   return doc.currentLineHeight() + ecartLigne(doc, style, t);
 }
 
-function paragraphe(doc, spans, c, style) {
+const NATURES_PDF = { constat: 'Constat', interpretation: 'Interprétation', hypothese: 'Hypothèse' };
+const CONFIANCES_PDF = { faible: 'faible', moyenne: 'moyenne', elevee: 'élevée' };
+const TAILLE_REPERE = 7.5;
+const ESPACE_REPERE = 2;
+
+const LEGENDE_NATURE = "Constat : fait observé dans une source du dossier. Interprétation : sens donné à un ou plusieurs constats. Hypothèse : explication possible, non démontrée. La confiance (faible, moyenne, élevée) est celle de l'analyste.";
+
+const valeurDe = (table, cle) => (typeof cle === 'string' && Object.prototype.hasOwnProperty.call(table, cle) ? table[cle] : null);
+
+function natureDe(bloc) {
+  return bloc && bloc.type === 'paragraph' ? valeurDe(NATURES_PDF, bloc.nature) && bloc.nature : null;
+}
+
+function aNature(blocs) {
+  return (blocs || []).some((b) => {
+    if (!b) return false;
+    switch (b.type) {
+      case 'paragraph': return Boolean(natureDe(b));
+      case 'bulletList':
+      case 'orderedList': return (b.items || []).some(aNature);
+      case 'taskList': return (b.items || []).some((it) => aNature(it.blocs));
+      case 'blockquote': return aNature(b.blocs);
+      default: return false;
+    }
+  });
+}
+
+function repere(doc, nature, confiance, c, style) {
+  const libelle = propre(NATURES_PDF[nature], style);
+  const suite = nature !== 'constat' ? valeurDe(CONFIANCES_PDF, confiance) : null;
+  doc.font(style.polices.gras).fontSize(TAILLE_REPERE).fillColor(style.couleurs.texte);
+  doc.text(libelle, c.x, doc.y, { width: c.largeur, continued: Boolean(suite), lineBreak: !suite });
+  if (suite) {
+    doc.font(style.polices.normal).fillColor(style.couleurs.secondaire)
+      .text(propre(` · confiance ${suite}`, style), { width: c.largeur, lineBreak: false });
+  }
+  doc.y += ESPACE_REPERE;
+}
+
+function paragraphe(doc, bloc, c, style) {
+  const spans = bloc.spans;
   if (!texteBrut(spans, style)) { doc.y += style.espaceBloc; return; }
-  ensure(doc, hauteurLigne(doc, style) * 2);
-  ecrireSpans(doc, spans, c.x, doc.y, c.largeur, style);
+  const nature = natureDe(bloc);
+  ensure(doc, hauteurLigne(doc, style) * 2 + (nature ? hauteurLigne(doc, style, TAILLE_REPERE) + ESPACE_REPERE : 0));
+  if (nature) repere(doc, nature, bloc.confiance, c, style);
+  ecrireSpans(doc, spans, c.x, doc.y, c.largeur, style, nature === 'hypothese' ? { italique: true } : {});
   doc.y += style.espaceBloc;
 }
 
@@ -214,7 +256,7 @@ function blocsDans(doc, blocs, c, style, etat) {
   for (const bloc of blocs || []) {
     if (!bloc) continue;
     switch (bloc.type) {
-      case 'paragraph': paragraphe(doc, bloc.spans, c, style); break;
+      case 'paragraph': paragraphe(doc, bloc, c, style); break;
       case 'heading': titre(doc, bloc, c, style); break;
       case 'bulletList':
       case 'orderedList':
@@ -274,4 +316,4 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
   }
 }
 
-module.exports = { rendreBlocs, STYLE_BLOCS, PAGES_MAX };
+module.exports = { rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE };

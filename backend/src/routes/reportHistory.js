@@ -199,6 +199,8 @@ function diffuser(req, caseId, evenement, charge) {
   io.to(`case:${caseId}`).emit(evenement, { caseId, ...charge });
 }
 
+const META_CONSERVEE = 'relecture_langue';
+
 function remplacerContenu(cible, source) {
   cible.transact(() => {
     for (const cle of CLES_SECTIONS) {
@@ -209,8 +211,8 @@ function remplacerContenu(cible, source) {
     }
     const meta = cible.getMap('meta');
     const modele = source.getMap('meta');
-    for (const cle of Array.from(meta.keys())) if (!modele.has(cle)) meta.delete(cle);
-    for (const [cle, valeur] of modele.entries()) meta.set(cle, valeur);
+    for (const cle of Array.from(meta.keys())) if (cle !== META_CONSERVEE && !modele.has(cle)) meta.delete(cle);
+    for (const [cle, valeur] of modele.entries()) if (cle !== META_CONSERVEE) meta.set(cle, valeur);
   });
 }
 

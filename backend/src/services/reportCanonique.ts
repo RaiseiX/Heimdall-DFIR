@@ -17,7 +17,11 @@ function noeudsDe(enfants: any[]): any[] {
       }
     } else if (enfant instanceof Y.XmlElement) {
       const noeud: any = { n: enfant.nodeName, c: noeudsDe(enfant.toArray()) };
-      const attributs = enfant.getAttributes();
+      const attributs: Record<string, unknown> = { ...enfant.getAttributes() };
+      if (enfant.nodeName === 'paragraph') {
+        if (attributs.nature === null) delete attributs.nature;
+        if (attributs.confiance === null) delete attributs.confiance;
+      }
       if (Object.keys(attributs).length > 0) noeud.a = attributs;
       sortie.push(noeud);
     }

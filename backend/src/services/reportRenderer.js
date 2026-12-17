@@ -18,7 +18,7 @@ const {
   INK, SUB, FAINT, HAIR, PANEL, PAPER, COVER, COVER2,
   F, FB, FI, FM, FMB, ensure, geoDe,
 } = require('./reportPdfTheme');
-const { rendreBlocs, STYLE_BLOCS, PAGES_MAX } = require('./reportRichRenderer');
+const { rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE } = require('./reportRichRenderer');
 const { nettoyerTexteUnicode } = require('./reportTexte');
 const { sectionsDuModele } = require('./reportSectionsModele');
 const { CLES_SECTIONS } = require('./reportDraftMigration');
@@ -82,6 +82,12 @@ function para(doc, text, { color = SUB, size = 9.5, x, width, gap = 6 } = {}) {
   ensure(doc, 30);
   doc.font(F).fontSize(size).fillColor(color).text(String(text), x, doc.y, { width, align: 'justify', lineGap: 1.5 });
   doc.y += gap;
+}
+
+function legendeNature(doc, d) {
+  const listes = [...Object.values(d.blocs || {}), d.noteBlocs];
+  if (!listes.some((b) => Array.isArray(b) && aNature(b))) return;
+  para(doc, LEGENDE_NATURE, { color: SUB, size: 8, gap: 8 });
 }
 
 const MODELE_IA_SUR = /^[A-Za-z0-9._:-]{1,80}$/;
@@ -907,6 +913,7 @@ function renderModele(doc, d, A, contenu) {
   if (sec.has('evidence') || sec.has('custody')) { if (drawEvidence(doc, d, n, A)) n++; }
 
   const annexesDes = doc.bufferedPageRange().count;
+  legendeNature(doc, d);
   drawSources(doc, d, n, A);
 
   const ferme = fermerRapport(doc, contenu, d, { geo, diffusion, annexesDes, images, apercu: d.apercu === true, ...polices });
@@ -962,6 +969,7 @@ function renderReport(doc, donnees) {
     n++;
   }
 
+  legendeNature(doc, d);
   drawSources(doc, d, n, A);
 
   addChrome(doc, d, A);

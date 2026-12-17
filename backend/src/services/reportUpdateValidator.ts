@@ -12,7 +12,10 @@ const LANGAGE_MAX = 32;
 const COLONNES_MAX = 100;
 
 const RACINES = new Set(CLES_SECTIONS.map((cle) => FRAGMENT(cle)));
-const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele']);
+const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue']);
+const RACINE_RELECTURE = 'relecture_ignorees';
+const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
+const IGNOREES_MAX = 1000;
 const NOEUDS = new Set([
   'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
   'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak',
@@ -21,6 +24,9 @@ const MARQUES_SIMPLES = new Set(['bold', 'italic', 'underline', 'strike', 'code'
 const LIEN_REL = 'noopener noreferrer nofollow';
 const TYPES_LISTE = new Set(['1', 'a', 'A', 'i', 'I']);
 const LANGAGE_RE = /^[A-Za-z0-9_+#.-]*$/;
+
+const NATURES = new Set(['constat', 'interpretation', 'hypothese']);
+const CONFIANCES = new Set(['faible', 'moyenne', 'elevee']);
 
 const entier = (v: unknown, min: number, max: number): boolean =>
   typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
@@ -32,6 +38,10 @@ const objetSimple = (v: unknown): v is Record<string, unknown> => {
 };
 
 const ATTRIBUTS: Record<string, Record<string, (v: unknown) => boolean>> = {
+  paragraph: {
+    nature: (v) => typeof v === 'string' && NATURES.has(v),
+    confiance: (v) => typeof v === 'string' && CONFIANCES.has(v),
+  },
   heading: { level: (v) => entier(v, 1, 3) },
   taskItem: { checked: (v) => typeof v === 'boolean' },
   orderedList: {
@@ -51,6 +61,7 @@ const VALEURS_META: Record<string, (v: unknown) => boolean> = {
   format: (v) => entier(v, 0, 100),
   ia_utilisee: (v) => typeof v === 'boolean',
   ia_modele: (v) => typeof v === 'string' && v.length <= MODELE_MAX,
+  relecture_langue: (v) => v === 'fr' || v === 'en',
 };
 
 function valeurMarqueValide(cle: string, valeur: unknown): boolean {
@@ -132,6 +143,16 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     }
     return null;
   };
+
+  const ignoreesExistantes = (): Set<string> => {
+    const present = new Set<string>();
+    const type: any = doc.share.get(RACINE_RELECTURE);
+    if (type && type._map instanceof Map) {
+      for (const [cle, item] of type._map as Map<string, any>) if (!item.deleted) present.add(cle);
+    }
+    return present;
+  };
+  let ignorees: Set<string> | null = null;
 
   const infos = new Map<any, Position>();
 
@@ -215,6 +236,17 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
         if (!Array.isArray(arr) || arr.length !== 1 || !VALEURS_META[info.sub](arr[0])) {
           return { ok: false, raison: 'meta' };
         }
+        continue;
+      }
+      if (racine === RACINE_RELECTURE) {
+        if (!(contenu instanceof Y.ContentAny) || info.sub === null || !EMPREINTE_RE.test(info.sub)) {
+          return { ok: false, raison: 'relecture' };
+        }
+        const arr = contenu.arr;
+        if (!Array.isArray(arr) || arr.length !== 1 || arr[0] !== true) return { ok: false, raison: 'relecture' };
+        if (ignorees === null) ignorees = ignoreesExistantes();
+        ignorees.add(info.sub);
+        if (ignorees.size > IGNOREES_MAX) return { ok: false, raison: 'relecture' };
         continue;
       }
       if (racine === null || !RACINES.has(racine)) return { ok: false, raison: 'racine' };
