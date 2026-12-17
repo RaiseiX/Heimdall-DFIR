@@ -18,7 +18,7 @@ import './style/modeleRapport.css';
 
 const DUREE_MESSAGE_MS = 7000;
 
-export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry, peutChoisirModele = false }) {
+export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry, peutChoisirModele = false, onEditeurs = null, apiRef = null }) {
   const { t } = useTranslation();
   const k = useCallback((cle) => t(`casedetail.redaction.${cle}`), [t]);
   const ke = useCallback((cle, o) => t(`casedetail.redaction.editeur.${cle}`, o), [t]);
@@ -50,6 +50,10 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   etatsRef.current = etats;
   const courantRef = useRef(courante);
   courantRef.current = courante;
+
+  useEffect(() => {
+    if (onEditeurs) onEditeurs(editeurs);
+  }, [editeurs, onEditeurs]);
 
   useEffect(() => {
     setAutres(lireAutres(awareness));
@@ -172,6 +176,12 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     setCourante(cle);
     return ed || null;
   }, [basculer]);
+
+  useEffect(() => {
+    if (!apiRef) return undefined;
+    apiRef.current = { aller };
+    return () => { apiRef.current = null; };
+  }, [apiRef, aller]);
 
   const prochaineVide = useCallback(() => {
     const debut = SECTIONS_EDITEUR.indexOf(courantRef.current);

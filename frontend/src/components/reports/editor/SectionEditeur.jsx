@@ -13,6 +13,10 @@ import BarreTableau from './BarreTableau';
 import MenuSlash, { idOption } from './MenuSlash';
 import { CommandeSlash } from './commandeSlash';
 import { COMMANDES, filtrerCommandes } from './commandes';
+import { libelleRepere } from './repere';
+import './repere.css';
+import { ExtensionRelecture } from '../relecture/extensionRelecture';
+import '../relecture/relecture.css';
 
 const DELAI_SURVOL_MS = 150;
 const DELAI_MASQUE_MS = 280;
@@ -79,13 +83,14 @@ export default function SectionEditeur({
   const bulleVisible = useRef(false);
   const rappels = useRef({});
   const commandes = COMMANDES.map((c) => ({ ...c, libelle: k(c.cle) }));
-  rappels.current = { onFocusSection, onLien, onCarnet, awareness, commandes, onEtat };
+  rappels.current = { onFocusSection, onLien, onCarnet, awareness, commandes, onEtat, libelleRepere: libelleRepere(k) };
   bulleVisible.current = Boolean(bulle);
 
   const extensions = useMemo(() => {
     const liste = extensionsRapport({
-      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne,
+      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance),
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
+    liste.push(ExtensionRelecture);
     liste.push(CommandeSlash.configure({
       obtenir: (requete) => filtrerCommandes(rappels.current.commandes, requete),
       onEtat: (etatSlash) => setSlash((precedent) => (memeSlash(precedent, etatSlash) ? precedent : etatSlash)),

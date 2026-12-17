@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Bold, Italic, List, ListOrdered, Table, Link, Undo2, Redo2, ChevronDown, MoreHorizontal } from 'lucide-react';
 import Menu from './Menu';
 import { TABLE_PAR_DEFAUT } from './commandes';
+import { CONFIANCES, NATURES, natureAvecConfiance, natureDeSelection } from '../collab/natureParagraphe';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const DELAI_TIP_MS = 400;
@@ -67,7 +68,28 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
   const peutAnnuler = Boolean(capacites && typeof capacites.undo === 'function' && capacites.undo());
   const peutRetablir = Boolean(capacites && typeof capacites.redo === 'function' && capacites.redo());
 
+  const etatNature = editor && !editor.isDestroyed
+    ? natureDeSelection(editor.state)
+    : { applicable: false, nature: null, confiance: null };
+  const libelleNature = etatNature.nature ? k(`repere_${etatNature.nature}`) : k('nature_aucun');
+
   const MENUS = {
+    nature: () => {
+      const confianceOk = etatNature.applicable && natureAvecConfiance(etatNature.nature);
+      return {
+        nom: k('nature_titre'),
+        items: [
+          { id: 'nature-aucun', libelle: k('nature_aucun'), radio: true, coche: !etatNature.nature, desactive: !etatNature.applicable, onSelect: apresMenu((c) => c.definirNature(null)) },
+          ...NATURES.map((n) => ({
+            id: `nature-${n}`, libelle: k(`repere_${n}`), radio: true, coche: etatNature.nature === n, desactive: !etatNature.applicable, onSelect: apresMenu((c) => c.definirNature(n)),
+          })),
+          { sep: true },
+          ...CONFIANCES.map((n) => ({
+            id: `confiance-${n}`, libelle: k(`menu_confiance_${n}`), radio: true, coche: etatNature.confiance === n && confianceOk, desactive: !confianceOk, onSelect: apresMenu((c) => c.definirConfiance(n)),
+          })),
+        ],
+      };
+    },
     style: () => ({
       nom: k('style'),
       items: STYLES.map((s) => ({
@@ -269,6 +291,7 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
         </button>
         <Sep />
         {declencheur('inserer', (<><span>{k('inserer')}</span><ChevronDown size={12} aria-hidden="true" /></>), k('inserer_aide'), { mot: true })}
+        {declencheur('nature', (<><span>{etatNature.nature ? libelleNature : k('nature_court')}</span><ChevronDown size={12} aria-hidden="true" /></>), k('nature_aide'), { mot: true, nom: `${k('nature_titre')} : ${libelleNature}` })}
         <span className="fl-redac-barre-espace" />
         {declencheur('plus', <MoreHorizontal size={16} aria-hidden="true" />, k('plus'))}
       </div>
