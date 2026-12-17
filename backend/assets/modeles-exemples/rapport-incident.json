@@ -1,0 +1,63 @@
+{
+  "nom": "Rapport d'incident",
+  "description": "Rapport de réponse à incident : synthèse, chronologie, indicateurs, techniques observées et mesures de remédiation.",
+  "contenu": {
+    "format": "heimdall-report-template",
+    "version": 1,
+    "rendu": "heimdall-v1",
+    "structure": {
+      "sections": [
+        {
+          "cle": "avertissement",
+          "titre": "Avertissement de confidentialité",
+          "texte_fixe": "Ce document contient des informations sensibles relatives à un incident de sécurité. Il est destiné exclusivement à ses destinataires et ne doit être ni transmis ni reproduit sans l'accord de l'émetteur.",
+          "obligatoire": true
+        },
+        { "cle": "executive_summary", "titre": "Synthèse de l'incident", "obligatoire": true },
+        { "cle": "key_findings", "titre": "Constats principaux" },
+        { "cle": "timeline_narrative", "titre": "Chronologie de l'incident" },
+        { "cle": "ioc_analysis", "titre": "Indicateurs de compromission" },
+        { "cle": "mitre_analysis", "titre": "Techniques observées (MITRE ATT&CK)" },
+        { "cle": "recommendations", "titre": "Mesures de remédiation et recommandations", "obligatoire": true },
+        { "cle": "analyst_note", "titre": "Notes de l'analyste" }
+      ],
+      "sections_donnees": ["summary", "timeline", "iocs", "mitre", "killchain", "evidence"]
+    },
+    "style": {
+      "page": { "format": "A4", "marges_mm": { "haut": 25, "bas": 22, "gauche": 22, "droite": 22 } },
+      "polices": { "corps": "liberation-sans", "titres": "liberation-sans", "mono": "ibm-plex-mono" },
+      "corps": { "taille_pt": 10.5, "interligne": 1.3, "couleur": "#1f2933" },
+      "titres": {
+        "h1": { "taille_pt": 20, "couleur": "#0b2a4a", "graisse": "grasse" },
+        "h2": { "taille_pt": 14, "couleur": "#0b2a4a", "graisse": "grasse" },
+        "h3": { "taille_pt": 11.5, "couleur": "#1f2933", "graisse": "grasse" }
+      },
+      "accent": "#0b2a4a"
+    },
+    "identite": {
+      "organisation": "Heimdall DFIR",
+      "classification": "CONFIDENTIEL",
+      "pied_texte": "Document confidentiel, diffusion restreinte : {{diffusion}}",
+      "pages": {
+        "garde": {
+          "garde": { "titre": "Rapport d'incident", "sous_titre": "{{affaire}}", "bloc_affaire": true }
+        },
+        "corps": {
+          "entete": {
+            "hauteur_mm": 14,
+            "filet_pt": 0.5,
+            "zones": { "gauche": "{{structure}}", "droite": "{{affaire}}" },
+            "texte": { "police": "liberation-sans", "taille_pt": 9, "couleur": "#52606d" }
+          },
+          "pied": {
+            "hauteur_mm": 12,
+            "filet_pt": 0.5,
+            "zones": { "gauche": "{{date}} · version {{version}}", "droite": "Page {{page}} sur {{pages}}" },
+            "texte": { "police": "liberation-sans", "taille_pt": 9, "couleur": "#52606d" }
+          }
+        }
+      },
+      "filigrane": { "texte_brouillon": "BROUILLON", "opacite": 0.08 }
+    }
+  }
+}
