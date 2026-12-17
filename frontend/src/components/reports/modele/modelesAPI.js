@@ -9,6 +9,8 @@ function id(v) {
   return s;
 }
 
+const RE_EXEMPLE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const TYPE_ZIP = 'application/zip';
 const TYPE_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 const base = (v) => `/reports/templates/${id(v)}`;
@@ -28,6 +30,21 @@ export const modelesAPI = {
       params: n ? { nom: n } : undefined,
       headers: { 'Content-Type': TYPE_DOCX },
     });
+  },
+  exporter: (m, numero) => api.get(`${base(m)}/export`, numero === undefined
+    ? { responseType: 'blob' }
+    : { responseType: 'blob', params: { numero: id(numero) } }),
+  importerArchive: (fichier, nom) => {
+    const n = typeof nom === 'string' ? nom.trim() : '';
+    return api.post('/reports/templates/import-archive', fichier, {
+      params: n ? { nom: n } : undefined,
+      headers: { 'Content-Type': TYPE_ZIP },
+    });
+  },
+  exemples: () => api.get('/reports/templates/exemples'),
+  copierExemple: (exemple, nom) => {
+    if (!RE_EXEMPLE.test(String(exemple))) throw new Error('identifiant d exemple invalide');
+    return api.post(`/reports/templates/exemples/${exemple}/copier`, { nom });
   },
   logo: (m, sha) => {
     if (!RE_SHA.test(sha)) throw new Error('empreinte de logo invalide');

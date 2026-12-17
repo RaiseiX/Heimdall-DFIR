@@ -275,6 +275,64 @@
       "non_repris_one": "{{count}} élément n'a pas été repris :",
       "non_repris_other": "{{count}} éléments n'ont pas été repris :",
       "fermer": "Fermer le rapport"
+    },
+    "export": {
+      "action": "Exporter",
+      "en_cours": "Export en cours…",
+      "erreur": {
+        "echec": "L'export a échoué. Réessayez.",
+        "interdit": "Vos droits ne permettent pas d'exporter ce modèle.",
+        "limite": "Trop d'exports en peu de temps. Réessayez dans un moment.",
+        "limite_delai": "Trop d'exports en peu de temps. Réessayez dans {{secondes}} s."
+      }
+    },
+    "import_archive": {
+      "action": "Importer un modèle Heimdall",
+      "nom": "Nom du modèle",
+      "envoyer": "Importer",
+      "annuler": "Annuler",
+      "avis": "Le modèle et ses logos sont copiés tels quels. Vérifiez qu'ils ne contiennent aucune donnée de cas ou de client.",
+      "en_cours": "Import en cours…",
+      "erreur": {
+        "extension": "Le fichier doit se terminer par .zip.",
+        "trop_gros": "Le fichier dépasse 50 Mo.",
+        "archive_invalide": "Cette archive est illisible ou corrompue : ce n'est pas un modèle Heimdall valide.",
+        "docx_invalide": "Cette archive est illisible ou corrompue.",
+        "archive_entree_inconnue": "L'archive contient une entrée inattendue : elle est refusée.",
+        "archive_format": "Le format de l'archive n'est pas pris en charge ou son contenu est invalide.",
+        "archive_asset_altere": "Un logo de l'archive a été altéré : elle est refusée.",
+        "archive_asset_manquant": "Un logo cité par le modèle est manquant dans l'archive.",
+        "docx_trop_entrees": "L'archive contient trop d'entrées.",
+        "docx_decompression": "L'archive se décompresse en un volume anormal : elle est refusée.",
+        "docx_chemin": "L'archive contient un chemin interne non autorisé : elle est refusée.",
+        "modeles_max": "Le nombre maximal de modèles est atteint. Archivez-en un avant d'importer.",
+        "nom_invalide": "Le nom du modèle est invalide.",
+        "caractere_interdit": "Le nom du modèle contient un caractère interdit.",
+        "interdit": "Vos droits ne permettent pas d'importer un modèle.",
+        "trop_de_demandes": "Trop d'imports en peu de temps. Réessayez dans un moment.",
+        "trop_de_demandes_delai": "Trop d'imports en peu de temps. Réessayez dans {{secondes}} s.",
+        "echec": "L'import a échoué. Réessayez ou vérifiez le fichier."
+      }
+    },
+    "exemples": {
+      "action": "Partir d'un exemple",
+      "chargement": "Chargement des exemples…",
+      "aucun": "Aucun exemple disponible.",
+      "erreur_chargement": "Impossible de charger les exemples.",
+      "reessayer": "Réessayer",
+      "nom": "Nom de la copie",
+      "creer": "Créer",
+      "retour": "Choisir un autre exemple",
+      "fermer": "Fermer",
+      "en_cours": "Création en cours…",
+      "erreur": {
+        "exemple_introuvable": "Cet exemple est introuvable.",
+        "modeles_max": "Le nombre maximal de modèles est atteint. Archivez-en un avant de créer une copie.",
+        "nom_invalide": "Le nom du modèle est invalide.",
+        "caractere_interdit": "Le nom du modèle contient un caractère interdit.",
+        "interdit": "Vos droits ne permettent pas de créer un modèle.",
+        "echec": "La création a échoué. Réessayez."
+      }
     }
   }
 }

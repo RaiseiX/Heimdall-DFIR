@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSocket } from '../../../hooks/useSocket';
+import { modelesAPI } from './modelesAPI';
 import useEditeurModele from './useEditeurModele';
 import { EditeurContexte } from './contexte';
 import ApercuPage from './ApercuPage';
@@ -36,6 +37,20 @@ function heure(at, langue) {
   return d.toLocaleTimeString(langue, { hour: '2-digit', minute: '2-digit' });
 }
 
+function telecharger(blob, nom) {
+  const url = window.URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nom;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  }
+}
+
 function AvecSocket(props) {
   const { socket } = useSocket();
   return <Editeur {...props} socket={socket} />;
@@ -54,6 +69,7 @@ function Editeur({ id, ecriture, socket, onFermer, onDuplique, rapportImport, on
   const [variante, setVariante] = useState('corps');
   const [mode, setMode] = useState('page');
   const [journalOuvert, setJournalOuvert] = useState(false);
+  const [exportEtat, setExport] = useState({ enCours: false, erreur: null });
 
   const contexte = useMemo(() => ({
     etat: e.etat,
@@ -80,6 +96,19 @@ function Editeur({ id, ecriture, socket, onFermer, onDuplique, rapportImport, on
   const derniere = e.etat.journal[e.etat.journal.length - 1];
   const vide = k('etat.vide');
   const dupliquer = async () => { const copie = await e.dupliquer(); if (copie) onDuplique?.(copie); };
+  const exporter = async () => {
+    setExport({ enCours: true, erreur: null });
+    try {
+      const { data } = await modelesAPI.exporter(id);
+      telecharger(new Blob([data], { type: 'application/zip' }), `${e.modele.name}.heimdall-template.zip`);
+      setExport({ enCours: false, erreur: null, secondes: null });
+    } catch (err) {
+      const statut = err?.response?.status;
+      const n = Number.parseInt(err?.response?.headers?.['retry-after'], 10);
+      if (statut === 429) setExport({ enCours: false, erreur: Number.isFinite(n) && n > 0 ? 'limite_delai' : 'limite', secondes: Number.isFinite(n) && n > 0 ? n : null });
+      else setExport({ enCours: false, erreur: statut === 403 ? 'interdit' : 'echec' });
+    }
+  };
   const Onglet = { structure: OngletStructure, style: OngletStyle, bandes: OngletBandes, garde: OngletGarde, filigrane: OngletFiligrane }[onglet];
 
   return (
@@ -108,10 +137,16 @@ function Editeur({ id, ecriture, socket, onFermer, onDuplique, rapportImport, on
             ) : (
               ecriture && <button type="button" className="fl-mod-action fl-mod-action-forte" onClick={dupliquer}>{k('dupliquer')}</button>
             )}
+            {ecriture && e.modele.origine !== 'integre' && (
+              <button type="button" className="fl-mod-action" disabled={exportEtat.enCours} onClick={exporter}>
+                {exportEtat.enCours ? k('export.en_cours') : k('export.action')}
+              </button>
+            )}
             {onFermer && <button type="button" className="fl-mod-action" onClick={onFermer}>{k('fermer')}</button>}
           </div>
         </header>
         <Raison modele={e.modele} ecriture={ecriture} k={k} />
+        {exportEtat.erreur && <p className="fl-mod-bandeau fl-mod-avertir" role="alert">{k(`export.erreur.${exportEtat.erreur}`, { secondes: exportEtat.secondes })}</p>}
         {rapportImport && <RapportImport rapport={rapportImport} onFermer={onRapportFerme} />}
         {e.erreurCollab && (
           <div className="fl-mod-bandeau fl-mod-avertir" role="alert">
