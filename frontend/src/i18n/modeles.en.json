@@ -275,6 +275,64 @@
       "non_repris_one": "{{count}} element was not imported:",
       "non_repris_other": "{{count}} elements were not imported:",
       "fermer": "Close the report"
+    },
+    "export": {
+      "action": "Export",
+      "en_cours": "Exporting…",
+      "erreur": {
+        "echec": "The export failed. Try again.",
+        "interdit": "Your permissions do not allow exporting this template.",
+        "limite": "Too many exports in a short time. Try again shortly.",
+        "limite_delai": "Too many exports in a short time. Try again in {{secondes}} s."
+      }
+    },
+    "import_archive": {
+      "action": "Import a Heimdall template",
+      "nom": "Template name",
+      "envoyer": "Import",
+      "annuler": "Cancel",
+      "avis": "The template and its logos are copied as they are. Check that they contain no case or client data.",
+      "en_cours": "Importing…",
+      "erreur": {
+        "extension": "The file name must end with .zip.",
+        "trop_gros": "The file is larger than 50 MB.",
+        "archive_invalide": "This archive is unreadable or corrupted: it is not a valid Heimdall template.",
+        "docx_invalide": "This archive is unreadable or corrupted.",
+        "archive_entree_inconnue": "The archive contains an unexpected entry: it is rejected.",
+        "archive_format": "The archive format is not supported or its content is invalid.",
+        "archive_asset_altere": "A logo in the archive was altered: it is rejected.",
+        "archive_asset_manquant": "A logo cited by the template is missing from the archive.",
+        "docx_trop_entrees": "The archive contains too many entries.",
+        "docx_decompression": "The archive expands to an abnormal size: it is rejected.",
+        "docx_chemin": "The archive contains a disallowed internal path: it is rejected.",
+        "modeles_max": "The maximum number of templates is reached. Archive one before importing.",
+        "nom_invalide": "The template name is invalid.",
+        "caractere_interdit": "The template name contains a forbidden character.",
+        "interdit": "Your permissions do not allow importing a template.",
+        "trop_de_demandes": "Too many imports in a short time. Try again shortly.",
+        "trop_de_demandes_delai": "Too many imports in a short time. Try again in {{secondes}} s.",
+        "echec": "The import failed. Try again or check the file."
+      }
+    },
+    "exemples": {
+      "action": "Start from an example",
+      "chargement": "Loading examples…",
+      "aucun": "No example available.",
+      "erreur_chargement": "Unable to load the examples.",
+      "reessayer": "Try again",
+      "nom": "Name of the copy",
+      "creer": "Create",
+      "retour": "Choose another example",
+      "fermer": "Close",
+      "en_cours": "Creating…",
+      "erreur": {
+        "exemple_introuvable": "This example was not found.",
+        "modeles_max": "The maximum number of templates is reached. Archive one before creating a copy.",
+        "nom_invalide": "The template name is invalid.",
+        "caractere_interdit": "The template name contains a forbidden character.",
+        "interdit": "Your permissions do not allow creating a template.",
+        "echec": "The creation failed. Try again."
+      }
     }
   }
 }

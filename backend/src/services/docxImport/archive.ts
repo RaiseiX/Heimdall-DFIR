@@ -1,5 +1,6 @@
 import yauzl from 'yauzl';
 import { ErreurDocx, invalide } from './erreurs';
+import { ErreurModeleStore } from '../reportTemplatesStore';
 
 export interface Bornes {
   entreesMax: number;
@@ -52,11 +53,23 @@ function ouvrirZip(octets: Buffer): Promise<yauzl.ZipFile> {
   });
 }
 
+export interface FiltreListeBlanche {
+  accepte(nom: string): boolean;
+  plafond(nom: string): number;
+}
+
+export interface ArchiveListeBlanche {
+  entrees: number;
+  noms: ReadonlySet<string>;
+  lire(nom: string): Promise<Buffer | null>;
+  fermer(): void;
+}
+
 interface Listage { entrees: Map<string, yauzl.Entry>; objetsIncorpores: boolean }
 
 const RE_INCORPORE = /^word\/(?:embeddings|activeX)\/|(?:^|\/)oleObject[^/]*$/i;
 
-function listerEntrees(zip: yauzl.ZipFile, bornes: Bornes): Promise<Listage> {
+function listerEntrees(zip: yauzl.ZipFile, bornes: Bornes, filtre?: FiltreListeBlanche): Promise<Listage> {
   return new Promise((resolve, reject) => {
     const entrees = new Map<string, yauzl.Entry>();
     let lues = 0;
@@ -81,6 +94,13 @@ function listerEntrees(zip: yauzl.ZipFile, bornes: Bornes): Promise<Listage> {
       const nom = entry.fileName;
       if (nomDangereux(nom)) return echouer(new ErreurDocx('docx_chemin', 'Chemin refuse dans l\'archive'));
       if (nom.endsWith('/')) return zip.readEntry();
+      if (filtre) {
+        if (entry.isEncrypted()) return echouer(invalide('Entree chiffree refusee'));
+        if (entrees.has(nom)) return echouer(invalide('Entree dupliquee'));
+        if (!filtre.accepte(nom)) return echouer(new ErreurModeleStore(400, 'archive_entree_inconnue', 'Entree inattendue dans l\'archive'));
+        entrees.set(nom, entry);
+        return zip.readEntry();
+      }
       if (RE_INCORPORE.test(nom)) incorpores = true;
       if (entry.isEncrypted()) return echouer(invalide('Entree chiffree refusee'));
       if (/(^|\/)vbaproject\.bin$/i.test(nom) || /\.docm$/i.test(nom)) macros = true;
@@ -93,20 +113,8 @@ function listerEntrees(zip: yauzl.ZipFile, bornes: Bornes): Promise<Listage> {
   });
 }
 
-export async function ouvrirArchiveDocx(octets: Buffer, bornes: Bornes = BORNES): Promise<ArchiveDocx> {
-  if (!Buffer.isBuffer(octets) || octets.length < 22 || octets.readUInt32LE(0) !== 0x04034b50) throw invalide();
-  const zip = await ouvrirZip(octets);
-  let entrees: Map<string, yauzl.Entry>;
-  let objetsIncorpores = false;
-  try {
-    ({ entrees, objetsIncorpores } = await listerEntrees(zip, bornes));
-  } catch (err) {
-    zip.close();
-    throw err;
-  }
+function lecteurBorne(zip: yauzl.ZipFile, bornes: Bornes): (entry: yauzl.Entry, plafond: number) => Promise<Buffer> {
   let total = 0;
-  const nombre = zip.entryCount;
-
   function flux(entry: yauzl.Entry, plafond: number): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       if (entry.compressionMethod !== 0 && entry.compressionMethod !== 8) return reject(invalide('Compression non prise en charge'));
@@ -140,6 +148,22 @@ export async function ouvrirArchiveDocx(octets: Buffer, bornes: Bornes = BORNES)
       });
     });
   }
+  return flux;
+}
+
+export async function ouvrirArchiveDocx(octets: Buffer, bornes: Bornes = BORNES): Promise<ArchiveDocx> {
+  if (!Buffer.isBuffer(octets) || octets.length < 22 || octets.readUInt32LE(0) !== 0x04034b50) throw invalide();
+  const zip = await ouvrirZip(octets);
+  let entrees: Map<string, yauzl.Entry>;
+  let objetsIncorpores = false;
+  try {
+    ({ entrees, objetsIncorpores } = await listerEntrees(zip, bornes));
+  } catch (err) {
+    zip.close();
+    throw err;
+  }
+  const nombre = zip.entryCount;
+  const flux = lecteurBorne(zip, bornes);
 
   const archive: ArchiveDocx = {
     entrees: nombre,
@@ -172,4 +196,45 @@ export async function ouvrirArchiveDocx(octets: Buffer, bornes: Bornes = BORNES)
     throw err;
   }
   return archive;
+}
+
+const archiveIllisible = () => new ErreurModeleStore(400, 'archive_invalide', 'Archive illisible');
+
+function enErreurArchive(err: unknown): unknown {
+  return err instanceof ErreurDocx && err.code === 'docx_invalide' ? archiveIllisible() : err;
+}
+
+export async function ouvrirArchiveListeBlanche(octets: Buffer, filtre: FiltreListeBlanche, bornes: Bornes = BORNES): Promise<ArchiveListeBlanche> {
+  if (!Buffer.isBuffer(octets) || octets.length < 22 || octets.readUInt32LE(0) !== 0x04034b50) throw archiveIllisible();
+  let zip: yauzl.ZipFile;
+  try {
+    zip = await ouvrirZip(octets);
+  } catch (err) {
+    throw enErreurArchive(err);
+  }
+  let entrees: Map<string, yauzl.Entry>;
+  try {
+    ({ entrees } = await listerEntrees(zip, bornes, filtre));
+  } catch (err) {
+    zip.close();
+    throw enErreurArchive(err);
+  }
+  const flux = lecteurBorne(zip, bornes);
+  return {
+    entrees: zip.entryCount,
+    noms: new Set(entrees.keys()),
+    async lire(nom) {
+      const e = entrees.get(nom);
+      if (!e) return null;
+      if (e.uncompressedSize > filtre.plafond(nom)) throw new ErreurDocx('docx_decompression', 'Decompression au-dela des bornes');
+      try {
+        return await flux(e, filtre.plafond(nom));
+      } catch (err) {
+        throw enErreurArchive(err);
+      }
+    },
+    fermer() {
+      zip.close();
+    },
+  };
 }

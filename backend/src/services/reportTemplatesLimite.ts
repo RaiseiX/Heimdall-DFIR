@@ -12,6 +12,10 @@ export const MAX_REFUS_IMPORT_HEURE = 60;
 
 const journalRefus = new Map<string, number[]>();
 
+export const MAX_EXPORTS_HEURE = 60;
+
+const journalExports = new Map<string, number[]>();
+
 const importsEnCours = new Set<string>();
 const apercusEnCours = new Set<string>();
 const journalApercus = new Map<string, number[]>();
@@ -22,6 +26,7 @@ export function reinitialiserLimite(): void {
   importsEnCours.clear();
   journalApercus.clear();
   journalRefus.clear();
+  journalExports.clear();
 }
 
 export type ReservationApercu =
@@ -114,6 +119,23 @@ export function noterRefusImport(userId: string, maintenant: number = Date.now()
   if (journalRefus.size > MAX_UTILISATEURS) {
     const plusAncien = journalRefus.keys().next().value;
     if (plusAncien !== undefined) journalRefus.delete(plusAncien);
+  }
+  return { ok: true, retryAfter: 0 };
+}
+
+export function reserverExport(userId: string, maintenant: number = Date.now()): { ok: boolean; retryAfter: number } {
+  const debut = maintenant - FENETRE_MS;
+  const recents = (journalExports.get(userId) ?? []).filter((t) => t > debut);
+  if (recents.length >= MAX_EXPORTS_HEURE) {
+    journalExports.set(userId, recents);
+    return { ok: false, retryAfter: Math.max(1, Math.ceil((recents[0] + FENETRE_MS - maintenant) / 1000)) };
+  }
+  recents.push(maintenant);
+  journalExports.delete(userId);
+  journalExports.set(userId, recents);
+  if (journalExports.size > MAX_UTILISATEURS) {
+    const plusAncien = journalExports.keys().next().value;
+    if (plusAncien !== undefined) journalExports.delete(plusAncien);
   }
   return { ok: true, retryAfter: 0 };
 }

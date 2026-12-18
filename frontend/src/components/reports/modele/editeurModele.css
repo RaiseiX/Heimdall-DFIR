@@ -163,3 +163,6 @@
 .fl-mod-rapport-corps { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
 .fl-mod-rapport-corps h3, .fl-mod-rapport-corps p { margin: 0; }
 .fl-mod-rapport-liste { margin: 0; padding: 0; list-style: none; max-height: 20vh; overflow: auto; color: var(--fl-dim); font-size: var(--fs-md); }
+.fl-mod-exemples { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.fl-mod-exemple { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); text-align: left; }
+.fl-mod-exemple-nom { color: var(--fl-dim); font-weight: 600; }

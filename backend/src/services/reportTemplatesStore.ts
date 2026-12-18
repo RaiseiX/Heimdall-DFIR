@@ -286,6 +286,54 @@ export async function creerModeleImporte(pool: Pool, options: OptionsImport): Pr
   });
 }
 
+export interface OptionsCreationContenu extends Acteur {
+  nom: unknown;
+  description?: unknown;
+  contenu: unknown;
+  logos?: LogoImporte[];
+  origine: 'cree' | 'importe';
+  action: string;
+  details: Record<string, unknown>;
+}
+
+export async function creerModeleDepuisContenu(pool: Pool, options: OptionsCreationContenu): Promise<{ id: number; nom: string; empreinte: string }> {
+  const nom = nomValide(options.nom);
+  const description = descriptionValide(options.description);
+  const logos = options.logos ?? [];
+  const verdict = validerContenu(options.contenu, { assets: new Set(logos.map((l) => l.sha256)) });
+  if (!verdict.ok) throw new ErreurModeleStore(400, 'modele_invalide', 'Modele invalide', verdict.erreurs);
+  const config = configDepuisContenu(options.contenu, {});
+  return enTransaction(pool, async (c) => {
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
+    const total = await c.query('SELECT count(*)::int AS n FROM report_templates WHERE archive_le IS NULL');
+    if (total.rows[0].n >= MAX_MODELES) {
+      throw new ErreurModeleStore(409, 'modeles_max', `${MAX_MODELES} modeles non archives au plus`);
+    }
+    const t = await c.query(
+      `INSERT INTO report_templates (name, description, config, origine, created_by)
+       VALUES ($1, $2, $3::jsonb, $4, $5) RETURNING id`,
+      [nom, description, JSON.stringify(config), options.origine, options.userId],
+    );
+    const id = t.rows[0].id as number;
+    const rev = await insererRevision(c, id, 1, options.contenu, options.userId);
+    for (const l of logos) {
+      await c.query(
+        'INSERT INTO report_template_assets (template_id, sha256, mime, taille, octets, cree_par) VALUES ($1, $2, $3, $4, $5, $6)',
+        [id, l.sha256, l.mime, l.octets.length, l.octets, options.userId],
+      );
+    }
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: options.action,
+      entityType: 'report_template_rev',
+      entityId: rev.id,
+      details: { template_id: id, nom, origine: options.origine, numero: 1, empreinte: rev.empreinte, ...options.details },
+      ipAddress: options.ip ?? null,
+    });
+    return { id, nom, empreinte: rev.empreinte as string };
+  });
+}
+
 async function verrouillerModele(c: Queryable, id: number): Promise<any> {
   const { rows } = await c.query('SELECT * FROM report_templates WHERE id = $1 FOR UPDATE', [id]);
   if (!rows[0]) throw new ErreurModeleStore(404, 'modele_introuvable', 'Template non trouvé');
@@ -448,7 +496,7 @@ export async function majIdentiteModele(
   });
 }
 
-function logosCites(contenu: any): string[] {
+export function logosCites(contenu: any): string[] {
   const sortie = new Set<string>();
   const parcourir = (v: any, profondeur: number) => {
     if (profondeur > 8 || !v || typeof v !== 'object') return;

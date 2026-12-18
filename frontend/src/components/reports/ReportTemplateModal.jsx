@@ -6,6 +6,8 @@ import { reportsAPI } from '../../utils/api';
 import { currentUser } from '../../utils/auth';
 import EditeurModele from './modele/EditeurModele';
 import ImportDocx from './modele/ImportDocx';
+import ImportArchive from './modele/ImportArchive';
+import PartirExemple from './modele/PartirExemple';
 
 const ELEVATED = new Set(['admin', 'team_lead']);
 
@@ -186,6 +188,8 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
               <Plus size={11} /> New template
             </button>}
             {canWrite && <ImportDocx onImporte={(modele, rapport) => { charger(); setRapportImport(rapport); setOuvert(modele.id); }} />}
+            {canWrite && <ImportArchive onImporte={(modele) => { charger(); setRapportImport(null); setOuvert(modele.id); }} />}
+            {canWrite && <PartirExemple onCree={(modele) => { charger(); setRapportImport(null); setOuvert(modele.id); }} />}
 
             {templates.length === 0 && (
               <div style={{ fontSize: 11, color: 'var(--fl-muted)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', textAlign: 'center', padding: '16px 0' }}>

@@ -1,0 +1,59 @@
+{
+  "nom": "Note de synthèse pour la direction",
+  "description": "Note courte à destination de la direction : périmètre, l'essentiel, points d'attention et décisions attendues.",
+  "contenu": {
+    "format": "heimdall-report-template",
+    "version": 1,
+    "rendu": "heimdall-v1",
+    "structure": {
+      "sections": [
+        {
+          "cle": "perimetre",
+          "titre": "Périmètre de la note",
+          "texte_fixe": "Cette note résume la situation à la date indiquée, à l'attention de la direction. Elle ne détaille pas les éléments techniques, disponibles dans le rapport d'analyse complet.",
+          "obligatoire": true
+        },
+        { "cle": "executive_summary", "titre": "L'essentiel", "obligatoire": true },
+        { "cle": "key_findings", "titre": "Points d'attention" },
+        { "cle": "recommendations", "titre": "Décisions attendues", "obligatoire": true }
+      ],
+      "sections_donnees": ["summary"]
+    },
+    "style": {
+      "page": { "format": "A4", "marges_mm": { "haut": 25, "bas": 22, "gauche": 25, "droite": 25 } },
+      "polices": { "corps": "inter", "titres": "inter", "mono": "ibm-plex-mono" },
+      "corps": { "taille_pt": 11, "interligne": 1.45, "couleur": "#1f2933" },
+      "titres": {
+        "h1": { "taille_pt": 22, "couleur": "#12372a", "graisse": "grasse" },
+        "h2": { "taille_pt": 15, "couleur": "#12372a", "graisse": "grasse" },
+        "h3": { "taille_pt": 12, "couleur": "#1f2933", "graisse": "grasse" }
+      },
+      "accent": "#12372a"
+    },
+    "identite": {
+      "organisation": "Heimdall DFIR",
+      "classification": "CONFIDENTIEL",
+      "pied_texte": "Note à diffusion restreinte : {{diffusion}}",
+      "pages": {
+        "garde": {
+          "garde": { "titre": "Note de synthèse", "sous_titre": "{{affaire}}", "bloc_affaire": false }
+        },
+        "corps": {
+          "entete": {
+            "hauteur_mm": 14,
+            "filet_pt": 0.5,
+            "zones": { "gauche": "{{structure}}", "droite": "{{date}}" },
+            "texte": { "police": "inter", "taille_pt": 9, "couleur": "#52606d" }
+          },
+          "pied": {
+            "hauteur_mm": 12,
+            "filet_pt": 0.5,
+            "zones": { "gauche": "{{auteur}}", "droite": "Page {{page}} sur {{pages}}" },
+            "texte": { "police": "inter", "taille_pt": 9, "couleur": "#52606d" }
+          }
+        }
+      },
+      "filigrane": { "texte_brouillon": "BROUILLON", "opacite": 0.08 }
+    }
+  }
+}

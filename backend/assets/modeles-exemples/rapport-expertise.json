@@ -1,0 +1,73 @@
+{
+  "nom": "Rapport d'expertise",
+  "description": "Rapport d'expertise numérique : cadre de la mission, méthodologie, constatations, chaîne de custody et conclusions.",
+  "contenu": {
+    "format": "heimdall-report-template",
+    "version": 1,
+    "rendu": "heimdall-v1",
+    "structure": {
+      "sections": [
+        {
+          "cle": "cadre_mission",
+          "titre": "Cadre de la mission",
+          "texte_fixe": "Le présent rapport rend compte de l'examen technique réalisé sur les éléments qui nous ont été confiés. Il précise l'objet de la mission, les éléments examinés et les limites de l'analyse.",
+          "obligatoire": true
+        },
+        {
+          "cle": "methodologie",
+          "titre": "Méthodologie",
+          "texte_fixe": "Les supports ont été examinés à partir de copies vérifiées par empreinte cryptographique, sans modification des originaux. Les traitements sont reproductibles : chaque constatation s'appuie sur une source identifiée et horodatée. Les heures sont exprimées en UTC.",
+          "obligatoire": true
+        },
+        { "cle": "executive_summary", "titre": "Résumé des conclusions", "obligatoire": true },
+        { "cle": "key_findings", "titre": "Constatations" },
+        { "cle": "timeline_narrative", "titre": "Analyse chronologique" },
+        { "cle": "ioc_analysis", "titre": "Éléments techniques relevés" },
+        { "cle": "recommendations", "titre": "Conclusions et préconisations", "obligatoire": true },
+        { "cle": "analyst_note", "titre": "Observations de l'expert" },
+        {
+          "cle": "limites",
+          "titre": "Limites de l'examen",
+          "texte_fixe": "Les conclusions portent uniquement sur les éléments examinés à la date du rapport. Tout élément nouveau pourrait conduire à les compléter ou à les réviser."
+        }
+      ],
+      "sections_donnees": ["summary", "evidence", "custody", "timeline", "iocs"]
+    },
+    "style": {
+      "page": { "format": "A4", "marges_mm": { "haut": 25, "bas": 25, "gauche": 25, "droite": 25 } },
+      "polices": { "corps": "source-serif-4", "titres": "source-serif-4", "mono": "ibm-plex-mono" },
+      "corps": { "taille_pt": 11, "interligne": 1.4, "couleur": "#1a1a1a" },
+      "titres": {
+        "h1": { "taille_pt": 20, "couleur": "#1a1a1a", "graisse": "grasse" },
+        "h2": { "taille_pt": 14, "couleur": "#1a1a1a", "graisse": "grasse" },
+        "h3": { "taille_pt": 12, "couleur": "#333333", "graisse": "grasse" }
+      },
+      "accent": "#5b2333"
+    },
+    "identite": {
+      "organisation": "Heimdall DFIR",
+      "classification": "CONFIDENTIEL",
+      "pied_texte": "Rapport d'expertise, diffusion : {{diffusion}}",
+      "pages": {
+        "garde": {
+          "garde": { "titre": "Rapport d'expertise", "sous_titre": "{{affaire}}", "bloc_affaire": true }
+        },
+        "corps": {
+          "entete": {
+            "hauteur_mm": 14,
+            "filet_pt": 0.5,
+            "zones": { "gauche": "{{structure}}", "droite": "{{affaire}}" },
+            "texte": { "police": "source-serif-4", "taille_pt": 9, "couleur": "#555555" }
+          },
+          "pied": {
+            "hauteur_mm": 12,
+            "filet_pt": 0.5,
+            "zones": { "gauche": "{{auteur}} · {{date}}", "droite": "Page {{page}} sur {{pages}}" },
+            "texte": { "police": "source-serif-4", "taille_pt": 9, "couleur": "#555555" }
+          }
+        }
+      },
+      "filigrane": { "texte_brouillon": "BROUILLON", "opacite": 0.08 }
+    }
+  }
+}
