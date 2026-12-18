@@ -103,7 +103,7 @@ export async function lireHistorique(
   limite: number,
   signal?: AbortSignal,
 ): Promise<{ entrees: EntreeLisible[]; curseur_suivant: string | null }> {
-  const conditions = ['l.case_id = $1', 'l.seq < $2::bigint'];
+  const conditions = ['l.case_id = $1', 'l.seq < $2::bigint', "l.nature <> 'relecture'"];
   const params: any[] = [caseId, filtres.curseur ?? SEQ_MAX];
   const ajouter = (sql: string, valeur: any) => {
     params.push(valeur);

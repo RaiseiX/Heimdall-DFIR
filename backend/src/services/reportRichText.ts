@@ -11,8 +11,14 @@ export type Span = {
   ia?: string;
 };
 
+export type Nature = 'constat' | 'interpretation' | 'hypothese';
+export type Confiance = 'faible' | 'moyenne' | 'elevee';
+
+export const NATURES: readonly Nature[] = ['constat', 'interpretation', 'hypothese'];
+export const CONFIANCES: readonly Confiance[] = ['faible', 'moyenne', 'elevee'];
+
 export type Bloc =
-  | { type: 'paragraph'; spans: Span[] }
+  | { type: 'paragraph'; spans: Span[]; nature?: Nature; confiance?: Confiance }
   | { type: 'heading'; level: 1 | 2 | 3; spans: Span[] }
   | { type: 'bulletList' | 'orderedList'; items: Bloc[][] }
   | { type: 'taskList'; items: { checked: boolean; blocs: Bloc[] }[] }
@@ -206,9 +212,13 @@ function ecrireListe(parent: Parent, blocs: Bloc[][], nom: string): void {
 function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
   for (const b of blocs) {
     switch (b.type) {
-      case 'paragraph':
-        ecrireSpans(ajouterElement(parent, 'paragraph'), b.spans);
+      case 'paragraph': {
+        const attributs: Record<string, string> = {};
+        if (b.nature && NATURES.includes(b.nature)) attributs.nature = b.nature;
+        if (b.confiance && CONFIANCES.includes(b.confiance)) attributs.confiance = b.confiance;
+        ecrireSpans(ajouterElement(parent, 'paragraph', attributs), b.spans);
         break;
+      }
       case 'heading':
         ecrireSpans(ajouterElement(parent, 'heading', { level: b.level }), b.spans);
         break;
@@ -357,8 +367,15 @@ function lireEnfants(parent: Parent, profondeur: number, etat: Etat): Bloc[] {
 
 function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | null {
   switch (noeud.nodeName) {
-    case 'paragraph':
-      return { type: 'paragraph', spans: lireSpans(noeud, etat) };
+    case 'paragraph': {
+      const attributs = attributsDe(noeud);
+      const bloc: Bloc = { type: 'paragraph', spans: lireSpans(noeud, etat) };
+      const nature = NATURES.find((n) => n === attributs.nature);
+      const confiance = CONFIANCES.find((c) => c === attributs.confiance);
+      if (nature) bloc.nature = nature;
+      if (confiance) bloc.confiance = confiance;
+      return bloc;
+    }
     case 'heading': {
       const niveau = Number(attributsDe(noeud).level);
       const level = (niveau === 1 || niveau === 2 || niveau === 3 ? niveau : 1) as 1 | 2 | 3;
@@ -447,10 +464,19 @@ function prefixer(texte: string, premier: string, suite: string): string {
     .join('\n');
 }
 
+const LIBELLE_NATURE: Record<Nature, string> = { constat: 'Constat', interpretation: 'Interprétation', hypothese: 'Hypothèse' };
+const LIBELLE_CONFIANCE: Record<Confiance, string> = { faible: 'faible', moyenne: 'moyenne', elevee: 'élevée' };
+
+export function reperePourTexte(nature: Nature | undefined, confiance: Confiance | undefined): string {
+  if (!nature) return '';
+  const avecConfiance = confiance && nature !== 'constat' ? `, confiance ${LIBELLE_CONFIANCE[confiance]}` : '';
+  return `[${LIBELLE_NATURE[nature]}${avecConfiance}] `;
+}
+
 function texteBloc(b: Bloc): string {
   switch (b.type) {
     case 'paragraph':
-      return texteSpans(b.spans);
+      return reperePourTexte(b.nature, b.confiance) + texteSpans(b.spans);
     case 'heading':
       return '#'.repeat(b.level) + ' ' + texteSpans(b.spans);
     case 'bulletList':

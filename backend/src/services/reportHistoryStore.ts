@@ -230,6 +230,7 @@ export async function compterDepuisDernierPoint(db: Queryable, caseId: string): 
   const { rows } = await db.query(
     `SELECT count(*)::int AS n FROM report_update_log
      WHERE case_id = $1
+       AND nature <> 'relecture'
        AND seq > COALESCE((SELECT MAX(log_seq) FROM report_versions WHERE case_id = $1), 0)`,
     [caseId],
   );

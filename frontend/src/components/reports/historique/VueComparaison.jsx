@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
 import { libelleSection } from '../editor/sections';
+import { libelleRepere } from '../editor/repere';
 import { useChargement } from './useChargement';
 import EtatChargement, { erreurVue } from './EtatChargement';
 
@@ -35,6 +36,14 @@ function Mots({ mots }) {
   });
 }
 
+function ChangementRepere({ repere }) {
+  const { t } = useTranslation();
+  const h = (cle) => t(`casedetail.redaction.historique.${cle}`);
+  const e = libelleRepere((cle) => t(`casedetail.redaction.editeur.${cle}`));
+  const nom = (r) => e(r && r.nature, r && r.confiance) || t('casedetail.redaction.editeur.nature_aucun');
+  return <span className="fl-hist-format"> ({h('repere_modifie')} : {nom(repere.avant)} → {nom(repere.apres)})</span>;
+}
+
 function Unite({ u }) {
   const { t } = useTranslation();
   const h = (cle) => t(`casedetail.redaction.historique.${cle}`);
@@ -52,7 +61,8 @@ function Unite({ u }) {
       return (
         <Ligne statut="modifie">
           {Array.isArray(u.mots) && u.mots.length > 0 ? <Mots mots={u.mots} /> : u.apres}
-          {u.format && <span className="fl-hist-format"> ({h('format_modifie')})</span>}
+          {u.repere && <ChangementRepere repere={u.repere} />}
+          {u.format && !u.repere && <span className="fl-hist-format"> ({h('format_modifie')})</span>}
         </Ligne>
       );
     default: return <Ligne statut="identique">{u.texte}</Ligne>;

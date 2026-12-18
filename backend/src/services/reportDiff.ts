@@ -8,7 +8,8 @@ const CANDIDATS_MAX = 20;
 
 export type OpMot = '=' | '+' | '-';
 export interface Mot { op: OpMot; texte: string; }
-export interface Unite { type: string; texte: string; cle: string; }
+export interface Repere { nature: string | null; confiance: string | null; }
+export interface Unite { type: string; texte: string; cle: string; repere?: Repere; }
 export type Statut = 'identique' | 'ajoute' | 'supprime' | 'modifie' | 'remplace';
 
 export interface UniteDiff {
@@ -19,6 +20,7 @@ export interface UniteDiff {
   apres?: string;
   mots?: Mot[];
   format?: boolean;
+  repere?: { avant: Repere; apres: Repere };
 }
 
 export interface SectionDiff { cle: string; modifie: boolean; unites: UniteDiff[]; }
@@ -37,11 +39,20 @@ function texteNoeud(noeud: any): string {
   return enfants.map(texteNoeud).join(sep);
 }
 
+function repereDe(noeud: any): Repere | undefined {
+  if (!noeud || noeud.n !== 'paragraph' || !noeud.a || typeof noeud.a !== 'object') return undefined;
+  const nature = typeof noeud.a.nature === 'string' ? noeud.a.nature : null;
+  const confiance = typeof noeud.a.confiance === 'string' ? noeud.a.confiance : null;
+  return nature === null && confiance === null ? undefined : { nature, confiance };
+}
+
 function unite(noeud: any): Unite {
+  const repere = repereDe(noeud);
   return {
     type: typeof noeud?.n === 'string' ? noeud.n : 'text',
     texte: texteNoeud(noeud),
     cle: JSON.stringify(noeud),
+    ...(repere ? { repere } : {}),
   };
 }
 
@@ -137,14 +148,25 @@ function similarite(mots: Mot[]): number {
   return total === 0 ? 1 : (2 * communs) / total;
 }
 
+const REPERE_NUL: Repere = { nature: null, confiance: null };
+
+function repereChange(r: Unite, a: Unite): UniteDiff['repere'] | undefined {
+  const avant = r.repere ?? REPERE_NUL;
+  const apres = a.repere ?? REPERE_NUL;
+  if (avant.nature === apres.nature && avant.confiance === apres.confiance) return undefined;
+  return { avant, apres };
+}
+
 function tenterPaire(r: Unite, a: Unite): UniteDiff | null {
+  const repere = repereChange(r, a);
+  const extra = repere ? { repere } : {};
   if (r.texte === a.texte) {
-    return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots: [{ op: '=', texte: a.texte }], format: true };
+    return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots: [{ op: '=', texte: a.texte }], format: true, ...extra };
   }
   const mots = diffMots(r.texte, a.texte);
   if (mots === null) return { statut: 'remplace', type: a.type, avant: r.texte, apres: a.texte };
   if (similarite(mots) < SEUIL_SIMILARITE) return null;
-  return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots };
+  return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots, ...extra };
 }
 
 function resoudreEcart(retires: Unite[], ajoutes: Unite[], sortie: UniteDiff[]): void {

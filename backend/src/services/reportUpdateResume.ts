@@ -9,7 +9,8 @@ export type NatureUpdate =
   | 'marque_ia'
   | 'collage'
   | 'ecriture'
-  | 'mixte';
+  | 'mixte'
+  | 'relecture';
 
 export type ResumeUpdate = {
   nature: NatureUpdate;
@@ -21,6 +22,8 @@ export type ResumeUpdate = {
 };
 
 const SEUIL_COLLAGE = 20;
+const RACINE_RELECTURE = 'relecture_ignorees';
+const META_RELECTURE = 'relecture_langue';
 
 interface Run { client: number; clock: number; len: number; ia: string; autres: string; }
 
@@ -251,6 +254,13 @@ function sectionDe(doc: Y.Doc, item: any, noms: Map<any, string>): string | null
   return cle ?? null;
 }
 
+function estRelecture(item: any, noms: Map<any, string>): boolean {
+  const parent = item.parent;
+  const nom = noms.get(parent);
+  if (nom === RACINE_RELECTURE) return true;
+  return nom === 'meta' && item.parentSub === META_RELECTURE;
+}
+
 function dansNouveauBloc(item: any, avant: Map<number, number>): boolean {
   let type: any = item.parent;
   let garde = 0;
@@ -291,6 +301,8 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
   let elementsSupprimes = false;
   let attributsOuMeta = false;
   let applique = false;
+  let vuRelecture = false;
+  let vuAutre = false;
 
   const surTransaction = (tr: any) => {
     applique = true;
@@ -316,6 +328,8 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
       for (let i = Y.findIndexSS(structs, depart); i < structs.length; i += 1) {
         const item = structs[i];
         if (!(item instanceof Y.Item)) continue;
+        if (estRelecture(item, noms)) { vuRelecture = true; continue; }
+        vuAutre = true;
         const contenu = item.content;
         if (contenu instanceof Y.ContentString) {
           if (item.deleted) continue;
@@ -338,6 +352,8 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
     Y.iterateDeletedStructs(tr, tr.deleteSet, (struct: any) => {
       if (!(struct instanceof Y.Item)) return;
       if (struct.id.clock >= (debut.get(struct.id.client) ?? 0)) return;
+      if (estRelecture(struct, noms)) { vuRelecture = true; return; }
+      vuAutre = true;
       const contenu = struct.content;
       if (contenu instanceof Y.ContentString) {
         carSupprimes += contenu.str.length;
@@ -397,6 +413,9 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
   }
 
   const ordre = CLES_SECTIONS.filter((c) => sections.has(c));
+  if (applique && vuRelecture && !vuAutre) {
+    return { nature: 'relecture', sections: [], carAjoutes: 0, carSupprimes: 0, clientIds: [...clients].sort((x, y) => x - y), validations: {} };
+  }
   const nature: NatureUpdate = categories.size === 0 ? 'ecriture' : categories.size === 1 ? [...categories][0] : 'mixte';
   return {
     nature,

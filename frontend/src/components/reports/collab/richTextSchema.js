@@ -8,6 +8,7 @@ import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { LienRapport } from './lienRapport.js';
 import { MarqueIa } from './marqueIa.js';
+import { NatureParagraphe } from './natureParagraphe.js';
 
 export const FRAGMENT = (cle) => 'riche:' + cle;
 
@@ -57,7 +58,7 @@ const StarterKitRapport = StarterKit.extend({
   },
 });
 
-export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder } = {}) {
+export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere } = {}) {
   const extensions = [
     StarterKitRapport.configure({
       undoRedo: false,
@@ -70,6 +71,7 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     }),
     LienRapport,
     MarqueIa,
+    NatureParagraphe.configure({ libelle: libelleRepere || null }),
     Table,
     TableRow,
     TableHeader,
