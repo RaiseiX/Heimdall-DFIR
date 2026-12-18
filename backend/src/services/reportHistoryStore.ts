@@ -61,6 +61,8 @@ export interface OptionsVersion {
   sansQuota?: boolean;
   modificationsExclues?: boolean;
   templateRevisionId?: string | null;
+  diffusion?: 'brouillon' | 'finale' | null;
+  sectionsObligatoiresVides?: string[];
 }
 
 export const SEUIL_POINT_REPRISE_DEFAUT = 2000;
@@ -155,13 +157,13 @@ export async function creerVersion(db: Queryable, caseId: string, options: Optio
   }
   const { rows } = await db.query(
     `INSERT INTO report_versions
-       (case_id, numero, nature, libelle, created_by, log_seq, ydoc, contenu_canonique, content_hash, hash_algo, restaure_depuis, template_revision_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-     RETURNING id, case_id, numero, nature, libelle, created_by, log_seq, content_hash, hash_algo, restaure_depuis, template_revision_id, created_at`,
+       (case_id, numero, nature, libelle, created_by, log_seq, ydoc, contenu_canonique, content_hash, hash_algo, restaure_depuis, template_revision_id, diffusion)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+     RETURNING id, case_id, numero, nature, libelle, created_by, log_seq, content_hash, hash_algo, restaure_depuis, template_revision_id, diffusion, created_at`,
     [
       caseId, numero, options.nature, options.libelle ?? null, options.createdBy ?? null,
       options.logSeq ?? null, Buffer.from(options.ydoc), contenu, hashContenu(contenu), HASH_ALGO,
-      options.restaureDepuis ?? null, options.templateRevisionId ?? null,
+      options.restaureDepuis ?? null, options.templateRevisionId ?? null, options.diffusion ?? null,
     ],
   );
   const version = rows[0];
@@ -180,6 +182,8 @@ export async function creerVersion(db: Queryable, caseId: string, options: Optio
       hash_algo: version.hash_algo,
       restaure_depuis: version.restaure_depuis,
       template_revision_id: version.template_revision_id,
+      ...(version.diffusion ? { diffusion: version.diffusion } : {}),
+      ...(Array.isArray(options.sectionsObligatoiresVides) ? { sections_obligatoires_vides: options.sectionsObligatoiresVides } : {}),
       ...(quotaDepasse ? { quota_depasse: true } : {}),
       ...(options.modificationsExclues ? { modifications_non_enregistrees_exclues: true } : {}),
     },

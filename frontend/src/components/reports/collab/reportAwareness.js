@@ -5,6 +5,7 @@ import * as decoding from 'lib0/decoding';
 import { toB64, fromB64 } from './base64';
 
 const INTERVALLE_MS = 100;
+const CHAMP_MAX = 120;
 
 export function creerAwarenessRapport(doc) {
   return new Awareness(doc);
@@ -35,7 +36,11 @@ function curseurValide(cursor) {
   return typeof cursor === 'object' && positionValide(cursor.anchor) && positionValide(cursor.head);
 }
 
-function assainirMiseAJour(u8) {
+function champValide(champ) {
+  return champ === null || (typeof champ === 'string' && champ.length <= CHAMP_MAX);
+}
+
+function assainirMiseAJour(u8, avecChamp) {
   const dec = decoding.createDecoder(u8);
   const enc = encoding.createEncoder();
   const nombre = decoding.readVarUint(dec);
@@ -45,6 +50,7 @@ function assainirMiseAJour(u8) {
     const clock = decoding.readVarUint(dec);
     const etat = JSON.parse(decoding.readVarString(dec));
     if (etat && typeof etat === 'object' && 'cursor' in etat && !curseurValide(etat.cursor)) delete etat.cursor;
+    if (avecChamp && etat && typeof etat === 'object' && 'champ' in etat && !champValide(etat.champ)) delete etat.champ;
     encoding.writeVarUint(enc, clientID);
     encoding.writeVarUint(enc, clock);
     encoding.writeVarString(enc, JSON.stringify(etat));
@@ -52,25 +58,29 @@ function assainirMiseAJour(u8) {
   return encoding.toUint8Array(enc);
 }
 
-export function appliquerAwarenessDistante(awareness, b64) {
+export function appliquerAwarenessDistante(awareness, b64, { champ = false } = {}) {
   try {
-    applyAwarenessUpdate(awareness, assainirMiseAJour(fromB64(b64)), 'distant');
+    applyAwarenessUpdate(awareness, assainirMiseAJour(fromB64(b64), champ), 'distant');
     return true;
   } catch {
     return false;
   }
 }
 
-function etatPublic(awareness) {
+function etatPublic(awareness, avecChamp) {
   const etat = awareness.getLocalState();
   if (!etat) return null;
   const sortie = {};
+  if (avecChamp) {
+    if (champValide(etat.champ)) sortie.champ = etat.champ;
+    return sortie;
+  }
   if (etat.cursor !== undefined) sortie.cursor = etat.cursor;
   if (etat.section !== undefined) sortie.section = etat.section;
   return sortie;
 }
 
-export function brancherAwareness(socket, caseId, awareness) {
+export function brancherAwareness(socket, caseId, awareness, { canal = 'report:awareness', idCle = 'caseId', champ = false } = {}) {
   const clientID = awareness.doc.clientID;
   let dernierEnvoi = -Infinity;
   let minuteur = null;
@@ -79,21 +89,21 @@ export function brancherAwareness(socket, caseId, awareness) {
   const envoyer = (etat) => {
     const meta = awareness.meta.get(clientID);
     const clock = meta ? meta.clock : 0;
-    socket.emit('report:awareness', { caseId, update: toB64(encoderEtat(clientID, clock, etat)) });
+    socket.emit(canal, { [idCle]: caseId, update: toB64(encoderEtat(clientID, clock, etat)) });
     dernierEnvoi = Date.now();
   };
 
   const vider = () => {
     minuteur = null;
     if (!actif) return;
-    envoyer(etatPublic(awareness));
+    envoyer(etatPublic(awareness, champ));
   };
 
   const planifier = () => {
     if (!actif || minuteur !== null) return;
     const attente = INTERVALLE_MS - (Date.now() - dernierEnvoi);
     if (attente <= 0) {
-      envoyer(etatPublic(awareness));
+      envoyer(etatPublic(awareness, champ));
       return;
     }
     minuteur = setTimeout(vider, attente);
@@ -107,8 +117,8 @@ export function brancherAwareness(socket, caseId, awareness) {
   };
 
   const onRemote = (msg) => {
-    if (!actif || msg?.caseId !== caseId || typeof msg.update !== 'string') return;
-    appliquerAwarenessDistante(awareness, msg.update);
+    if (!actif || msg?.[idCle] !== caseId || typeof msg.update !== 'string') return;
+    appliquerAwarenessDistante(awareness, msg.update, { champ });
   };
 
   const nettoyer = () => {
@@ -118,11 +128,11 @@ export function brancherAwareness(socket, caseId, awareness) {
       minuteur = null;
     }
     awareness.off('update', onLocal);
-    socket.off('report:awareness', onRemote);
+    socket.off(canal, onRemote);
   };
 
   awareness.on('update', onLocal);
-  socket.on('report:awareness', onRemote);
+  socket.on(canal, onRemote);
 
   return {
     renvoyer() {

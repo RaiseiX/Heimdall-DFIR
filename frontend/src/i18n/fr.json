@@ -2797,6 +2797,7 @@
         "plan_presents": "Présent : {{noms}}",
         "plan_prochaine_vide": "Aller à la prochaine section vide",
         "plan_prochain_ia": "Aller au prochain passage IA",
+        "plan_texte_fixe": "Texte fixe",
         "bulle_titre": "Mise en forme de la sélection",
         "slash_titre": "Insérer un bloc",
         "slash_aucun": "Aucune commande ne correspond.",
@@ -2837,6 +2838,26 @@
         "modele_nom": "Modèle « {{nom}} », révision {{numero}}",
         "modele_polices_indisponibles": "Polices du modèle non chargées : les retours à la ligne peuvent différer de ceux du PDF, qui garde les polices du modèle.",
         "modele_erreur": "Style du modèle non chargé : la page garde l'apparence de l'éditeur. Le PDF utilise toujours le modèle.",
+        "obligatoire": "Obligatoire",
+        "autres_sections": "Autres sections",
+        "autres_sections_aide": "Ces sections ne figurent pas dans le modèle : leur texte est conservé et sera imprimé à la fin du rapport.",
+        "modele_sections_erreur": "Les sections du modèle n'ont pas pu être lues : toutes les sections du rapport sont affichées, dans l'ordre par défaut.",
+        "modele_changer": "Changer de modèle",
+        "modele_choisir": "Modèle du rapport",
+        "modele_defaut": "Modèle par défaut",
+        "modele_liste_chargement": "Chargement des modèles…",
+        "modele_liste_erreur": "La liste des modèles n'a pas pu être chargée.",
+        "modele_changement_en_cours": "Changement de modèle…",
+        "modele_changement_ok": "Le rapport utilise maintenant ce modèle ; le texte rédigé est conservé.",
+        "modele_changement_erreur": {
+          "defaut": "Le modèle n'a pas pu être changé.",
+          "revision_id_invalide": "Révision de modèle invalide.",
+          "revision_introuvable": "Cette révision de modèle n'existe plus.",
+          "brouillon_absent": "Le brouillon du rapport n'existe pas encore : ouvrez-le avant de choisir un modèle.",
+          "modele_archive": "Ce modèle est archivé : choisissez-en un autre.",
+          "reserve_responsables": "Le choix du modèle est réservé aux responsables d'équipe et aux administrateurs.",
+          "limite_horaire": "Trop de changements de modèle sur cette heure : réessayez plus tard."
+        },
         "fin_page": "Fin de page {{n}}, environ"
       },
       "historique": {
@@ -2978,6 +2999,20 @@
     "ai_draft_warning": "Brouillon généré par une IA : il peut contenir des erreurs ou des hallucinations et doit être vérifié par l'analyste.",
     "ai_draft_warning_model": "Brouillon généré par une IA (modèle : {{model}}) : il peut contenir des erreurs ou des hallucinations et doit être vérifié par l'analyste.",
     "report_pdf_altere": "Le fichier PDF ne correspond plus à son empreinte enregistrée.",
+    "report_diffusion": {
+      "libelle": "Diffusion du PDF",
+      "brouillon": "Brouillon",
+      "finale": "Version finale",
+      "finale_aide": "La version finale exige que tous les passages écrits par l'IA soient validés et que les sections obligatoires du modèle soient remplies.",
+      "passages_ia_non_valides": "Version finale refusée : des passages générés par l'IA ne sont pas validés dans {{sections}}. Validez-les ou exportez en brouillon.",
+      "sections_obligatoires_vides": "Version finale refusée : sections obligatoires vides, {{sections}}. Rédigez-les ou exportez en brouillon.",
+      "diffusion_sans_brouillon": "La version finale n'est possible qu'avec le texte du brouillon enregistré.",
+      "diffusion_invalide": "Diffusion inconnue : choisissez Brouillon ou Version finale.",
+      "outrepasser_reserve_admin": "Seul un administrateur peut exporter malgré des sections obligatoires vides.",
+      "avertissement_vides": "Brouillon exporté, mais des sections obligatoires sont vides : {{sections}}.",
+      "exporter_quand_meme": "Exporter quand même",
+      "exporter_quand_meme_aide": "Administrateur : la version finale est produite sans ces sections et l'action est tracée dans le journal d'audit."
+    },
     "report_download_failed": "Le téléchargement du rapport a échoué."
   },
   "workbench": {

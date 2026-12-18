@@ -166,12 +166,14 @@ function valeurSure(style: any, p: Propriete): any {
   return p.valide(v) ? v : lire(STYLE_DEFAUT, p.chemin);
 }
 
-export function styleVersCss(style: any | null): Record<string, string> | null {
-  if (!style) return null;
+export function styleVersCss(style: any | null, geo?: { CW: number; TOP: number; BOTTOM: number } | null): Record<string, string> | null {
+  if (!style && !geo) return null;
   const css: Record<string, string> = {};
-  for (const p of PROPRIETES) css[p.css] = p.versCss(valeurSure(style, p));
-  css['--rpt-largeur-utile'] = pt(Math.round(CW * 100) / 100);
-  css['--rpt-hauteur-utile'] = pt(Math.round((BOTTOM - TOP) * 100) / 100);
+  if (style) for (const p of PROPRIETES) css[p.css] = p.versCss(valeurSure(style, p));
+  const largeur = geo ? geo.CW : CW;
+  const hauteur = geo ? geo.BOTTOM - geo.TOP : BOTTOM - TOP;
+  css['--rpt-largeur-utile'] = pt(Math.round(largeur * 100) / 100);
+  css['--rpt-hauteur-utile'] = pt(Math.round(hauteur * 100) / 100);
   return css;
 }
 

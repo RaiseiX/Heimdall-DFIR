@@ -11,6 +11,9 @@ const { produireNarratif, ErreurNarratif } = require('../services/reportAiDraft'
 const { toPublicAiError } = require('../services/aiProviders/publicError');
 const { hashDepuisYdoc } = require('../services/reportHistoryStore');
 const { verifierQuota } = require('../services/reportHistoryQuota');
+const templatesStore = require('../services/reportTemplatesStore');
+const { sectionsDuModele } = require('../services/reportSectionsModele');
+const { planDuModele } = require('../services/reportAi');
 
 const TTL_JETON_MS = 10 * 60 * 1000;
 const JETONS_MAX_PAR_UTILISATEUR = 5;
@@ -105,12 +108,26 @@ function sectionVide(fragment) {
   return lireBlocs(fragment).every((b) => b.type === 'paragraph' && b.spans.every((s) => !String(s.text || '').trim()));
 }
 
-function propositionsDepuis(narratif, sections) {
+async function planDuCas(caseId, sections) {
+  let contenu;
+  try {
+    contenu = (await templatesStore.resoudreModele(pool, caseId)).contenu;
+  } catch (err) {
+    logger.warn('[reportAiFill] modele du rapport illisible, plan par defaut', { caseId, err: err && err.message });
+    return null;
+  }
+  const toutes = sectionsDuModele(contenu);
+  if (!toutes.length) return null;
+  const plan = planDuModele(toutes.filter((s) => s.reliee).map(({ cle, titre }) => ({ cle, titre })));
+  return sections ? plan.filter((e) => sections.includes(e.cle)) : plan;
+}
+
+function propositionsDepuis(narratif, sections, ordre) {
   const propositions = {};
   if (!narratif || typeof narratif !== 'object') return propositions;
   const retenues = sections || SECTIONS_NARRATIF;
-  for (const cle of SECTIONS_NARRATIF) {
-    if (!retenues.includes(cle)) continue;
+  for (const cle of ordre || SECTIONS_NARRATIF) {
+    if (!SECTIONS_NARRATIF.includes(cle) || !retenues.includes(cle)) continue;
     const brut = Object.prototype.hasOwnProperty.call(narratif, cle) ? narratif[cle] : undefined;
     if (typeof brut !== 'string') continue;
     const texte = brut.slice(0, TEXTE_MAX);
@@ -214,12 +231,14 @@ router.post('/:caseId/ai-fill', enveloppe(async (req, res) => {
     throw new ErreurRequete('Paramètre invalide : notes');
   }
   const userId = req.user.id;
+  const plan = await planDuCas(caseId, sections);
+  if (plan && plan.length === 0) return res.json({ remplies: [], conflits: [], jeton: null, modele: null });
   if (generationsEnCours.has(userId)) return res.status(429).json({ error: 'Une génération IA est déjà en cours.' });
   generationsEnCours.add(userId);
   try {
     let resultat;
     try {
-      resultat = await produireNarratif(pool, { caseId, userId, ip: req.ip, notes: corps.notes });
+      resultat = await produireNarratif(pool, { caseId, userId, ip: req.ip, notes: corps.notes, ...(plan ? { plan } : {}) });
     } catch (err) {
       if (err instanceof ErreurNarratif) {
         if (err.type === 'cas_introuvable') return res.status(404).json({ error: 'Cas non trouvé' });
@@ -232,7 +251,8 @@ router.post('/:caseId/ai-fill', enveloppe(async (req, res) => {
       return res.status(500).json({ error: 'Échec de la génération IA : ' + (err && err.publique ? err.message : 'service IA indisponible.') });
     }
     const modele = modeleBorne(resultat.modele);
-    const propositions = propositionsDepuis(resultat.narrative, sections);
+    const cles = plan ? plan.map((e) => e.cle) : undefined;
+    const propositions = propositionsDepuis(resultat.narrative, cles || sections, cles);
     let ecrit = null;
     let remplies = [];
     let conflits = [];

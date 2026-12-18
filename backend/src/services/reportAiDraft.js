@@ -15,7 +15,7 @@ class ErreurNarratif extends Error {
 
 const lireCarnet = (pool, caseId) => notebookDocs.lire(pool, caseId).then((r) => r.content || '').catch(() => '');
 
-async function produireNarratif(pool, { caseId, userId, ip, notes }) {
+async function produireNarratif(pool, { caseId, userId, ip, notes, plan }) {
   const reportAi = require('./reportAi');
   const caseResult = await pool.query(
     'SELECT c.*, u.full_name as investigator_name FROM cases c LEFT JOIN users u ON c.investigator_id = u.id WHERE c.id = $1', [caseId]);
@@ -60,7 +60,7 @@ async function produireNarratif(pool, { caseId, userId, ip, notes }) {
       ? await require('./aiService').resolveModel(pool, binding).catch(() => undefined)
       : undefined;
     modele = (binding.local ? resolvedModel : binding.defaultModel) || null;
-    narrative = await reportAi.generateNarrative(ctx, resolvedModel, binding);
+    narrative = await reportAi.generateNarrative(ctx, resolvedModel, binding, plan);
   } catch (err) {
     if (err && err.publique) throw err;
     throw new ErreurNarratif('fournisseur', err);

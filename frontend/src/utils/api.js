@@ -268,11 +268,14 @@ export const reportsAPI = {
   list: (caseId) => api.get(`/reports/${caseId}`),
   download: (id) => api.get(`/reports/download/${id}`, { responseType: 'blob' }),
 
-  listTemplates: () => api.get('/reports/templates'),
+  listTemplates: (params) => api.get('/reports/templates', params ? { params } : undefined),
   createTemplate: (data) => api.post('/reports/templates', data),
   updateTemplate: (id, data) => api.put(`/reports/templates/${id}`, data),
   deleteTemplate: (id) => api.delete(`/reports/templates/${id}`),
   styleAffaire: (caseId) => api.get(`/reports/templates/affaires/${encodeURIComponent(caseId)}/style`),
+  modeleResolu: (caseId) => api.get(`/reports/templates/affaires/${encodeURIComponent(caseId)}/resolu`),
+  revisionsModele: (templateId, params) => api.get(`/reports/templates/${encodeURIComponent(templateId)}/revisions`, params ? { params } : undefined),
+  choisirModeleRapport: (caseId, revisionId) => api.put(`/reports/templates/affaires/${encodeURIComponent(caseId)}/rapport`, { revision_id: revisionId }),
   police: (fichier, v) => api.get(`/reports/templates/polices/${encodeURIComponent(fichier)}`, { params: { v }, responseType: 'arraybuffer' }),
   bookmarkNarrative: (caseId) => api.post(`/reports/${caseId}/bookmark-narrative`),
 

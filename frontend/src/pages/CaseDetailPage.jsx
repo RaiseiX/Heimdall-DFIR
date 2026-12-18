@@ -29,7 +29,9 @@ import { useToast, LONG_DURATION } from '../components/ui/Toast';
 import { makeEvidenceReadyHandler } from './evidenceReadyHandler';
 import MemoryUploadPanel from '../components/upload/MemoryUploadPanel';
 import ReportTemplateModal from '../components/reports/ReportTemplateModal';
-import { lancerGeneration, telechargerRapport, cleAvertissementIa } from '../components/reports/reportGeneration';
+import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele } from '../components/reports/reportGeneration';
+import DiffusionRapport from '../components/reports/DiffusionRapport';
+import { libelleSection } from '../components/reports/editor/sections';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
 import { avisRestauration } from '../components/reports/historique/avisRestauration';
 import GlobalNetworkMapPage from './GlobalNetworkMapPage';
@@ -286,6 +288,8 @@ export default function CaseDetailPage({ user }) {
   const [aiError, setAiError] = useState('');
   const [aiDraftModel, setAiDraftModel] = useState(undefined);
   const [reportAiWarning, setReportAiWarning] = useState('');
+  const [reportDiffusion, setReportDiffusion] = useState('brouillon');
+  const [reportRefus, setReportRefus] = useState('');
   const [showImportPanel, setShowImportPanel] = useState(false);
   const [evResultMap, setEvResultMap] = useState({});
   const { socket, socketId } = useSocket();
@@ -784,23 +788,31 @@ export default function CaseDetailPage({ user }) {
     sections: ['summary', ...[...reportGroups].flatMap(g => GROUP_SECTIONS[g] || [])],
   });
 
-  const generateReport = async () => {
+  const generateReport = async (outrepasser = false) => {
     setGenerating(true);
     setReportError('');
+    setReportRefus('');
     setReportDone(false);
     setReportAiWarning('');
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { optionsDeGeneration } = await chargerEcritureRapport();
-      const opts = optionsDeGeneration(optionsRapport());
+      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport()), { diffusion: reportDiffusion, outrepasser: outrepasser === true && user?.role === 'admin' });
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await lancerGeneration(avecErreursTraduites(rAPI, t), c.id, opts, t('casedetail.report_generation_failed'));
       if (res.erreur) setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportId(res.reportId);
       setReportDone(res.termine);
       const cleIa = cleAvertissementIa(res.aiStatus);
-      setReportAiWarning([cleIa ? t(cleIa) : '', res.avertissement].filter(Boolean).join(' '));
-      setReportError(res.erreur);
+      const libelleDefaut = (cle) => libelleSection((c) => t(`casedetail.redaction.${c}`), cle);
+      const libelle = res.sections.length || res.obligatoiresVides.length ? await libelleurDuModele(rAPI, c.id, libelleDefaut) : libelleDefaut;
+      const avertissementVides = res.obligatoiresVides.length
+        ? t('casedetail.report_diffusion.avertissement_vides', { sections: res.obligatoiresVides.map(libelle).join(', ') })
+        : '';
+      setReportAiWarning([cleIa ? t(cleIa) : '', res.avertissement, avertissementVides].filter(Boolean).join(' '));
+      const refus = messageDiffusion(t, res.code, res.sections, libelle);
+      setReportRefus(res.code === 'sections_obligatoires_vides' ? res.code : '');
+      setReportError(refus || res.erreur);
     } catch (e) {
       setReportId(null);
       setReportLive((l) => ({ ...l, version: l.version + 1 }));
@@ -1899,6 +1911,7 @@ export default function CaseDetailPage({ user }) {
                       obsolete={reportObsolete}
                       blocage={reportBlocage}
                       onRetry={retryReportSync}
+                      peutChoisirModele={user?.role === 'admin' || user?.role === 'team_lead'}
                       etat={reportSync}
                       aiRaison={!aiEnabled ? 'desactivee' : parsedCount === 0 ? 'aucune_preuve' : null}
                       aiLoading={aiLoading}
@@ -1924,7 +1937,7 @@ export default function CaseDetailPage({ user }) {
 
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 14 }}>
                   <button
-                    onClick={generateReport}
+                    onClick={() => generateReport()}
                     disabled={generating || parsedCount === 0}
                     aria-describedby={parsedCount === 0 ? 'fl-report-aucune-preuve' : undefined}
                     style={{
@@ -1939,6 +1952,7 @@ export default function CaseDetailPage({ user }) {
                     <FileDown size={13} />
                     {generating ? t('casedetail.generating') : reportDone ? t('casedetail.report_generated') : t('casedetail.report_pdf', { count: parsedCount, n: parsedCount })}
                   </button>
+                  <DiffusionRapport valeur={reportDiffusion} onChange={setReportDiffusion} desactive={generating} />
                   {reportDone && (
                     <button
                       onClick={downloadReport}
@@ -1955,7 +1969,14 @@ export default function CaseDetailPage({ user }) {
                 {parsedCount === 0 && (
                   <p id="fl-report-aucune-preuve" className="fl-redac-aide-generation">{t('casedetail.report_aucune_preuve')}</p>
                 )}
+                {reportDiffusion === 'finale' && <p className="fl-redac-aide-generation">{t('casedetail.report_diffusion.finale_aide')}</p>}
                 {reportError && <Alert message={reportError} style={{ marginTop: 10 }} />}
+                {reportRefus === 'sections_obligatoires_vides' && reportDiffusion === 'finale' && user?.role === 'admin' && (
+                  <p className="fl-redac-aide-generation">
+                    <button type="button" className="fl-redac-action" disabled={generating} onClick={() => generateReport(true)}>{t('casedetail.report_diffusion.exporter_quand_meme')}</button>
+                    {' '}{t('casedetail.report_diffusion.exporter_quand_meme_aide')}
+                  </p>
+                )}
                 {reportAiWarning && <Alert variant="warn" message={reportAiWarning} style={{ marginTop: 10 }} />}
                 {reportDone && (
                   <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 3, background: 'color-mix(in srgb, var(--fl-ok) 3%, transparent)', border: '1px solid color-mix(in srgb, var(--fl-ok) 15%, transparent)', fontSize: FS_TEXTE, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-ok)', display: 'flex', alignItems: 'center', gap: 6 }}>

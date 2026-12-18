@@ -67,6 +67,7 @@ export interface DocRegistry {
   addSubscriber(id: string): void;
   encodeState(doc: Y.Doc): Buffer;
   applyRemoteUpdate(pool: Pool, id: string, update: Uint8Array, auteur?: string | null): void;
+  remplacerDoc(pool: Pool, id: string, update: Uint8Array): Y.Doc | null;
   appliquerUpdateAudite(pool: Pool, id: string, update: Uint8Array, options: { userId: string | null }): EntreeJournal | null;
   edit(pool: Pool, id: string, auteur: string | null, change: (doc: Y.Doc) => void, options?: OptionsEdit): Promise<Uint8Array>;
   editerAudite(pool: Pool, id: string, options: OptionsEditionAuditee, change: (doc: Y.Doc) => void): Promise<Uint8Array>;
@@ -304,6 +305,18 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
       Y.applyUpdate(entry.doc, update, 'remote');
       entry.meta.distant = true;
       markDirty(pool, entry, id, auteur);
+    },
+    remplacerDoc(pool, idBrut, update) {
+      const id = cle(idBrut);
+      const entry = registry.get(id);
+      if (!entry) return null;
+      const neuf = new Y.Doc();
+      Y.applyUpdate(neuf, update, 'db');
+      const ancien = entry.doc;
+      entry.doc = neuf;
+      ancien.destroy();
+      markDirty(pool, entry, id, null);
+      return neuf;
     },
     appliquerUpdateAudite(pool, idBrut, update, { userId }) {
       const id = cle(idBrut);
