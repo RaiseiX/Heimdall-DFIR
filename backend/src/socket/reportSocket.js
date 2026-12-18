@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const Y = require('yjs');
 const encoding = require('lib0/encoding');
 const decoding = require('lib0/decoding');
@@ -12,6 +13,9 @@ const { CLES_SECTIONS } = require('../services/reportDraftMigration');
 const { validerUpdateRapport } = require('../services/reportUpdateValidator');
 const { teinte } = require('./reportPresence');
 const { lierClient, lireLiaisons, dernierSeq } = require('../services/reportHistoryStore');
+const mentionsResolution = require('../services/reportMentionsResolution');
+const { lectureSeule } = require('../services/reportMentionsRecherche');
+const { appendAuditRow } = require('../services/auditChain');
 
 const PROTOCOLE_RAPPORT = 3;
 const CLIENTS_MAX_PAR_UPDATE = 8;
@@ -28,6 +32,8 @@ const CLES_SECTION = new Set(CLES_SECTIONS);
 const LIAISONS_NON_CONFIRMEES_MAX = 2;
 const LIAISONS_NON_CONFIRMEES_MAX_UTILISATEUR = 20;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const MENTIONS_AUDIT_MAX = 20;
+const DELAI_APPARTENANCE = '3s';
 
 const normaliser = (id) => (typeof id === 'string' ? id.toLowerCase() : id);
 const salle = (caseId) => `case:${caseId}`;
@@ -38,6 +44,12 @@ const reclamationsEnCours = new Map();
 const nonConfirmeesGlobales = new Map();
 const FENETRE_NON_CONFIRMEES_DEFAUT_MS = 60 * 60 * 1000;
 let fenetreNonConfirmeesMs = FENETRE_NON_CONFIRMEES_DEFAUT_MS;
+const INTERVALLE_AUDIT_MENTIONS_DEFAUT_MS = 10_000;
+let intervalleAuditMentionsMs = INTERVALLE_AUDIT_MENTIONS_DEFAUT_MS;
+
+function reglerIntervalleAuditMentions(ms) {
+  intervalleAuditMentionsMs = ms === undefined ? INTERVALLE_AUDIT_MENTIONS_DEFAUT_MS : ms;
+}
 
 function reglerFenetreNonConfirmees(ms) {
   fenetreNonConfirmeesMs = ms === undefined ? FENETRE_NON_CONFIRMEES_DEFAUT_MS : ms;
@@ -120,6 +132,27 @@ function dernierSeqPartage(pool, caseId) {
   return promesse;
 }
 
+function identifiantAudit(mention) {
+  if (mention.type === 'hote' || mention.type === 'compte') {
+    return crypto.createHash('sha256').update(String(mention.id), 'utf8').digest('hex').slice(0, 16);
+  }
+  return mention.id;
+}
+
+function mentionsPourAudit(mentions) {
+  const vues = new Set();
+  const liste = [];
+  for (const m of mentions) {
+    const id = identifiantAudit(m);
+    const cle = `${m.type}:${id}`;
+    if (vues.has(cle)) continue;
+    vues.add(cle);
+    liste.push({ type: m.type, id });
+    if (liste.length >= MENTIONS_AUDIT_MAX) break;
+  }
+  return liste;
+}
+
 function decoderAwareness(update) {
   const decoder = decoding.createDecoder(new Uint8Array(Buffer.from(update, 'base64')));
   const nombre = decoding.readVarUint(decoder);
@@ -143,6 +176,8 @@ function encoderAwareness(clientId, clock, etat) {
 function brancherRapport({ socket, pool, registre, presence, guard, user, logger = null, retirer = null }) {
   const abonnements = new Set();
   const nonConfirmees = new Set();
+  let dernierAuditMention = null;
+  let refusSupprimes = 0;
   let fenetre = { debut: 0, compte: 0 };
   const seau = { instant: Date.now(), jetons: UPDATES_MAX_PAR_SECONDE, octets: OCTETS_MAX_PAR_SECONDE };
 
@@ -348,6 +383,46 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         socket.emit('report:error', { caseId, code: 'update_refusee' });
         return;
       }
+      if (verdict.mentions && verdict.mentions.length > 0) {
+        let appartient;
+        try {
+          appartient = await lectureSeule(pool, DELAI_APPARTENANCE, (client) => mentionsResolution.appartenanceDossier(client, caseId, verdict.mentions));
+        } catch (errAppartenance) {
+          if (logger) logger.warn('[report] mention check failed', { caseId, err: errAppartenance?.message });
+          if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) {
+            socket.emit('report:error', { caseId, code: 'update_refusee' });
+          }
+          return;
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+        if (!appartient) {
+          if (logger) logger.warn('[report] mention refused', { caseId, userId: user.id });
+          const maintenant = Date.now();
+          if (dernierAuditMention === null || maintenant - dernierAuditMention >= intervalleAuditMentionsMs) {
+            const details = { case_id: caseId, mentions: mentionsPourAudit(verdict.mentions) };
+            if (refusSupprimes > 0) details.refus_supprimes = refusSupprimes;
+            dernierAuditMention = maintenant;
+            refusSupprimes = 0;
+            try {
+              await appendAuditRow(pool, {
+                userId: user?.id ?? null,
+                action: 'report_mention_refusee',
+                entityType: 'report',
+                entityId: caseId,
+                details,
+                ipAddress: null,
+              });
+            } catch (errAudit) {
+              if (logger) logger.warn('[report] mention refusal audit failed', { caseId, err: errAudit?.message });
+            }
+          } else {
+            refusSupprimes += 1;
+          }
+          if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+          socket.emit('report:error', { caseId, code: 'update_refusee' });
+          return;
+        }
+      }
       const liaison = await reclamerClients(caseId, ids);
       if (liaison === 'quota') return;
       if (!liaison) {
@@ -424,4 +499,4 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   };
 }
 
-module.exports = { brancherRapport, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees };
+module.exports = { brancherRapport, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };

@@ -833,6 +833,31 @@ function drawSources(doc, d, num, A) {
   return true;
 }
 
+const MENTIONS_ANNEXE_MAX = 500;
+
+function drawMentions(doc, d, num, A) {
+  const { MX, CW, TOP } = geoDe(doc);
+  const annexe = d.mentionsAnnexe;
+  if (!annexe || !Array.isArray(annexe.lignes) || !annexe.lignes.length) return false;
+  doc.addPage(); doc.y = TOP;
+  sectionTitle(doc, num + (d.sources && d.sources.length ? 1 : 0), 'Annexe — Éléments du dossier mentionnés', A);
+  para(doc, `État vérifié dans la base du dossier le ${formatUtcDateTime(annexe.verifieLe)} à la génération. Le contenu versionné n'est pas modifié.`, { color: FAINT, size: 8.5 });
+  doc.y += 4;
+  const lignes = annexe.lignes.slice(0, MENTIONS_ANNEXE_MAX);
+  const autres = Math.max(0, Number(annexe.autres) || 0) + (annexe.lignes.length - lignes.length);
+  for (const l of lignes) {
+    ensure(doc, 34);
+    doc.fillColor(INK).font(FM).fontSize(9).text(nettoyerTexteUnicode(l.libelle), MX, doc.y, { width: CW });
+    para(doc, `${l.type} · ${l.etat}`, { color: SUB, size: 8.5, x: MX + 18, width: CW - 18, gap: 6 });
+  }
+  if (autres > 0) {
+    ensure(doc, 34);
+    doc.fillColor(INK).font(FM).fontSize(9).text(`… et ${autres} autres mentions`, MX, doc.y, { width: CW });
+    para(doc, 'non vérifié', { color: SUB, size: 8.5, x: MX + 18, width: CW - 18, gap: 6 });
+  }
+  return true;
+}
+
 const LIBELLE_CLE = {
   executive_summary: 'Synthèse exécutive',
   key_findings: 'Découvertes principales',
@@ -915,6 +940,7 @@ function renderModele(doc, d, A, contenu) {
   const annexesDes = doc.bufferedPageRange().count;
   legendeNature(doc, d);
   drawSources(doc, d, n, A);
+  drawMentions(doc, d, n, A);
 
   const ferme = fermerRapport(doc, contenu, d, { geo, diffusion, annexesDes, images, apercu: d.apercu === true, ...polices });
   const vus = new Set();
@@ -971,6 +997,7 @@ function renderReport(doc, donnees) {
 
   legendeNature(doc, d);
   drawSources(doc, d, n, A);
+  drawMentions(doc, d, n, A);
 
   addChrome(doc, d, A);
   if (d.diffusion === 'brouillon') dessinerFiligrane(doc, null, geoDe(doc));

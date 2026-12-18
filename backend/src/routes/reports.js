@@ -9,6 +9,7 @@ const { authenticate, auditLog, auditCritical } = require('../middleware/auth');
 const { caseAccessParam, canAccessCase, ELEVATED } = require('../middleware/caseAccess');
 const { origineDuNarratif } = require('../services/reportNarrative');
 const { numeroterSources, resoudreSources } = require('../services/reportSources');
+const { resoudreMentionsPourPdf } = require('../services/reportMentionsPdf');
 const { latestIntegrityChecks, integrityLabel } = require('../services/reportIntegrity');
 const notebookDocs = require('../services/notebookDocs');
 const reportDocs = require('../services/reportDocRegistry');
@@ -690,8 +691,9 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     }
     const noteBlocsBrutes = brouillonRetenu ? (brouillonRetenu.blocs.analyst_note || []) : blocsDepuisNotes(analystNotes);
     const numerotes = numeroterSources({ blocs: { ...blocsNarratif, analyst_note: noteBlocsBrutes } });
-    const { analyst_note: noteBlocs, ...blocsNumerotes } = numerotes.blocs;
     const sources = await resoudreSources(pool, caseId, numerotes.sources);
+    const mentionsPdf = await resoudreMentionsPourPdf(pool, caseId, numerotes.blocs);
+    const { analyst_note: noteBlocs, ...blocsNumerotes } = mentionsPdf.blocs;
 
     // margin:0 — the renderer manages all layout/pagination manually. A non-zero
     // margin makes pdfkit auto-add pages whenever absolute-positioned content
@@ -759,6 +761,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       narrativeModel,
       analystNotes: useDraft ? null : analystNotes,
       sources,
+      mentionsAnnexe: mentionsPdf.annexe,
       styleBlocs,
       activeSections,
       org, classification, footerText, accentColor,

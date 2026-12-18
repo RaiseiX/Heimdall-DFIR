@@ -1,4 +1,6 @@
 import * as Y from 'yjs';
+import { mentionValide, assainirLibelle } from './reportMentionsModele';
+import type { TypeMention } from './reportMentionsModele';
 
 export type Span = {
   text: string;
@@ -9,6 +11,7 @@ export type Span = {
   code?: true;
   link?: string;
   ia?: string;
+  mention?: { type: TypeMention; id: string; empreinte?: string };
 };
 
 export type Nature = 'constat' | 'interpretation' | 'hypothese';
@@ -35,7 +38,7 @@ const CARACTERES_MAX = 20000;
 const MODELE_MAX = 64;
 const MARQUES = ['bold', 'italic', 'underline', 'strike', 'code'] as const;
 
-const INVISIBLES_RE = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
+export const INVISIBLES_RE = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
 const INVISIBLES_CODE_RE = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
 const INTERDITS_RE = new RegExp('[\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u180e\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u2064\\u3000\\ufeff]');
 const ABSOLU_RE = /^https?:\/\/[^/\\]/i;
@@ -189,8 +192,20 @@ function formatSpan(span: Span): Record<string, unknown> {
   return attrs;
 }
 
+function ecrireMention(parent: Y.XmlElement, span: Span): boolean {
+  const m = span.mention;
+  if (!m || typeof m !== 'object') return false;
+  const candidate = { type: m.type, id: m.id, libelle: span.text, ...(m.empreinte !== undefined ? { empreinte: m.empreinte } : {}) };
+  if (!mentionValide(candidate)) return false;
+  const el = new Y.XmlElement('mention');
+  parent.insert(parent.length, [el]);
+  for (const [k, v] of Object.entries(candidate)) (el as Y.XmlElement<any>).setAttribute(k, v as string);
+  return true;
+}
+
 function ecrireSpans(parent: Y.XmlElement, spans: Span[]): void {
   for (const span of spans) {
+    if (span.mention && ecrireMention(parent, span)) continue;
     const morceaux = String(span.text ?? '').split('\n');
     morceaux.forEach((morceau, index) => {
       if (index > 0) ajouterElement(parent, 'hardBreak');
@@ -330,6 +345,15 @@ function lireSpans(noeud: Y.XmlElement, etat: Etat): Span[] {
     } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'hardBreak') {
       const saut = prendre(etat, '\n');
       if (saut) spans.push({ text: saut });
+    } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'mention') {
+      const attributs = attributsDe(enfant);
+      if (!mentionValide(attributs)) continue;
+      const libelle = assainirLibelle(attributs.libelle);
+      const pris = prendre(etat, libelle);
+      if (pris !== libelle) break;
+      const mention: NonNullable<Span['mention']> = { type: attributs.type, id: attributs.id };
+      if (attributs.empreinte !== undefined) mention.empreinte = attributs.empreinte;
+      spans.push({ text: libelle, mention });
     }
   }
   return spans;
