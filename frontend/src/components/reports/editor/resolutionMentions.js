@@ -8,7 +8,10 @@ export const cleResolution = new PluginKey('resolutionMentions');
 const LOT_MAX = 200;
 const DELAI_MS = 800;
 const TTL_MS = 5 * 60 * 1000;
-const STATUTS = ['resolue', 'modifiee', 'supprimee', 'introuvable', 'hors_dossier'];
+const ATTENTE_TTL_MS = 25 * 1000;
+const ATTENTE_RELANCE_MS = 30 * 1000;
+const ATTENTE_RELANCES_MAX = 40;
+const STATUTS = ['resolue', 'modifiee', 'supprimee', 'introuvable', 'hors_dossier', 'en_attente'];
 
 const SCHEMA_RE = /^([a-z][a-z0-9+.-]*):\/\//i;
 const NOM_NEUTRALISE_RE = /\[\.\][^.]*$/;
@@ -100,6 +103,7 @@ export const ResolutionMentions = Extension.create({
     let minuteur = null;
     let vueCourante = null;
     let ouverte = false;
+    let relances = 0;
 
     const construire = (doc) => {
       const etiquettes = options.etiquettes() || {};
@@ -117,6 +121,20 @@ export const ResolutionMentions = Extension.create({
       return DecorationSet.create(doc, decorations);
     };
 
+    const armerRelance = (view) => {
+      const enAttente = mentionsDe(view.state.doc).some(({ noeud }) => {
+        const entree = cache.get(clePourMention(noeud.attrs.type, noeud.attrs.id));
+        return entree && entree.resolution.statut === 'en_attente';
+      });
+      if (!enAttente) {
+        relances = 0;
+        return;
+      }
+      if (relances >= ATTENTE_RELANCES_MAX) return;
+      relances += 1;
+      planifier(view, ATTENTE_RELANCE_MS);
+    };
+
     const resoudreVue = async (view) => {
       if (vueCourante !== view || view.isDestroyed) return;
       const maintenant = Date.now();
@@ -128,12 +146,16 @@ export const ResolutionMentions = Extension.create({
         const { type, id, libelle, empreinte } = noeud.attrs;
         const cle = clePourMention(type, id);
         const entree = cache.get(cle);
-        if ((entree && maintenant - entree.at < options.ttlMs) || enCours.has(cle) || inconnues.has(cle)) continue;
+        const duree = entree && entree.resolution.statut === 'en_attente' ? Math.min(ATTENTE_TTL_MS, options.ttlMs) : options.ttlMs;
+        if ((entree && maintenant - entree.at < duree) || enCours.has(cle) || inconnues.has(cle)) continue;
         const item = { type, id, libelle };
         if (empreinte) item.empreinte = empreinte;
         inconnues.set(cle, item);
       }
-      if (!inconnues.size) return;
+      if (!inconnues.size) {
+        armerRelance(view);
+        return;
+      }
       const items = [...inconnues.values()];
       const lots = [];
       for (let i = 0; i < items.length; i += LOT_MAX) lots.push(items.slice(i, i + LOT_MAX));
@@ -145,7 +167,7 @@ export const ResolutionMentions = Extension.create({
           const liste = reponse && Array.isArray(reponse.resolutions) ? reponse.resolutions : [];
           for (const r of liste) {
             if (r && typeof r.type === 'string' && typeof r.id === 'string') {
-              cache.set(clePourMention(r.type, r.id), { resolution: r, verifieLe, at: Date.now() });
+              cache.set(clePourMention(r.type, r.id), { resolution: r, verifieLe: typeof r.verifie_le === 'string' && r.verifie_le ? r.verifie_le : verifieLe, at: Date.now() });
             }
           }
         } catch {
@@ -155,6 +177,7 @@ export const ResolutionMentions = Extension.create({
       }));
       if (vueCourante !== view || view.isDestroyed) return;
       view.dispatch(view.state.tr.setMeta(cleResolution, true).setMeta('addToHistory', false));
+      armerRelance(view);
     };
 
     const planifier = (view, delai) => {

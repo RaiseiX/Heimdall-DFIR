@@ -5,16 +5,56 @@ import './mention.css';
 
 export const idOptionMention = (base, i) => `${base}-option-${i}`;
 
-function valeurMarquee(libelle, requete) {
+const CHEMIN_COURT_MAX = 44;
+const CHEMIN_FIN = 28;
+
+function segmentsMarques(texte, requete) {
   const q = typeof requete === 'string' ? requete.trim() : '';
-  if (!q) return libelle;
-  const i = libelle.toLowerCase().indexOf(q.toLowerCase());
-  if (i < 0) return libelle;
+  const i = q ? texte.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (i < 0) return [{ texte, fort: false }];
+  const fin = i + q.length;
+  return [
+    { texte: texte.slice(0, i), fort: false },
+    { texte: texte.slice(i, fin), fort: true },
+    { texte: texte.slice(fin), fort: false },
+  ].filter((s) => s.texte);
+}
+
+function rendreSegments(segments, decalage = 0, longueur = Infinity) {
+  const sortie = [];
+  let pos = 0;
+  for (const s of segments) {
+    const a = Math.max(decalage, pos);
+    const b = Math.min(decalage + longueur, pos + s.texte.length);
+    if (b > a) {
+      const morceau = s.texte.slice(a - pos, b - pos);
+      sortie.push(s.fort ? <strong key={a}>{morceau}</strong> : morceau);
+    }
+    pos += s.texte.length;
+  }
+  return sortie;
+}
+
+function valeurMarquee(libelle, requete) {
+  return rendreSegments(segmentsMarques(libelle, requete));
+}
+
+export function pointDeCoupe(texte) {
+  if (texte.length <= CHEMIN_COURT_MAX) return null;
+  let c = texte.length - CHEMIN_FIN;
+  const code = texte.charCodeAt(c);
+  if (code >= 0xdc00 && code <= 0xdfff) c -= 1;
+  return c;
+}
+
+export function ValeurChemin({ libelle, requete }) {
+  const segments = segmentsMarques(libelle, requete);
+  const c = pointDeCoupe(libelle);
+  if (c === null) return <>{rendreSegments(segments)}</>;
   return (
     <>
-      {libelle.slice(0, i)}
-      <strong>{libelle.slice(i, i + q.length)}</strong>
-      {libelle.slice(i + q.length)}
+      <span className="fl-mention-valeur-debut">{rendreSegments(segments, 0, c)}</span>
+      <span className="fl-mention-valeur-fin">{rendreSegments(segments, c)}</span>
     </>
   );
 }
@@ -47,7 +87,7 @@ export default function MenuMention({ id, statut, items, index, rect, requete, f
   };
 
   const liste = statut === 'ok' && items.length > 0;
-  const messages = { repos: 'saisir', chargement: 'chargement', vide: 'vide', erreur: 'erreur', limite: 'limite' };
+  const messages = { repos: filtre === 'fichiers' ? 'saisir_fichiers' : 'saisir', chargement: 'chargement', vide: 'vide', erreur: 'erreur', limite: 'limite', indisponible: 'chemins_en_construction' };
   const message = liste ? k('resultats', { count: items.length }) : k(messages[statut] || 'saisir');
   const types = (valeurs) => valeurs.map((v) => k(`type_${v}`)).join(', ');
 
@@ -78,7 +118,13 @@ export default function MenuMention({ id, statut, items, index, rect, requete, f
               className="fl-mention-option"
               onClick={() => onChoisir(item)}
             >
-              <span className="fl-mention-valeur">{valeurMarquee(item.libelle, requete)}</span>
+              {item.type === 'chemin' ? (
+                <span className="fl-mention-valeur fl-mention-valeur-chemin" title={item.libelle}>
+                  <ValeurChemin libelle={item.libelle} requete={requete} />
+                </span>
+              ) : (
+                <span className="fl-mention-valeur">{valeurMarquee(item.libelle, requete)}</span>
+              )}
               <span className="fl-mention-type">{typeDe(item)}</span>
             </li>
           ))}

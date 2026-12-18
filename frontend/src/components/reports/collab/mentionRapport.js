@@ -1,19 +1,27 @@
 import { Node } from '@tiptap/core';
 
-export const TYPES_MENTION = ['hote', 'compte', 'preuve', 'ip', 'domain', 'url', 'hash_md5', 'hash_sha1', 'hash_sha256'];
+export const TYPES_MENTION = ['hote', 'compte', 'preuve', 'ip', 'domain', 'url', 'hash_md5', 'hash_sha1', 'hash_sha256', 'chemin'];
 export const TYPES_IOC = ['ip', 'domain', 'url', 'hash_md5', 'hash_sha1', 'hash_sha256'];
 
 const INVISIBLES = /[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁦-⁩﻿]/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EMPREINTE = /^[0-9a-f]{64}$/;
 const LONGUEUR_MAX = 256;
+const OCTETS_CHEMIN_MAX = 2000;
+const encodeur = new TextEncoder();
 
 const chaineValide = (v) => typeof v === 'string' && v.length >= 1 && v.length <= LONGUEUR_MAX && !INVISIBLES.test(v);
+
+const cheminValide = (v) => typeof v === 'string' && v.length >= 1 && !INVISIBLES.test(v) && encodeur.encode(v).length <= OCTETS_CHEMIN_MAX;
 
 export function mentionValide(attrs) {
   if (!attrs || typeof attrs !== 'object') return false;
   const { type, id, libelle, empreinte } = attrs;
   if (!TYPES_MENTION.includes(type)) return false;
+  if (type === 'chemin') {
+    if (!cheminValide(id) || id !== id.trim() || libelle !== id) return false;
+    return empreinte === null || empreinte === undefined;
+  }
   if (!chaineValide(id) || !chaineValide(libelle)) return false;
   if (type === 'hote' || type === 'compte') {
     if (id !== id.trim() || libelle !== id) return false;

@@ -109,6 +109,22 @@
   font-size: 12px;
 }
 .fl-mention-valeur strong { font-weight: 700; }
+.fl-mention-valeur-chemin,
+.fl-mention-fiche-libelle-chemin {
+  display: flex;
+  min-width: 0;
+}
+.fl-mention-valeur-debut {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.fl-mention-valeur-fin {
+  flex: none;
+  white-space: pre;
+}
 .fl-mention-type {
   flex: none;
   font-size: 11px;
@@ -161,6 +177,7 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+.fl-mention-fiche-libelle-chemin { overflow-wrap: normal; }
 .fl-mention-fiche-note { margin: 0 0 8px; font-size: 12px; color: var(--fl-dim); }
 .fl-mention-fiche-champs {
   display: grid;
