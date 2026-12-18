@@ -28,6 +28,69 @@ const STYLE_BLOCS = {
 const HORS_WINANSI = /[^\u0009\u000A -~ -ÿ€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/g;
 const LIEN_HTTP = /^https?:\/\/[^/\\\s]\S*$/i;
 
+const TEXTE_CLAIR = '#16181D';
+const TEXTE_SOMBRE = '#FFFFFF';
+const FACTEUR_MARQUE = 0.65;
+const RELEVE_EXPOSANT = 0.35;
+const ABAISSE_INDICE = 0.15;
+const ALIGNEMENT_PDF = { centre: 'center', droite: 'right', justifie: 'justify' };
+
+const PALETTE_DEFAUT = Object.freeze([
+  '#FFF3A3', '#FFD9A8', '#FFC2C2', '#F8C8E8', '#E3CCF7', '#C9D6FF',
+  '#BFE6FF', '#B8F0E4', '#C8F2C0', '#E3EEA6', '#E6E0D4', '#D6DAE0',
+].map((couleur) => Object.freeze({ couleur, texte: TEXTE_CLAIR })));
+
+const RE_HEX = /^#[0-9a-fA-F]{6}$/;
+
+function texteSur(couleur) {
+  if (!RE_HEX.test(couleur)) return TEXTE_CLAIR;
+  const v = [1, 3, 5].map((i) => parseInt(couleur.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const luminance = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  return luminance > 0.4 ? TEXTE_CLAIR : TEXTE_SOMBRE;
+}
+
+function couleurSurlignage(s, style) {
+  if (!s || !Number.isInteger(s.highlight) || s.highlight < 0 || s.highlight > 11) return null;
+  const palette = Array.isArray(style.palette) ? style.palette : PALETTE_DEFAUT;
+  const entree = palette[s.highlight] || PALETTE_DEFAUT[s.highlight];
+  if (!entree || !RE_HEX.test(entree.couleur)) return null;
+  return { couleur: entree.couleur, texte: RE_HEX.test(entree.texte) ? entree.texte : texteSur(entree.couleur) };
+}
+
+function installerSurlignage(doc, etat) {
+  const original = doc._fragment;
+  doc._fragment = function fragmentSurligne(text, x, y, options) {
+    const h = etat.courant;
+    const brut = `${text}`.replace(/\n/g, '');
+    if (h && brut.length > 0) {
+      const alignement = options.align || 'left';
+      const espacement = options.characterSpacing || 0;
+      let ecart = options.wordSpacing || 0;
+      let debut = x;
+      if (options.width) {
+        if (alignement === 'right') {
+          debut += options.lineWidth - this.widthOfString(brut.replace(/\s+$/, ''), options);
+        } else if (alignement === 'center') {
+          debut += options.lineWidth / 2 - options.textWidth / 2;
+        } else if (alignement === 'justify') {
+          const mots = brut.trim().split(/\s+/);
+          const largeurMots = this.widthOfString(brut.replace(/\s+/g, ''), options);
+          const espace = this.widthOfString(' ') + espacement;
+          ecart = Math.max(0, (options.lineWidth - largeurMots) / Math.max(1, mots.length - 1) - espace);
+        }
+      }
+      const largeur = options.textWidth + ecart * (options.wordCount - 1) + espacement * (brut.length - 1);
+      if (Number.isFinite(largeur) && largeur > 0) {
+        this.save().fillColor(h.couleur).rect(debut, y, largeur, this.currentLineHeight()).fill().restore();
+        this.fillColor(h.texte);
+      }
+    }
+    return original.call(this, text, x, y, options);
+  };
+  return () => { delete doc._fragment; };
+}
+
 const propre = (t, style) => {
   if (style && style.unicode) return nettoyerTexteUnicode(t);
   return String(t == null ? '' : t).replace(/\t/g, '  ').replace(HORS_WINANSI, '?');
@@ -54,22 +117,43 @@ function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
   const liste = (spans || []).filter((s) => s && s.text !== undefined && propre(s.text, style) !== '');
   if (!liste.length) return false;
   const taille = ctx.taille || style.taille;
-  liste.forEach((s, i) => {
-    const lien = typeof s.link === 'string' && LIEN_HTTP.test(s.link) ? s.link : null;
-    const tailleSpan = s.code ? Math.min(taille, style.tailleCode + 1) : taille;
-    doc.font(policeSpan(s, style, ctx)).fontSize(tailleSpan)
-      .fillColor(lien ? style.couleurs.lien : (ctx.couleur || style.couleurs.texte));
-    const opts = {
-      width: largeur,
-      lineGap: ecartLigne(doc, style, tailleSpan),
-      continued: i < liste.length - 1,
-      underline: !!(s.underline || lien),
-      strike: !!s.strike,
-    };
-    if (lien) opts.link = lien;
-    if (i === 0) doc.text(propre(s.text, style), x, y, opts);
-    else doc.text(propre(s.text, style), opts);
-  });
+  const align = ALIGNEMENT_PDF[ctx.alignement];
+  const decale = liste.some((s) => s.superscript || s.subscript);
+  const surlignes = liste.some((s) => couleurSurlignage(s, style));
+  const etatSurlignage = { courant: null };
+  const retirer = surlignes ? installerSurlignage(doc, etatSurlignage) : null;
+  try {
+    liste.forEach((s, i) => {
+      const lien = typeof s.link === 'string' && LIEN_HTTP.test(s.link) ? s.link : null;
+      const tailleBase = s.code ? Math.min(taille, style.tailleCode + 1) : taille;
+      const surligne = couleurSurlignage(s, style);
+      const marque = s.superscript ? 1 : s.subscript ? -1 : 0;
+      const police = policeSpan(s, style, ctx);
+      doc.font(police).fontSize(tailleBase);
+      const montee = decale ? doc._font.ascender * tailleBase / 1000 : 0;
+      const tailleSpan = marque ? tailleBase * FACTEUR_MARQUE : tailleBase;
+      const couleurTexte = lien ? style.couleurs.lien : (surligne ? surligne.texte : (ctx.couleur || style.couleurs.texte));
+      doc.font(police).fontSize(tailleSpan).fillColor(couleurTexte);
+      const opts = {
+        width: largeur,
+        lineGap: ecartLigne(doc, style, tailleSpan),
+        continued: i < liste.length - 1,
+        underline: !!(s.underline || lien),
+        strike: !!s.strike,
+      };
+      if (lien) opts.link = lien;
+      if (align) opts.align = align;
+      if (decale) {
+        opts.baseline = marque === 0 ? 'top' : (marque > 0 ? tailleBase * RELEVE_EXPOSANT : -tailleBase * ABAISSE_INDICE) - montee;
+      }
+      etatSurlignage.courant = surligne ? { couleur: surligne.couleur, texte: couleurTexte } : null;
+      if (i === 0) doc.text(propre(s.text, style), x, y, opts);
+      else doc.text(propre(s.text, style), opts);
+      etatSurlignage.courant = null;
+    });
+  } finally {
+    if (retirer) retirer();
+  }
   return true;
 }
 
@@ -137,7 +221,9 @@ function paragraphe(doc, bloc, c, style) {
   const nature = natureDe(bloc);
   ensure(doc, hauteurLigne(doc, style) * 2 + (nature ? hauteurLigne(doc, style, TAILLE_REPERE) + ESPACE_REPERE : 0));
   if (nature) repere(doc, nature, bloc.confiance, c, style);
-  ecrireSpans(doc, spans, c.x, doc.y, c.largeur, style, nature === 'hypothese' ? { italique: true } : {});
+  const ctx = nature === 'hypothese' ? { italique: true } : {};
+  if (bloc.alignement) ctx.alignement = bloc.alignement;
+  ecrireSpans(doc, spans, c.x, doc.y, c.largeur, style, ctx);
   doc.y += style.espaceBloc;
 }
 
@@ -147,6 +233,7 @@ function titre(doc, bloc, c, style) {
   doc.y += style.espaceTitre;
   const niveau = style.tailleTitres[bloc.level] ? bloc.level : 3;
   const ctx = { gras: true, taille };
+  if (bloc.alignement) ctx.alignement = bloc.alignement;
   if (style.polices.titres) ctx.titre = true;
   if (style.grasTitres) ctx.gras = style.grasTitres[niveau] !== false;
   if (style.couleursTitres && style.couleursTitres[niveau]) ctx.couleur = style.couleursTitres[niveau];
@@ -246,6 +333,10 @@ function tableau(doc, bloc, c, style) {
   if (bloc.tronque) tronque(doc, c, style);
 }
 
+function sautDePage(doc) {
+  if (doc.y > geoDe(doc).TOP) doc.addPage();
+}
+
 function tronque(doc, c, style) {
   ensure(doc, hauteurLigne(doc, style) * 2);
   ecrireSpans(doc, [{ text: '[texte tronqué]', italic: true }], c.x, doc.y, c.largeur, style, { couleur: style.couleurs.secondaire });
@@ -265,6 +356,7 @@ function blocsDans(doc, blocs, c, style, etat) {
       case 'codeBlock': code(doc, bloc, c, style); break;
       case 'table': tableau(doc, bloc, c, style); break;
       case 'tronque': tronque(doc, c, style); break;
+      case 'pageBreak': sautDePage(doc); break;
       default: break;
     }
   }
@@ -316,4 +408,4 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
   }
 }
 
-module.exports = { rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE };
+module.exports = { rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE, PALETTE_DEFAUT, texteSur };

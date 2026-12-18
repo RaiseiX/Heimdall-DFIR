@@ -9,6 +9,9 @@ export type Span = {
   underline?: true;
   strike?: true;
   code?: true;
+  superscript?: true;
+  subscript?: true;
+  highlight?: number;
   link?: string;
   ia?: string;
   mention?: { type: TypeMention; id: string; empreinte?: string };
@@ -20,9 +23,14 @@ export type Confiance = 'faible' | 'moyenne' | 'elevee';
 export const NATURES: readonly Nature[] = ['constat', 'interpretation', 'hypothese'];
 export const CONFIANCES: readonly Confiance[] = ['faible', 'moyenne', 'elevee'];
 
+export type Alignement = 'centre' | 'droite' | 'justifie';
+export const ALIGNEMENTS: readonly Alignement[] = ['centre', 'droite', 'justifie'];
+export const COULEURS_PALETTE = 12;
+
 export type Bloc =
-  | { type: 'paragraph'; spans: Span[]; nature?: Nature; confiance?: Confiance }
-  | { type: 'heading'; level: 1 | 2 | 3; spans: Span[] }
+  | { type: 'paragraph'; spans: Span[]; nature?: Nature; confiance?: Confiance; alignement?: Alignement }
+  | { type: 'heading'; level: 1 | 2 | 3; spans: Span[]; alignement?: Alignement }
+  | { type: 'pageBreak' }
   | { type: 'bulletList' | 'orderedList'; items: Bloc[][] }
   | { type: 'taskList'; items: { checked: boolean; blocs: Bloc[] }[] }
   | { type: 'blockquote'; blocs: Bloc[] }
@@ -184,9 +192,20 @@ function ajouterElement(parent: Parent, nom: string, attributs?: Record<string, 
   return el;
 }
 
+function couleurValide(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < COULEURS_PALETTE;
+}
+
+function alignementValide(v: unknown): v is Alignement {
+  return typeof v === 'string' && (ALIGNEMENTS as readonly string[]).includes(v);
+}
+
 function formatSpan(span: Span): Record<string, unknown> {
   const attrs: Record<string, unknown> = {};
   for (const marque of MARQUES) if (span[marque]) attrs[marque] = {};
+  if (span.superscript) attrs.superscript = {};
+  else if (span.subscript) attrs.subscript = {};
+  if (couleurValide(span.highlight)) attrs.highlight = { couleur: span.highlight };
   if (typeof span.link === 'string' && lienAutorise(span.link)) attrs.link = { href: span.link };
   if (typeof span.ia === 'string') attrs.ia = { modele: span.ia };
   return attrs;
@@ -231,11 +250,18 @@ function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
         const attributs: Record<string, string> = {};
         if (b.nature && NATURES.includes(b.nature)) attributs.nature = b.nature;
         if (b.confiance && CONFIANCES.includes(b.confiance)) attributs.confiance = b.confiance;
+        if (alignementValide(b.alignement)) attributs.alignement = b.alignement;
         ecrireSpans(ajouterElement(parent, 'paragraph', attributs), b.spans);
         break;
       }
-      case 'heading':
-        ecrireSpans(ajouterElement(parent, 'heading', { level: b.level }), b.spans);
+      case 'heading': {
+        const attributs: Record<string, string | number> = { level: b.level };
+        if (alignementValide(b.alignement)) attributs.alignement = b.alignement;
+        ecrireSpans(ajouterElement(parent, 'heading', attributs), b.spans);
+        break;
+      }
+      case 'pageBreak':
+        ajouterElement(parent, 'pageBreak');
         break;
       case 'bulletList':
       case 'orderedList':
@@ -322,6 +348,10 @@ function marquesDe(attributs: Record<string, any> | undefined): Omit<Span, 'text
   const marques: Omit<Span, 'text'> = {};
   if (!attributs || typeof attributs !== 'object') return marques;
   for (const marque of MARQUES) if (attributs[marque] !== undefined && attributs[marque] !== null) marques[marque] = true;
+  if (attributs.superscript !== undefined && attributs.superscript !== null) marques.superscript = true;
+  else if (attributs.subscript !== undefined && attributs.subscript !== null) marques.subscript = true;
+  const surlignage = attributs.highlight;
+  if (surlignage && typeof surlignage === 'object' && couleurValide(surlignage.couleur)) marques.highlight = surlignage.couleur;
   const href = attributs.link && typeof attributs.link === 'object' ? attributs.link.href : undefined;
   if (typeof href === 'string' && lienAutorise(href)) marques.link = href;
   if (attributs.ia !== undefined && attributs.ia !== null) {
@@ -398,13 +428,19 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
       const confiance = CONFIANCES.find((c) => c === attributs.confiance);
       if (nature) bloc.nature = nature;
       if (confiance) bloc.confiance = confiance;
+      if (alignementValide(attributs.alignement)) bloc.alignement = attributs.alignement;
       return bloc;
     }
     case 'heading': {
       const niveau = Number(attributsDe(noeud).level);
       const level = (niveau === 1 || niveau === 2 || niveau === 3 ? niveau : 1) as 1 | 2 | 3;
-      return { type: 'heading', level, spans: lireSpans(noeud, etat) };
+      const titre: Bloc = { type: 'heading', level, spans: lireSpans(noeud, etat) };
+      const alignement = attributsDe(noeud).alignement;
+      if (alignementValide(alignement)) titre.alignement = alignement;
+      return titre;
     }
+    case 'pageBreak':
+      return profondeur === 1 ? { type: 'pageBreak' } : null;
     case 'bulletList':
     case 'orderedList': {
       const items: Bloc[][] = [];
@@ -523,7 +559,7 @@ function texteBloc(b: Bloc): string {
 }
 
 export function blocsVersTexte(blocs: Bloc[]): string {
-  return blocs.map(texteBloc).join('\n\n');
+  return blocs.filter((b) => b.type !== 'pageBreak').map(texteBloc).join('\n\n');
 }
 
 function spansContiennentIa(spans: Span[]): boolean {

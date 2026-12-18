@@ -24,6 +24,7 @@ const { reconcilierParDossier } = require('../services/reportExportOrphelins');
 const { produireNarratif, ErreurNarratif } = require('../services/reportAiDraft');
 const templatesStore = require('../services/reportTemplatesStore');
 const { ouvrirDocument, empreintesLogos } = require('../services/reportApercuModele');
+const { resoudrePalette } = require('../services/reportStyle');
 const { lireLogos } = require('../services/reportTemplateAssets');
 const renduModele = require('../services/reportRenduModele');
 const { verifierDiffusion } = renduModele;
@@ -762,7 +763,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       analystNotes: useDraft ? null : analystNotes,
       sources,
       mentionsAnnexe: mentionsPdf.annexe,
-      styleBlocs,
+      styleBlocs: { ...styleBlocs, palette: resoudrePalette(modeleRetenu.contenu) },
       activeSections,
       org, classification, footerText, accentColor,
       generatedBy: req.user.full_name,

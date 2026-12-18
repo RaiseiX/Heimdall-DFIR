@@ -33,6 +33,7 @@ function texteNoeud(noeud: any): string {
   if (!noeud || typeof noeud !== 'object') return '';
   if (typeof noeud.t === 'string') return noeud.t;
   if (noeud.n === 'hardBreak') return '\n';
+  if (noeud.n === 'pageBreak') return '[saut de page]';
   if (noeud.n === 'mention') return typeof noeud.a?.libelle === 'string' ? noeud.a.libelle : '';
   const enfants: any[] = Array.isArray(noeud.c) ? noeud.c : [];
   const inline = enfants.every((e) => e && typeof e.t === 'string' || e?.n === 'hardBreak' || e?.n === 'mention');
