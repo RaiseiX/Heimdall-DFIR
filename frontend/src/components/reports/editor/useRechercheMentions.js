@@ -8,13 +8,16 @@ export const TYPES_FILTRE = {
   compte: ['compte'],
   ioc: TYPES_IOC,
   preuve: ['preuve'],
+  fichiers: ['chemin'],
 };
 
-export const FILTRES = ['tous', 'hote', 'compte', 'ioc', 'preuve'];
+export const FILTRES = ['tous', 'hote', 'compte', 'ioc', 'preuve', 'fichiers'];
 
 const DELAI_MS = 200;
 const LIMITE = 8;
 const MIN_CARACTERES = 2;
+const MIN_CARACTERES_FICHIERS = 3;
+const minimum = (filtre) => (filtre === 'fichiers' ? MIN_CARACTERES_FICHIERS : MIN_CARACTERES);
 const ATTENTE_DEFAUT_MS = 1000;
 const ATTENTE_MAX_MS = 5000;
 
@@ -49,7 +52,7 @@ export function useRechercheMentions({ caseId, requete, filtre = 'tous', actif =
   courant.current = { caseId, q, filtre };
 
   useEffect(() => {
-    if (!actif || !caseId || q.length < MIN_CARACTERES) {
+    if (!actif || !caseId || q.length < minimum(filtre)) {
       setEtat((precedent) => (precedent.statut === 'repos' ? precedent : REPOS));
       return undefined;
     }
@@ -65,7 +68,7 @@ export function useRechercheMentions({ caseId, requete, filtre = 'tous', actif =
           const { data } = await reportsAPI.rechercherMentions(caseId, { q, types: TYPES_FILTRE[filtre], limite: LIMITE, signal: ctrl.signal });
           if (ctrl.signal.aborted) return;
           const lu = lireReponse(data);
-          setEtat({ ...lu, statut: lu.items.length ? 'ok' : 'vide' });
+          setEtat({ ...lu, statut: lu.items.length ? 'ok' : (lu.indisponible.length ? 'indisponible' : 'vide') });
         } catch (erreur) {
           if (ctrl.signal.aborted) return;
           if (erreur && erreur.response && erreur.response.status === 429) {

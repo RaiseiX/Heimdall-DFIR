@@ -9,6 +9,7 @@ const {
 } = require('../services/reportMentionsRecherche');
 const { resoudreMentions, MENTIONS_RESOLUTION_MAX, DELAI_RESOLUTION } = require('../services/reportMentionsResolution');
 const { mentionValide } = require('../services/reportMentionsModele');
+const { declencherChemins } = require('../services/reportMentionsChemins');
 
 const LIMITES = Object.freeze({ recherchesMax: 120, resolutionsMax: 30, simultanesMax: 8 });
 const FENETRE_MS = 60 * 1000;
@@ -41,6 +42,7 @@ function creerRouteur(options = {}) {
   const recherchesMax = options.recherchesMax ?? LIMITES.recherchesMax;
   const resolutionsMax = options.resolutionsMax ?? LIMITES.resolutionsMax;
   const simultanesMax = options.simultanesMax ?? LIMITES.simultanesMax;
+  const declencher = options.declencher ?? ((caseId) => declencherChemins(pool, caseId));
   const enCours = new Set();
   let actives = 0;
 
@@ -68,7 +70,7 @@ function creerRouteur(options = {}) {
     enCours.add(utilisateur);
     actives += 1;
     try {
-      const reponse = await rechercherMentions(pool, req.params.caseId, parametres);
+      const reponse = await rechercherMentions(pool, req.params.caseId, parametres, { declencher });
       return res.json(reponse);
     } catch (err) {
       return repondreErreur(res, err, 'recherche');
@@ -84,6 +86,9 @@ function creerRouteur(options = {}) {
     const liste = corps && typeof corps === 'object' ? corps.mentions : undefined;
     if (!Array.isArray(liste) || liste.length < 1 || liste.length > MENTIONS_RESOLUTION_MAX || !liste.every(mentionValide)) {
       return res.status(400).json({ error: 'Paramètre invalide : mentions', code: 'mentions' });
+    }
+    if (liste.some((m) => m.type === 'chemin')) {
+      Promise.resolve().then(() => declencher(req.params.caseId)).catch(() => undefined);
     }
     try {
       const reponse = await lectureSeule(pool, DELAI_RESOLUTION, (client) => resoudreMentions(client, req.params.caseId, liste));

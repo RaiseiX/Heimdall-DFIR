@@ -4,9 +4,10 @@ import { formaterMoment } from '../historique/formats';
 import { TYPES_MENTION } from '../collab/mentionRapport';
 import { lienMention } from './lienMention';
 import { formePdf } from './resolutionMentions';
+import { ValeurChemin } from './MenuMention';
 import './mention.css';
 
-const STATUTS = ['resolue', 'modifiee', 'supprimee', 'introuvable', 'hors_dossier'];
+const STATUTS = ['resolue', 'modifiee', 'supprimee', 'introuvable', 'hors_dossier', 'en_attente'];
 const REL = 'noopener noreferrer nofollow';
 
 export default function FicheMention({ fiche, onFermer, onRemplacer, peutRemplacer = true }) {
@@ -43,14 +44,20 @@ export default function FicheMention({ fiche, onFermer, onRemplacer, peutRemplac
 
   const lien = horsDossier ? null : lienMention(caseId, attrs);
   const pdf = horsDossier ? k('fiche_pdf_hors_dossier') : formePdf(attrs.type, attrs.libelle);
-  const moment = verifieLe ? formaterMoment(verifieLe, i18n.language) : '';
+  const chemin = attrs.type === 'chemin';
+  const moment = verifieLe && statut !== 'en_attente' ? formaterMoment(verifieLe, i18n.language) : '';
   const actuel = resolution && resolution.actuel && typeof resolution.actuel === 'object' ? resolution.actuel : null;
   const afficherEmpreintes = attrs.type === 'preuve' && statut === 'modifiee' && attrs.empreinte && actuel && actuel.empreinte;
   const nonVerifiable = resolution && resolution.empreinte_etat === 'non_verifiable';
 
   return (
     <div className="fl-mention-fiche" role="dialog" aria-label={k('fiche_titre')} tabIndex={-1} ref={ref}>
-      {!horsDossier && <p className="fl-mention-fiche-libelle">{attrs.libelle}</p>}
+      {!horsDossier && chemin && (
+        <p className="fl-mention-fiche-libelle fl-mention-fiche-libelle-chemin" title={attrs.libelle}>
+          <ValeurChemin libelle={attrs.libelle} />
+        </p>
+      )}
+      {!horsDossier && !chemin && <p className="fl-mention-fiche-libelle">{attrs.libelle}</p>}
       {horsDossier && <p className="fl-mention-fiche-note">{k('fiche_hors_dossier')}</p>}
       <dl className="fl-mention-fiche-champs">
         <dt>{k('fiche_type')}</dt>
@@ -59,7 +66,7 @@ export default function FicheMention({ fiche, onFermer, onRemplacer, peutRemplac
         <dd>{k(`etat_${statut || 'inconnue'}`)}</dd>
         {moment && (
           <>
-            <dt>{k('fiche_verifie_le')}</dt>
+            <dt>{k(chemin ? 'fiche_indexe_le' : 'fiche_verifie_le')}</dt>
             <dd>{moment}</dd>
           </>
         )}

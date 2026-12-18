@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { mentionValide, assainirLibelle } from './reportMentionsModele';
+import { mentionValide, assainirLibelle, CHEMIN_OCTETS_MAX } from './reportMentionsModele';
 import type { TypeMention } from './reportMentionsModele';
 
 export type Span = {
@@ -348,7 +348,7 @@ function lireSpans(noeud: Y.XmlElement, etat: Etat): Span[] {
     } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'mention') {
       const attributs = attributsDe(enfant);
       if (!mentionValide(attributs)) continue;
-      const libelle = assainirLibelle(attributs.libelle);
+      const libelle = attributs.type === 'chemin' ? assainirLibelle(attributs.libelle, CHEMIN_OCTETS_MAX) : assainirLibelle(attributs.libelle);
       const pris = prendre(etat, libelle);
       if (pris !== libelle) break;
       const mention: NonNullable<Span['mention']> = { type: attributs.type, id: attributs.id };
