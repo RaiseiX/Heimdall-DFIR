@@ -1,8 +1,12 @@
 import * as Y from 'yjs';
 import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
+import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, LONGUEUR_MAX as MENTION_LONGUEUR_MAX, copieMention } from './reportMentionsModele';
+import type { Mention } from './reportMentionsModele';
 
-export type ResultatValidation = { ok: true } | { ok: false; raison: string };
+export type ResultatValidation = { ok: true; mentions?: Mention[] } | { ok: false; raison: string };
+
+const MENTIONS_MAX = 200;
 
 const PROFONDEUR_MAX = 10;
 const SAUTS_MAX = 100000;
@@ -18,8 +22,9 @@ const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
 const NOEUDS = new Set([
   'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
-  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak',
+  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention',
 ]);
+const PARENTS_MENTION = new Set(['paragraph', 'heading']);
 const MARQUES_SIMPLES = new Set(['bold', 'italic', 'underline', 'strike', 'code']);
 const LIEN_REL = 'noopener noreferrer nofollow';
 const TYPES_LISTE = new Set(['1', 'a', 'A', 'i', 'I']);
@@ -56,6 +61,13 @@ const ATTRIBUTS: Record<string, Record<string, (v: unknown) => boolean>> = {
   },
 };
 ATTRIBUTS.tableHeader = ATTRIBUTS.tableCell;
+const texteMention = (v: unknown): boolean => typeof v === 'string' && v.length >= 1 && v.length <= MENTION_LONGUEUR_MAX;
+ATTRIBUTS.mention = {
+  type: (v) => estTypeMention(v),
+  id: texteMention,
+  libelle: texteMention,
+  empreinte: (v) => typeof v === 'string' && EMPREINTE_MENTION_RE.test(v),
+};
 
 const VALEURS_META: Record<string, (v: unknown) => boolean> = {
   format: (v) => entier(v, 0, 100),
@@ -100,10 +112,15 @@ function valeurMarqueValide(cle: string, valeur: unknown): boolean {
 type Info = { racine: string | null; pere: any | null; sub: string | null };
 type Position = Info | 'gc' | null;
 
+const DELETIONS_MAX = 200000;
+
 export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatValidation {
   let structs: any[];
+  let suppressions: Map<number, { clock: number; len: number }[]>;
   try {
-    structs = Y.decodeUpdate(octets).structs as any[];
+    const decode = Y.decodeUpdate(octets);
+    structs = decode.structs as any[];
+    suppressions = (decode.ds as any).clients;
   } catch {
     return { ok: false, raison: 'decodage' };
   }
@@ -155,6 +172,15 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
   let ignorees: Set<string> | null = null;
 
   const infos = new Map<any, Position>();
+  const dansUpdate = new Set<any>(structs);
+  let mentionsDansUpdate = 0;
+  const mentionsTouchees = new Map<string, { client: number; clock: number }>();
+  const attributsVus = new Set<string>();
+  const cleId = (id: { client: number; clock: number }): string => `${id.client}:${id.clock}`;
+  const toucher = (item: any): void => {
+    mentionsTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
+  };
+  const dejaDansDoc = (id: { client: number; clock: number }): boolean => Y.getState(doc.store, id.client) > id.clock;
 
   const infoStore = (item: any): Position => {
     const parent = item.parent;
@@ -271,10 +297,22 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
       return { ok: false, raison: 'contenu' };
     }
 
+    const parentEstMention = parentType instanceof Y.XmlElement && parentType.nodeName === 'mention';
+    if (parentEstMention && info.sub === null) return { ok: false, raison: 'mention' };
+
     if (info.sub !== null) {
       if (!(contenu instanceof Y.ContentAny)) return { ok: false, raison: 'attribut' };
       if (!(parentType instanceof Y.XmlElement)) return { ok: false, raison: 'attribut' };
+      if (parentEstMention && (!dansUpdate.has(info.pere) || dejaDansDoc(info.pere.id))) {
+        return { ok: false, raison: 'mention_immuable' };
+      }
       if (!verifierAttribut(parentType.nodeName, info.sub, contenu)) return { ok: false, raison: 'attribut' };
+      if (parentEstMention) {
+        const cleAttribut = `${cleId(info.pere.id)}/${info.sub}`;
+        if (attributsVus.has(cleAttribut)) return { ok: false, raison: 'mention' };
+        attributsVus.add(cleAttribut);
+        toucher(info.pere);
+      }
       continue;
     }
 
@@ -282,6 +320,14 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     const type: any = contenu.type;
     if (type instanceof Y.XmlElement) {
       if (!NOEUDS.has(type.nodeName)) return { ok: false, raison: 'noeud' };
+      if (type.nodeName === 'mention') {
+        if (!info.pere || !(parentType instanceof Y.XmlElement) || !PARENTS_MENTION.has(parentType.nodeName)) {
+          return { ok: false, raison: 'mention' };
+        }
+        toucher(s);
+        mentionsDansUpdate += 1;
+        if (mentionsDansUpdate > MENTIONS_MAX) return { ok: false, raison: 'mentions' };
+      }
     } else if (type instanceof Y.XmlText) {
       if (!info.pere) return { ok: false, raison: 'noeud' };
     } else {
@@ -289,5 +335,96 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     }
   }
 
-  return { ok: true };
+  if (suppressionsToucheMention(doc, suppressions)) {
+    for (const [client, plages] of suppressions) {
+      for (const plage of plages) {
+        for (let clock = plage.clock; clock < plage.clock + plage.len && Y.getState(doc.store, client) > clock; ) {
+          const item: any = Y.getItem(doc.store, Y.createID(client, clock));
+          const parent = item instanceof Y.Item ? item.parent : null;
+          if (item instanceof Y.Item && item.parentSub !== null && parent instanceof Y.XmlElement && parent.nodeName === 'mention' && parent._item) {
+            toucher(parent._item);
+          }
+          clock = item.id.clock + item.length;
+        }
+      }
+    }
+  }
+
+  if (mentionsTouchees.size === 0) return { ok: true };
+  return verifierMentionsSurClone(doc, octets, mentionsTouchees, dejaDansDoc);
+}
+
+function suppressionsToucheMention(doc: Y.Doc, suppressions: Map<number, { clock: number; len: number }[]>): boolean {
+  let total = 0;
+  for (const [client, plages] of suppressions) {
+    const etat = Y.getState(doc.store, client);
+    for (const plage of plages) {
+      if (plage.clock >= etat) continue;
+      total += plage.len;
+      if (total > DELETIONS_MAX) return true;
+    }
+  }
+  return total > 0;
+}
+
+function attributsVivants(type: Y.XmlElement): Record<string, unknown> {
+  return type.getAttributes() as Record<string, unknown>;
+}
+
+function memesAttributs(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
+}
+
+function elementDe(doc: Y.Doc, id: { client: number; clock: number }): { item: any; type: Y.XmlElement } | null {
+  if (Y.getState(doc.store, id.client) <= id.clock) return null;
+  const item: any = Y.getItem(doc.store, id as any);
+  if (!(item instanceof Y.Item) || !(item.content instanceof Y.ContentType)) return null;
+  const type: any = item.content.type;
+  if (!(type instanceof Y.XmlElement) || type.nodeName !== 'mention') return null;
+  return { item, type };
+}
+
+function verifierMentionsSurClone(
+  doc: Y.Doc,
+  octets: Uint8Array,
+  touchees: Map<string, { client: number; clock: number }>,
+  dejaDansDoc: (id: { client: number; clock: number }) => boolean,
+): ResultatValidation {
+  const avant = new Map<string, { vivante: boolean; attrs: Record<string, unknown> } | null>();
+  for (const [cle, id] of touchees) {
+    const e = dejaDansDoc(id) ? elementDe(doc, id) : null;
+    avant.set(cle, e ? { vivante: !e.item.deleted, attrs: { ...attributsVivants(e.type) } } : null);
+  }
+
+  const clone = new Y.Doc({ gc: false });
+  const mentions: Mention[] = [];
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
+      return { ok: false, raison: 'mention' };
+    }
+    for (const [cle, id] of touchees) {
+      const apres = elementDe(clone, id);
+      const etatAvant = avant.get(cle) ?? null;
+      if (etatAvant) {
+        if (!etatAvant.vivante) continue;
+        if (!apres || apres.item.deleted) continue;
+        if (!memesAttributs(etatAvant.attrs, attributsVivants(apres.type))) return { ok: false, raison: 'mention_immuable' };
+        continue;
+      }
+      if (!apres || apres.item.deleted) continue;
+      const attrs = attributsVivants(apres.type);
+      if (!mentionValide(attrs)) return { ok: false, raison: 'mention' };
+      mentions.push(copieMention(attrs));
+    }
+  } catch {
+    return { ok: false, raison: 'mention' };
+  } finally {
+    clone.destroy();
+  }
+  return mentions.length === 0 ? { ok: true } : { ok: true, mentions };
 }

@@ -12,6 +12,14 @@ import BulleSelection from './BulleSelection';
 import BarreTableau from './BarreTableau';
 import MenuSlash, { idOption } from './MenuSlash';
 import { CommandeSlash } from './commandeSlash';
+import MenuMention, { idOptionMention } from './MenuMention';
+import FicheMention from './FicheMention';
+import { CommandeMention, insererMention, remplacerParArobase } from './commandeMention';
+import { ResolutionMentions } from './resolutionMentions';
+import { lienMention } from './lienMention';
+import { useRechercheMentions, FILTRES } from './useRechercheMentions';
+import { reportsAPI } from '../../../utils/api';
+import './mention.css';
 import { COMMANDES, filtrerCommandes } from './commandes';
 import { libelleRepere } from './repere';
 import './repere.css';
@@ -43,6 +51,13 @@ function memeSlash(a, b) {
     && a.rect.top === b.rect.top && a.rect.left === b.rect.left;
 }
 
+function memeMention(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.from === b.from && a.to === b.to && a.requete === b.requete && a.index === b.index
+    && a.rect.top === b.rect.top && a.rect.left === b.rect.left;
+}
+
 function tableDe(editor) {
   try {
     const { node } = editor.view.domAtPos(editor.state.selection.from);
@@ -59,7 +74,7 @@ function portesEntree(e) {
 }
 
 export default function SectionEditeur({
-  cle, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onDepot,
+  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onDepot,
 }) {
   const { t } = useTranslation();
   const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
@@ -68,10 +83,14 @@ export default function SectionEditeur({
   const zoneId = `${id}-zone`;
   const consigneId = `${id}-consigne`;
   const listeId = `${id}-slash`;
+  const mentionListeId = `${id}-mention`;
   const [etat, setEtat] = useState({ mots: 0, ia: 0 });
   const [cible, setCible] = useState(null);
   const [bulle, setBulle] = useState(null);
   const [slash, setSlash] = useState(null);
+  const [mention, setMention] = useState(null);
+  const [filtreMention, setFiltreMention] = useState('tous');
+  const [fiche, setFiche] = useState(null);
   const [tableEl, setTableEl] = useState(null);
   const [depot, setDepot] = useState(false);
   const minuteurSurvol = useRef(null);
@@ -83,12 +102,19 @@ export default function SectionEditeur({
   const bulleVisible = useRef(false);
   const rappels = useRef({});
   const commandes = COMMANDES.map((c) => ({ ...c, libelle: k(c.cle) }));
-  rappels.current = { onFocusSection, onLien, onCarnet, awareness, commandes, onEtat, libelleRepere: libelleRepere(k) };
+  const recherche = useRechercheMentions({ caseId, requete: mention ? mention.requete : '', filtre: filtreMention, actif: Boolean(mention) && Boolean(editable) });
+  const itemsMention = recherche.statut === 'ok' ? recherche.items : [];
+  const km = (c) => t(`mentions.${c}`);
+  rappels.current = {
+    onFocusSection, onLien, onCarnet, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
+    itemsMention, suite: recherche.suite, caseId,
+    etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
+  };
   bulleVisible.current = Boolean(bulle);
 
   const extensions = useMemo(() => {
     const liste = extensionsRapport({
-      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance),
+      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), caseId,
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
     liste.push(ExtensionRelecture);
     liste.push(CommandeSlash.configure({
@@ -98,8 +124,33 @@ export default function SectionEditeur({
         commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien });
       },
     }));
+    if (caseId) {
+      liste.push(CommandeMention.configure({
+        obtenir: () => rappels.current.itemsMention,
+        onEtat: (etatMention) => setMention((precedent) => (memeMention(precedent, etatMention) ? precedent : etatMention)),
+        executer: (item, plage, instance) => { insererMention(instance, plage, item); },
+        onTab: (sens) => setFiltreMention((f) => FILTRES[(FILTRES.indexOf(f) + sens + FILTRES.length) % FILTRES.length]),
+        onFin: () => { rappels.current.suite(); },
+      }));
+    }
+    liste.push(ResolutionMentions.configure({
+      caseId: () => rappels.current.caseId,
+      resoudre: async (mentions) => {
+        const reponse = await reportsAPI.resoudreMentions(rappels.current.caseId, mentions);
+        return reponse.data;
+      },
+      etiquettes: () => rappels.current.etiquettes,
+      onClic: (info) => {
+        const lien = lienMention(info.caseId, info.attrs);
+        if (info.ouvrirLien && lien && !(info.resolution && info.resolution.statut === 'hors_dossier')) {
+          window.open(lien, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        setFiche(info);
+      },
+    }));
     return liste;
-  }, [cle, doc, awareness, consigne]);
+  }, [cle, doc, awareness, consigne, caseId]);
 
   const editor = useEditor({
     extensions,
@@ -152,7 +203,11 @@ export default function SectionEditeur({
     if (!editor || editor.isDestroyed) return;
     const dom = editor.view.dom;
     const items = slash ? filtrerCommandes(commandes, slash.requete) : [];
-    if (slash) {
+    if (mention && editable) {
+      dom.setAttribute('aria-controls', mentionListeId);
+      if (itemsMention.length) dom.setAttribute('aria-activedescendant', idOptionMention(mentionListeId, Math.min(mention.index, itemsMention.length - 1)));
+      else dom.removeAttribute('aria-activedescendant');
+    } else if (slash) {
       dom.setAttribute('aria-controls', listeId);
       if (items.length) dom.setAttribute('aria-activedescendant', idOption(listeId, Math.min(slash.index, items.length - 1)));
       else dom.removeAttribute('aria-activedescendant');
@@ -253,6 +308,7 @@ export default function SectionEditeur({
       setBulle(null);
       setTableEl(null);
       setSlash(null);
+      setMention(null);
     }
   }, [editable]);
 
@@ -331,6 +387,18 @@ export default function SectionEditeur({
     commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien });
   };
 
+  const fermerFiche = useCallback(() => { setFiche(null); }, []);
+
+  const choixMention = (item) => {
+    if (!mention) return;
+    insererMention(editor, { from: mention.from, to: mention.to }, item);
+  };
+
+  const remplacerMention = (info) => {
+    setFiche(null);
+    remplacerParArobase(editor, info.pos);
+  };
+
   const survolerDepot = (e) => {
     if (!editable || !portesEntree(e)) return;
     e.preventDefault();
@@ -406,6 +474,31 @@ export default function SectionEditeur({
         )}
         {slash && editable && (
           <MenuSlash id={listeId} items={itemsSlash} index={slash.index} rect={slash.rect} onChoisir={choixSlash} />
+        )}
+        {mention && editable && caseId && (
+          <MenuMention
+            id={mentionListeId}
+            statut={recherche.statut}
+            items={itemsMention}
+            index={Math.min(mention.index, Math.max(0, itemsMention.length - 1))}
+            rect={mention.rect}
+            requete={mention.requete}
+            filtre={filtreMention}
+            partiel={recherche.partiel}
+            indisponible={recherche.indisponible}
+            peutSuite={recherche.peutSuite}
+            onFiltre={setFiltreMention}
+            onChoisir={choixMention}
+            onSuite={recherche.suite}
+          />
+        )}
+        {fiche && (
+          <FicheMention
+            fiche={fiche}
+            peutRemplacer={Boolean(editable)}
+            onFermer={fermerFiche}
+            onRemplacer={remplacerMention}
+          />
         )}
       </div>
     </section>

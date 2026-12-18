@@ -246,6 +246,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const rendreSection = (cle, titre) => (
     <SectionEditeur
       cle={cle}
+      caseId={caseId}
       doc={doc}
       awareness={awareness}
       editable={actif}

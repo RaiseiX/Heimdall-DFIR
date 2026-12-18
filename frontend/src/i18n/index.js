@@ -6,6 +6,8 @@ import inboxFr from './inbox.fr.json';
 import inboxEn from './inbox.en.json';
 import modelesFr from './modeles.fr.json';
 import modelesEn from './modeles.en.json';
+import mentionsFr from './mentions.fr.json';
+import mentionsEn from './mentions.en.json';
 
 function getInitialLanguage() {
   try {
@@ -22,8 +24,8 @@ i18n
   .use(initReactI18next)
   .init({
     resources: {
-      fr: { translation: { ...fr, ...inboxFr, ...modelesFr } },
-      en: { translation: { ...en, ...inboxEn, ...modelesEn } },
+      fr: { translation: { ...fr, ...inboxFr, ...modelesFr, ...mentionsFr } },
+      en: { translation: { ...en, ...inboxEn, ...modelesEn, ...mentionsEn } },
     },
     lng: getInitialLanguage(),
     fallbackLng: 'fr',
