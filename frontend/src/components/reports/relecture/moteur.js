@@ -1,5 +1,5 @@
 import { phraseContenant } from './outils';
-import { natureValide } from '../collab/natureParagraphe';
+import { natureValide, confianceValide } from '../collab/natureParagraphe';
 
 const SUBSTITUT = '';
 const ABREVIATIONS = new Set(['ex', 'cf', 'env', 'vs', 'fig', 'nb', 'no', 'dr', 'mr', 'mme', 'st']);
@@ -91,7 +91,7 @@ export function contexteDepuisDoc(doc, { section, langue, avant = '' }) {
       }
     });
     const nature = noeud.type.name === 'paragraph' ? natureValide(noeud.attrs.nature) : null;
-    if (nature) paragraphes.push({ debut: debutParagraphe, fin: texte.length, nature });
+    if (nature) paragraphes.push({ debut: debutParagraphe, fin: texte.length, nature, confiance: confianceValide(noeud.attrs.confiance) });
     return false;
   });
   pos.push(pos.length ? pos[pos.length - 1] + 1 : 0);
@@ -103,41 +103,58 @@ function versContexte(entree, avant) {
   return contexteDepuisTexte({ ...entree, avant: entree.avant || avant });
 }
 
-function remarquesDe(regles, contexte) {
-  const resultat = [];
-  const vues = new Set();
-  regles.filter((r) => r.langues.includes(contexte.langue)).forEach((regle) => {
-    regle.verifier(contexte).forEach((brute) => {
-      if (!(brute.fin > brute.debut)) return;
-      const extrait = contexte.texte.slice(brute.debut, brute.fin);
-      const phrase = phraseContenant(contexte, brute.debut);
-      const passage = brute.passage !== undefined ? brute.passage : `${phrase ? phrase.texte : ''}\u0000${extrait}`;
-      const id = empreinte(regle.id, contexte.section, passage);
-      if (vues.has(id)) return;
-      vues.add(id);
-      resultat.push({
-        regle: regle.id,
-        section: contexte.section,
-        de: contexte.pos[brute.debut],
-        a: contexte.pos[brute.fin - 1] + 1,
-        extrait,
-        message: brute.message,
-        empreinte: id,
-      });
-    });
-  });
-  return resultat.sort((x, y) => x.de - y.de);
+function convertir(regle, contexte, brute, vues) {
+  if (!brute || !(brute.fin > brute.debut)) return null;
+  const extrait = contexte.texte.slice(brute.debut, brute.fin);
+  const phrase = phraseContenant(contexte, brute.debut);
+  const passage = brute.passage !== undefined ? brute.passage : `${phrase ? phrase.texte : ''}\u0000${extrait}`;
+  const id = empreinte(regle.id, contexte.section, passage);
+  if (vues.has(id)) return null;
+  vues.add(id);
+  return {
+    regle: regle.id,
+    section: contexte.section,
+    de: contexte.pos[brute.debut],
+    a: contexte.pos[brute.fin - 1] + 1,
+    extrait,
+    message: brute.message,
+    empreinte: id,
+  };
 }
 
+const parLangue = (regles, langue) => regles.filter((r) => r.langues.includes(langue));
+const estRapport = (regle) => regle.portee === 'rapport' && typeof regle.verifierRapport === 'function';
+
 export function analyser(regles, entrees) {
-  const resultat = [];
+  const contextes = [];
   let cumul = '';
   entrees.forEach((entree) => {
     const contexte = versContexte(entree, cumul);
-    resultat.push(...remarquesDe(regles, contexte));
+    contextes.push(contexte);
     cumul = `${cumul}\n${contexte.texte}`;
   });
-  return resultat;
+  const vues = contextes.map(() => new Set());
+  const listes = contextes.map((contexte, i) => {
+    const liste = [];
+    parLangue(regles.filter((r) => !estRapport(r)), contexte.langue).forEach((regle) => {
+      regle.verifier(contexte).forEach((brute) => {
+        const remarque = convertir(regle, contexte, brute, vues[i]);
+        if (remarque) liste.push(remarque);
+      });
+    });
+    return liste;
+  });
+  regles.filter(estRapport).forEach((regle) => {
+    const concernes = contextes.filter((c) => regle.langues.includes(c.langue));
+    if (!concernes.length) return;
+    regle.verifierRapport(concernes).forEach((brute) => {
+      const i = contextes.findIndex((c) => c.section === brute.section && regle.langues.includes(c.langue));
+      if (i < 0) return;
+      const remarque = convertir(regle, contextes[i], brute, vues[i]);
+      if (remarque) listes[i].push(remarque);
+    });
+  });
+  return listes.flatMap((liste) => liste.sort((x, y) => x.de - y.de));
 }
 
 export function analyserTexte(regles, entree) {

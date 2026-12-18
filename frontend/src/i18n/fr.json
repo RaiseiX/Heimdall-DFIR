@@ -3030,13 +3030,29 @@
         "regle_synthese_longue": "Synthèse trop longue",
         "regle_sigle_non_defini": "Sigle non défini",
         "regle_interpretation_sans_constat": "Interprétation sans constat",
+        "regle_incertitude_comme_fait": "Incertitude écrite comme un fait",
+        "regle_incoherence_sections": "Incohérence entre sections",
         "msg_date_vague": "« {{expression}} » ne situe pas l'événement. Donnez une date et une heure précises, avec le fuseau (UTC).",
         "msg_quantite_vague": "« {{expression}} » reste imprécis. Donnez le nombre exact ou une fourchette chiffrée.",
         "msg_passif_sans_acteur": "« {{expression}} » ne dit pas qui a agi. Nommez l'acteur (compte, processus, hôte) ou indiquez qu'il est inconnu.",
         "msg_formulation_ambigue": "« {{expression}} » ne dit pas quelle hypothèse est soutenue. Dites laquelle vous retenez et sur quel élément elle repose.",
         "msg_sigle_non_defini": "{{sigle}} n'est pas défini à sa première apparition. Écrivez la forme développée, puis le sigle entre parenthèses.",
         "msg_synthese_longue": "La synthèse compte {{mots}} mots, pour un maximum conseillé de {{max}}. Gardez l'essentiel et renvoyez le détail aux sections suivantes.",
-        "msg_interpretation_sans_constat": "Cette interprétation ne s'appuie sur aucun constat de la section."
+        "msg_interpretation_sans_constat": "Cette interprétation ne s'appuie sur aucun constat de la section.",
+        "msg_incertitude_comme_fait": "« {{expression}} » affirme un fait dans un passage présenté comme une hypothèse. Écrivez le niveau de confiance ou rattachez un constat.",
+        "msg_incoherence_sections": "« {{valeur}} » diffère de « {{reference}} » écrit dans la section {{section}}.",
+        "export": {
+          "titre": "Exporter le rapport",
+          "restantes_one": "{{count}} remarque de relecture reste ouverte",
+          "restantes_other": "{{count}} remarques de relecture restent ouvertes",
+          "aide": "Elles n'empêchent pas l'export. Elles ne sont pas écrites dans le PDF ni dans l'audit.",
+          "liste": "Remarques ouvertes",
+          "autres_one": "et {{count}} autre",
+          "autres_other": "et {{count}} autres",
+          "revenir": "Revenir à la relecture",
+          "annuler": "Annuler",
+          "exporter": "Exporter la version finale"
+        }
       }
     },
     "report_aucune_preuve": "Aucune preuve analysée : lancez un parsing pour générer le rapport.",

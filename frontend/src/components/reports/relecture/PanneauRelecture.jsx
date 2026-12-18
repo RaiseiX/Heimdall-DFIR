@@ -4,6 +4,8 @@ import { libelleSection } from '../editor/sections';
 import { LANGUES_RELECTURE } from './useRelecture';
 import './relecture.css';
 
+const parametresMessage = (params, libelleSec) => (params && params.section ? { ...params, section: libelleSec(params.section) } : params);
+
 function Remarque({ remarque, choisie, ignoree, onVoir, onBascule, t, k, kr, libelleSec }) {
   return (
     <li className="fl-relecture-item" data-choisie={choisie ? 'true' : undefined} data-relecture-item={remarque.regle} data-empreinte={remarque.empreinte}>
@@ -13,7 +15,7 @@ function Remarque({ remarque, choisie, ignoree, onVoir, onBascule, t, k, kr, lib
           <span className="fl-relecture-section">{libelleSec(remarque.section)}</span>
         </span>
         <span className="fl-relecture-extrait">{k('relecture.extrait', { extrait: remarque.extrait })}</span>
-        <span className="fl-relecture-message">{t(remarque.message.cle, remarque.message.params)}</span>
+        <span className="fl-relecture-message">{t(remarque.message.cle, parametresMessage(remarque.message.params, libelleSec))}</span>
       </button>
       <button type="button" className="fl-redac-action fl-relecture-ignorer" onClick={() => onBascule(remarque.empreinte)}>
         {ignoree ? k('relecture.reactiver') : k('relecture.ignorer')}

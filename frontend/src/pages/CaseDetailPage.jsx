@@ -29,6 +29,7 @@ import { useToast, LONG_DURATION } from '../components/ui/Toast';
 import { makeEvidenceReadyHandler } from './evidenceReadyHandler';
 import MemoryUploadPanel from '../components/upload/MemoryUploadPanel';
 import ReportTemplateModal from '../components/reports/ReportTemplateModal';
+import ExportRelecture from '../components/reports/relecture/ExportRelecture';
 import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele } from '../components/reports/reportGeneration';
 import DiffusionRapport from '../components/reports/DiffusionRapport';
 import { libelleSection } from '../components/reports/editor/sections';
@@ -354,6 +355,9 @@ export default function CaseDetailPage({ user }) {
   const avisRestaurationRef = useRef(null);
   avisRestaurationRef.current = (msg) => toast.info(avisRestauration(t, msg), LONG_DURATION);
   const [reportLive, setReportLive] = useState({ historique: 0, version: 0 });
+  const [remarquesRelecture, setRemarquesRelecture] = useState([]);
+  const [ouvrirRelecture, setOuvrirRelecture] = useState(0);
+  const [exportRelecture, setExportRelecture] = useState(false);
   useEffect(() => {
     if (!socket || !id) return;
     const doc = new Y.Doc();
@@ -819,6 +823,14 @@ export default function CaseDetailPage({ user }) {
       setReportError(e?.response?.data?.error || t('casedetail.report_generation_failed'));
     }
     setGenerating(false);
+  };
+
+  const demanderGeneration = () => {
+    if (reportDiffusion === 'finale' && showComposer && !selectedTemplate && remarquesRelecture.length > 0) {
+      setExportRelecture(true);
+      return;
+    }
+    generateReport();
   };
 
   const downloadReport = async () => {
@@ -1922,6 +1934,8 @@ export default function CaseDetailPage({ user }) {
                       onIgnorer={garderConflitsIa}
                       optionsApercu={optionsRapport()}
                       live={reportLive}
+                      onRemarques={setRemarquesRelecture}
+                      ouvrirRelecture={ouvrirRelecture}
                     />
                     </Suspense>
                     {aiDraftModel !== undefined && (
@@ -1937,7 +1951,7 @@ export default function CaseDetailPage({ user }) {
 
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 14 }}>
                   <button
-                    onClick={() => generateReport()}
+                    onClick={demanderGeneration}
                     disabled={generating || parsedCount === 0}
                     aria-describedby={parsedCount === 0 ? 'fl-report-aucune-preuve' : undefined}
                     style={{
@@ -2006,6 +2020,15 @@ export default function CaseDetailPage({ user }) {
             if (selEv?.id === supprimee) setSelEv(null);
             setEvToDelete(null);
           }}
+        />
+      )}
+
+      {exportRelecture && (
+        <ExportRelecture
+          remarques={remarquesRelecture}
+          onRevenir={() => { setExportRelecture(false); setOuvrirRelecture((n) => n + 1); }}
+          onAnnuler={() => setExportRelecture(false)}
+          onExporter={() => { setExportRelecture(false); generateReport(); }}
         />
       )}
 
