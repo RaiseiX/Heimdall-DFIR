@@ -266,6 +266,14 @@ export const reportsAPI = {
   aiFill: (caseId, opts = {}) => api.post(`/reports/${caseId}/ai-fill`, opts || {}),
   aiFillAppliquer: (caseId, jeton, body) => api.post(`/reports/${caseId}/ai-fill/${encodeURIComponent(jeton)}`, body),
   list: (caseId) => api.get(`/reports/${caseId}`),
+  rechercherMentions: (caseId, { q, types, limite, curseur, signal } = {}) => {
+    const params = { q };
+    if (Array.isArray(types) && types.length) params.types = types.join(',');
+    if (limite) params.limite = limite;
+    if (curseur) params.curseur = curseur;
+    return api.get(`/reports/${caseId}/mentions/recherche`, { params, signal });
+  },
+  resoudreMentions: (caseId, mentions) => api.post(`/reports/${caseId}/mentions/resolution`, { mentions }),
   download: (id) => api.get(`/reports/download/${id}`, { responseType: 'blob' }),
 
   listTemplates: (params) => api.get('/reports/templates', params ? { params } : undefined),

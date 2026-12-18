@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { lienSur } from '../../../utils/safeUrl';
 import { libelleSection } from '../editor/sections';
+import '../editor/mention.css';
 
 const REL = 'noopener noreferrer nofollow';
 const PROFONDEUR_MAX = 24;
@@ -52,6 +53,10 @@ function Noeud({ noeud, profondeur }) {
     case 'codeBlock': return <pre><code>{enfants}</code></pre>;
     case 'horizontalRule': return <hr />;
     case 'hardBreak': return <br />;
+    case 'mention': {
+      const libelle = noeud.a && typeof noeud.a.libelle === 'string' ? noeud.a.libelle : '';
+      return libelle ? <span className="fl-mention-rendu">{libelle}</span> : null;
+    }
     case 'table': return <table><tbody>{enfants}</tbody></table>;
     case 'tableRow': return <tr>{enfants}</tr>;
     case 'tableHeader': return <th>{enfants}</th>;
