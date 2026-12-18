@@ -2,7 +2,7 @@
 // level / mitre_techniques / upstream_status — Task 4 of docs/superpowers/
 // plans/2026-08-07-sigma-platform-scoping-and-honest-counts.md.
 //
-// WHY a script and not a SQL migration: db/migrations/20260810000000_sigma_
+// WHY a script and not a SQL migration: db/migrations/sigma_
 // rule_metadata.sql only adds the three columns (schema, no data). Populating
 // them from stored YAML needs the same YAML-aware extraction sigmaService.ts
 // already uses at import/update time (js-yaml via parseRule) — a plain SQL

@@ -91,6 +91,11 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at TIMESTAMPTZ DEFAULT NOW()
 );" > /dev/null 2>&1
 
+if ! psql_exec -v ON_ERROR_STOP=1 -c "UPDATE schema_migrations m SET filename = regexp_replace(filename, '^[0-9]{14}_', '') WHERE m.filename ~ '^[0-9]{14}_' AND NOT EXISTS (SELECT 1 FROM schema_migrations d WHERE d.filename = regexp_replace(m.filename, '^[0-9]{14}_', ''));" > /dev/null 2>&1; then
+    echo -e "${RED}  ❌ Could not rename the recorded migrations to their undated names.${NC}"
+    exit 1
+fi
+
 run() {
     local file="$1"
     local name
@@ -139,6 +144,10 @@ missing=0
 for f in db/*.sql db/migrations/*.sql; do
     [ -e "$f" ] || continue
     [ "$f" = "db/init.sql" ] && continue
+    if [[ "$(basename "$f")" =~ ^[0-9]{14}_ ]]; then
+        echo -e "  ${RED}❌ Migration names carry no date prefix: ${f}${NC}"
+        missing=1
+    fi
     if ! grep -qxF "$f" "$MANIFEST"; then
         echo -e "  ${RED}❌ Not listed in ${MANIFEST}: ${f}${NC}"
         missing=1
