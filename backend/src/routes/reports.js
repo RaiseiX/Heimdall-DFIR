@@ -24,6 +24,8 @@ const { reconcilierParDossier } = require('../services/reportExportOrphelins');
 const { produireNarratif, ErreurNarratif } = require('../services/reportAiDraft');
 const templatesStore = require('../services/reportTemplatesStore');
 const { configDepuisContenu } = require('../services/reportTemplates');
+const { resoudreStyle, styleVersPdf } = require('../services/reportStyle');
+const { enregistrerPolices } = require('../services/reportFonts');
 
 const apercusEnCours = new Set();
 
@@ -233,10 +235,10 @@ async function choisirModeleExport(caseId, templateIdClient, user) {
     if (modele.archive_le && !ELEVATED.has(user.role)) return null;
     const stockee = modele.config && typeof modele.config === 'object' ? modele.config : {};
     const extras = typeof stockee.use_ai === 'boolean' ? { use_ai: stockee.use_ai } : {};
-    return { revisionId: modele.revision.id, config: configDepuisContenu(modele.revision.contenu, extras) };
+    return { revisionId: modele.revision.id, config: configDepuisContenu(modele.revision.contenu, extras), contenu: modele.revision.contenu };
   }
   const resolu = await templatesStore.resoudreModele(pool, caseId);
-  return { revisionId: resolu.revision_id, config: await configDuModele(resolu.template_id, resolu.contenu) };
+  return { revisionId: resolu.revision_id, config: await configDuModele(resolu.template_id, resolu.contenu), contenu: resolu.contenu };
 }
 
 async function figerVersionExport(caseId, userId, ip, templateRevisionId = null) {
@@ -646,6 +648,10 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       ...(versionExport ? { Keywords: `version_id=${versionExport.id}; content_hash=${versionExport.contentHash}; hash_algo=${versionExport.hashAlgo}` } : {}),
     }});
 
+    const style = resoudreStyle(modeleRetenu.contenu);
+    const styleBlocs = styleVersPdf(style);
+    if (style) enregistrerPolices(doc, styleBlocs.cles);
+
     let stream = null;
     const morceaux = [];
     const empreintePdf = crypto.createHash('sha256');
@@ -692,6 +698,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       narrativeModel,
       analystNotes: useDraft ? null : analystNotes,
       sources,
+      styleBlocs,
       activeSections,
       org, classification, footerText, accentColor,
       generatedBy: req.user.full_name,

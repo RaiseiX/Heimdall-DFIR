@@ -1103,7 +1103,7 @@
       "search_save_failed": "The search was not saved",
       "search_rename_failed": "The search was not renamed",
       "notes_load_failed": "The notes could not be loaded",
-    "search_delete_failed": "The search was not deleted"
+      "search_delete_failed": "The search was not deleted"
     },
     "help_header": "Help — search and filters",
     "tips": {
@@ -2833,7 +2833,11 @@
         "apercu_erreur": "Preview unavailable",
         "apercu_reessayer": "Retry",
         "apercu_hors_synchro": "The preview is available once the draft is synchronized.",
-        "apercu_deja_en_cours": "A preview is already in progress"
+        "apercu_deja_en_cours": "A preview is already in progress",
+        "modele_nom": "Template “{{nom}}”, revision {{numero}}",
+        "modele_polices_indisponibles": "Template fonts not loaded: line breaks may differ from the PDF, which keeps the template fonts.",
+        "modele_erreur": "Template style not loaded: the page keeps the editor look. The PDF still uses the template.",
+        "fin_page": "End of page {{n}}, approximately"
       },
       "historique": {
         "onglets": "History views",

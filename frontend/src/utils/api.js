@@ -272,6 +272,8 @@ export const reportsAPI = {
   createTemplate: (data) => api.post('/reports/templates', data),
   updateTemplate: (id, data) => api.put(`/reports/templates/${id}`, data),
   deleteTemplate: (id) => api.delete(`/reports/templates/${id}`),
+  styleAffaire: (caseId) => api.get(`/reports/templates/affaires/${encodeURIComponent(caseId)}/style`),
+  police: (fichier, v) => api.get(`/reports/templates/polices/${encodeURIComponent(fichier)}`, { params: { v }, responseType: 'arraybuffer' }),
   bookmarkNarrative: (caseId) => api.post(`/reports/${caseId}/bookmark-narrative`),
 
   historique: (caseId, params = {}) => api.get(`/reports/${caseId}/historique`, { params }),

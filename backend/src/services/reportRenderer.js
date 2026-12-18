@@ -98,7 +98,7 @@ function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14 } = {}) {
   doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
   doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
   doc.y = ly + 15;
-  const style = { ...STYLE_BLOCS, budget: d.budgetPages };
+  const style = { ...(d.styleBlocs || STYLE_BLOCS), budget: d.budgetPages };
   if (nonValide) style.iaItalique = true;
   rendreBlocs(doc, blocs, style);
   if (nonValide) para(doc, NOTE_IA, { color: SUB, size: 8, gap: 6 });
