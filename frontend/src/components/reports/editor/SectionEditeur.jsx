@@ -23,6 +23,7 @@ import './mention.css';
 import { COMMANDES, filtrerCommandes } from './commandes';
 import { libelleRepere } from './repere';
 import './repere.css';
+import './texteRiche.css';
 import { ExtensionRelecture } from '../relecture/extensionRelecture';
 import '../relecture/relecture.css';
 
@@ -114,7 +115,7 @@ export default function SectionEditeur({
 
   const extensions = useMemo(() => {
     const liste = extensionsRapport({
-      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), caseId,
+      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), libelleSautPage: k('saut_page'), caseId,
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
     liste.push(ExtensionRelecture);
     liste.push(CommandeSlash.configure({

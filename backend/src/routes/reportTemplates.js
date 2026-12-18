@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { genererApercu } = require('../services/reportApercuModele');
 const { POLICES, empreintePolice, empreintesPolice, lirePoliceVerifiee } = require('../services/reportFonts');
 const { geometrie } = require('../services/reportGeometrie');
-const { resoudreStyle, styleVersCss, styleVersPdf } = require('../services/reportStyle');
+const { resoudreStyle, styleVersCss, styleVersPdf, resoudrePalette, paletteVersCss } = require('../services/reportStyle');
 
 const router = express.Router();
 router.use(authenticate);
@@ -130,7 +130,9 @@ router.get('/affaires/:caseId/style', async (req, res) => {
       }))
       : [];
     const modele = { id: resolu.template_id, nom: resolu.nom, numero: resolu.numero, source: resolu.source };
-    return res.json({ revision_id: resolu.revision_id, css: styleVersCss(style, geometrie(resolu.contenu)), polices, modele });
+    const palette = resoudrePalette(resolu.contenu);
+    const css = { ...styleVersCss(style, geometrie(resolu.contenu)), ...paletteVersCss(palette) };
+    return res.json({ revision_id: resolu.revision_id, css, palette, polices, modele });
   } catch (err) {
     return repondreErreur(res, 'style', err);
   }

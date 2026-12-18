@@ -10,6 +10,9 @@ import { LienRapport } from './lienRapport.js';
 import { MarqueIa } from './marqueIa.js';
 import { NatureParagraphe } from './natureParagraphe.js';
 import { Mention } from './mentionRapport.js';
+import { AlignementTexte } from './alignementTexte.js';
+import { Exposant, Indice, Surlignage } from './marquesTexte.js';
+import { SautPage } from './sautPage.js';
 
 export const FRAGMENT = (cle) => 'riche:' + cle;
 
@@ -25,6 +28,9 @@ function sansRaccourcisAlt(parent) {
 function adapter(ext) {
   if (SANS_RACCOURCI.has(ext.name)) {
     return ext.extend({ addKeyboardShortcuts: () => ({}) }).configure(ext.options);
+  }
+  if (ext.name === 'doc') {
+    return ext.extend({ content: '(block|pageBreak)+' }).configure(ext.options);
   }
   if (ext.name === 'codeBlock') {
     return ext.extend({
@@ -59,7 +65,7 @@ const StarterKitRapport = StarterKit.extend({
   },
 });
 
-export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, caseId } = {}) {
+export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, caseId } = {}) {
   const extensions = [
     StarterKitRapport.configure({
       undoRedo: false,
@@ -74,6 +80,11 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     MarqueIa,
     Mention.configure({ caseId: caseId || null }),
     NatureParagraphe.configure({ libelle: libelleRepere || null }),
+    AlignementTexte,
+    Exposant,
+    Indice,
+    Surlignage,
+    SautPage.configure({ libelle: libelleSautPage || '' }),
     Table,
     TableRow,
     TableHeader,

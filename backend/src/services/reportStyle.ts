@@ -1,7 +1,7 @@
 import { RENDU_INTEGRE } from './reportTemplates';
 import { POLICES, nomPdf } from './reportFonts';
 
-const { STYLE_BLOCS } = require('./reportRichRenderer');
+const { STYLE_BLOCS, PALETTE_DEFAUT: PALETTE_RENDU, texteSur } = require('./reportRichRenderer');
 const { CW, TOP, BOTTOM } = require('./reportPdfTheme');
 
 export const STYLE_DEFAUT: any = Object.freeze({
@@ -196,4 +196,29 @@ export function styleVersPdf(style: any | null): any {
   }
   pdf.cles = Array.from(cles);
   return pdf;
+}
+
+export interface EntreePalette { couleur: string; texte: string; }
+
+export const PALETTE_DEFAUT: readonly EntreePalette[] = PALETTE_RENDU;
+
+const COULEURS_PALETTE = 12;
+
+export function resoudrePalette(contenu: unknown): EntreePalette[] {
+  const style = estObjet(contenu) && estObjet(contenu.style) ? contenu.style : {};
+  const saisie = Array.isArray(style.palette) ? style.palette : [];
+  return Array.from({ length: COULEURS_PALETTE }, (_, i) => {
+    const valeur = saisie[i];
+    if (estCouleur(valeur)) return { couleur: valeur as string, texte: texteSur(valeur) as string };
+    return { ...PALETTE_DEFAUT[i] };
+  });
+}
+
+export function paletteVersCss(palette: readonly EntreePalette[]): Record<string, string> {
+  const css: Record<string, string> = {};
+  palette.forEach((e, i) => {
+    css[`--rpt-palette-${i}`] = e.couleur;
+    css[`--rpt-palette-texte-${i}`] = e.texte;
+  });
+  return css;
 }

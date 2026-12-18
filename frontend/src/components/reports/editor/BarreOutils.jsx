@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bold, Italic, List, ListOrdered, Table, Link, Undo2, Redo2, ChevronDown, MoreHorizontal } from 'lucide-react';
 import Menu from './Menu';
+import MenuSurlignage from './MenuSurlignage';
 import { TABLE_PAR_DEFAUT } from './commandes';
 import { CONFIANCES, NATURES, natureAvecConfiance, natureDeSelection } from '../collab/natureParagraphe';
+import { alignementDeSelection } from '../collab/alignementTexte';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const DELAI_TIP_MS = 400;
 
 function usePlus() { return useReducer((n) => n + 1, 0)[1]; }
+
+const ALIGNEMENTS_OUTILS = [
+  { id: 'aligner-gauche', valeur: null, cle: 'aligner_gauche' },
+  { id: 'aligner-centre', valeur: 'centre', cle: 'aligner_centre' },
+  { id: 'aligner-droite', valeur: 'droite', cle: 'aligner_droite' },
+  { id: 'aligner-justifie', valeur: 'justifie', cle: 'aligner_justifie' },
+];
 
 const STYLES = [
   { id: 'texte', niveau: 0, cle: 'style_texte' },
@@ -72,6 +81,10 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
     ? natureDeSelection(editor.state)
     : { applicable: false, nature: null, confiance: null };
   const libelleNature = etatNature.nature ? k(`repere_${etatNature.nature}`) : k('nature_aucun');
+
+  const alignementCourant = editor && !editor.isDestroyed ? alignementDeSelection(editor.state) : null;
+  const surligne = actif('highlight');
+  const couleurSurlignage = surligne ? editor.getAttributes('highlight').couleur : null;
 
   const MENUS = {
     nature: () => {
@@ -223,7 +236,20 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
     </button>
   );
 
-  const definition = menu ? MENUS[menu.id]() : null;
+  const definition = menu && MENUS[menu.id] ? MENUS[menu.id]() : null;
+
+  const texteBascule = (id, contenu, libelle, presse, fn) => (
+    <button
+      type="button"
+      className="fl-redac-outil fl-redac-outil-mot"
+      aria-label={libelle}
+      aria-pressed={presse ? 'true' : 'false'}
+      onClick={() => exec(fn)}
+      {...attrs(id, libelle)}
+    >
+      {contenu}
+    </button>
+  );
 
   return (
     <>
@@ -244,6 +270,38 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
         <Sep />
         {bascule('gras', Bold, k('gras'), 'B', (c) => c.toggleBold(), 'bold')}
         {bascule('italique', Italic, k('italique'), 'I', (c) => c.toggleItalic(), 'italic')}
+        <Sep />
+        {texteBascule('exposant', k('exposant_court'), k('exposant'), actif('superscript'), (c) => c.toggleSuperscript())}
+        {texteBascule('indice', k('indice_court'), k('indice'), actif('subscript'), (c) => c.toggleSubscript())}
+        <button
+          type="button"
+          className="fl-redac-outil fl-redac-outil-mot"
+          aria-haspopup="menu"
+          aria-expanded={menu && menu.id === 'surlignage' ? 'true' : 'false'}
+          aria-label={Number.isInteger(couleurSurlignage) ? `${k('surlignage')} : ${k('surlignage_couleur', { n: couleurSurlignage + 1 })}` : k('surlignage')}
+          data-menu="surlignage"
+          onClick={(e) => ouvrirMenu('surlignage', e.currentTarget)}
+          {...attrs('surlignage', k('surlignage_aide'))}
+        >
+          <span>{k('surlignage')}</span>
+          <ChevronDown size={12} aria-hidden="true" />
+        </button>
+        <Sep />
+        {ALIGNEMENTS_OUTILS.map((a) => (
+          <Fragment key={a.id}>
+            {texteBascule(a.id, k(a.cle), k(`${a.cle}_aide`), alignementCourant === a.valeur, (c) => c.definirAlignement(a.valeur))}
+          </Fragment>
+        ))}
+        <Sep />
+        <button
+          type="button"
+          className="fl-redac-outil fl-redac-outil-mot"
+          aria-label={k('saut_page')}
+          onClick={() => exec((c) => c.insererSautPage())}
+          {...attrs('saut-page', k('saut_page_aide'))}
+        >
+          {k('saut_page')}
+        </button>
         <Sep />
         {bascule('puces', List, k('liste_puces'), 'Shift+8', (c) => c.toggleBulletList(), 'bulletList')}
         {bascule('numerotee', ListOrdered, k('liste_num'), 'Shift+7', (c) => c.toggleOrderedList(), 'orderedList')}
@@ -303,6 +361,18 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
       )}
       {menu && definition && (
         <Menu nom={definition.nom} items={definition.items} ancre={menu.ancre} onFermer={fermerMenu} />
+      )}
+      {menu && menu.id === 'surlignage' && (
+        <MenuSurlignage
+          nom={k('surlignage')}
+          ancre={menu.ancre}
+          actuel={Number.isInteger(couleurSurlignage) ? couleurSurlignage : null}
+          libelleCouleur={(i) => k('surlignage_couleur', { n: i + 1 })}
+          libelleRetirer={k('surlignage_retirer')}
+          onChoisir={(i) => apresMenu((c) => c.definirSurlignage(i))()}
+          onRetirer={apresMenu((c) => c.retirerSurlignage())}
+          onFermer={fermerMenu}
+        />
       )}
     </>
   );

@@ -22,10 +22,14 @@ const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
 const NOEUDS = new Set([
   'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
-  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention',
+  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak',
 ]);
+const FEUILLES = new Set(['mention', 'pageBreak']);
+const RACINE_SEULE = new Set(['pageBreak']);
+const ALIGNEMENTS = new Set(['centre', 'droite', 'justifie']);
+const COULEURS_PALETTE = 12;
 const PARENTS_MENTION = new Set(['paragraph', 'heading']);
-const MARQUES_SIMPLES = new Set(['bold', 'italic', 'underline', 'strike', 'code']);
+const MARQUES_SIMPLES = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'superscript', 'subscript']);
 const LIEN_REL = 'noopener noreferrer nofollow';
 const TYPES_LISTE = new Set(['1', 'a', 'A', 'i', 'I']);
 const LANGAGE_RE = /^[A-Za-z0-9_+#.-]*$/;
@@ -46,8 +50,12 @@ const ATTRIBUTS: Record<string, Record<string, (v: unknown) => boolean>> = {
   paragraph: {
     nature: (v) => typeof v === 'string' && NATURES.has(v),
     confiance: (v) => typeof v === 'string' && CONFIANCES.has(v),
+    alignement: (v) => typeof v === 'string' && ALIGNEMENTS.has(v),
   },
-  heading: { level: (v) => entier(v, 1, 3) },
+  heading: {
+    level: (v) => entier(v, 1, 3),
+    alignement: (v) => typeof v === 'string' && ALIGNEMENTS.has(v),
+  },
   taskItem: { checked: (v) => typeof v === 'boolean' },
   orderedList: {
     start: (v) => entier(v, 0, 1_000_000),
@@ -98,6 +106,11 @@ function valeurMarqueValide(cle: string, valeur: unknown): boolean {
       }
     }
     return true;
+  }
+  if (cle === 'highlight') {
+    if (!objetSimple(valeur)) return false;
+    const cles = Object.keys(valeur);
+    return cles.length === 1 && cles[0] === 'couleur' && entier(valeur.couleur, 0, COULEURS_PALETTE - 1);
   }
   if (cle === 'ia') {
     if (!objetSimple(valeur)) return false;
@@ -290,7 +303,7 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
       if (contenu instanceof Y.ContentFormat) {
         const cle = (contenu as any).key;
         const valeur = (contenu as any).value;
-        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia';
+        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia' || cle === 'highlight';
         if (!connue || !valeurMarqueValide(cle, valeur)) return { ok: false, raison: 'marque' };
         continue;
       }
@@ -299,6 +312,9 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
 
     const parentEstMention = parentType instanceof Y.XmlElement && parentType.nodeName === 'mention';
     if (parentEstMention && info.sub === null) return { ok: false, raison: 'mention' };
+    if (parentType instanceof Y.XmlElement && FEUILLES.has(parentType.nodeName) && info.sub === null) {
+      return { ok: false, raison: 'feuille' };
+    }
 
     if (info.sub !== null) {
       if (!(contenu instanceof Y.ContentAny)) return { ok: false, raison: 'attribut' };
@@ -320,6 +336,7 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     const type: any = contenu.type;
     if (type instanceof Y.XmlElement) {
       if (!NOEUDS.has(type.nodeName)) return { ok: false, raison: 'noeud' };
+      if (RACINE_SEULE.has(type.nodeName) && info.pere) return { ok: false, raison: 'racine_seule' };
       if (type.nodeName === 'mention') {
         if (!info.pere || !(parentType instanceof Y.XmlElement) || !PARENTS_MENTION.has(parentType.nodeName)) {
           return { ok: false, raison: 'mention' };

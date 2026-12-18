@@ -1,0 +1,96 @@
+.fl-redac-editeur .ProseMirror [data-alignement="centre"] { text-align: center; }
+.fl-redac-editeur .ProseMirror [data-alignement="droite"] { text-align: right; }
+.fl-redac-editeur .ProseMirror [data-alignement="justifie"] { text-align: justify; }
+
+.fl-redac-editeur .ProseMirror sup,
+.fl-redac-editeur .ProseMirror sub { font-size: 0.65em; line-height: 0; }
+
+.fl-surligne { color: inherit; border-radius: 2px; }
+.fl-pastille {
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--fl-border3);
+  border-radius: var(--fl-radius-sm);
+  cursor: pointer;
+}
+.fl-pastille[aria-checked="true"] { outline: 2px solid var(--fl-accent); outline-offset: 1px; }
+.fl-pastille:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+.fl-surligne[data-couleur="0"], .fl-pastille[data-couleur="0"] { background-color: var(--rpt-palette-0, #FFF3A3); }
+.fl-surligne[data-couleur="0"] { color: var(--rpt-palette-texte-0, #16181D); }
+.fl-surligne[data-couleur="1"], .fl-pastille[data-couleur="1"] { background-color: var(--rpt-palette-1, #FFD9A8); }
+.fl-surligne[data-couleur="1"] { color: var(--rpt-palette-texte-1, #16181D); }
+.fl-surligne[data-couleur="2"], .fl-pastille[data-couleur="2"] { background-color: var(--rpt-palette-2, #FFC2C2); }
+.fl-surligne[data-couleur="2"] { color: var(--rpt-palette-texte-2, #16181D); }
+.fl-surligne[data-couleur="3"], .fl-pastille[data-couleur="3"] { background-color: var(--rpt-palette-3, #F8C8E8); }
+.fl-surligne[data-couleur="3"] { color: var(--rpt-palette-texte-3, #16181D); }
+.fl-surligne[data-couleur="4"], .fl-pastille[data-couleur="4"] { background-color: var(--rpt-palette-4, #E3CCF7); }
+.fl-surligne[data-couleur="4"] { color: var(--rpt-palette-texte-4, #16181D); }
+.fl-surligne[data-couleur="5"], .fl-pastille[data-couleur="5"] { background-color: var(--rpt-palette-5, #C9D6FF); }
+.fl-surligne[data-couleur="5"] { color: var(--rpt-palette-texte-5, #16181D); }
+.fl-surligne[data-couleur="6"], .fl-pastille[data-couleur="6"] { background-color: var(--rpt-palette-6, #BFE6FF); }
+.fl-surligne[data-couleur="6"] { color: var(--rpt-palette-texte-6, #16181D); }
+.fl-surligne[data-couleur="7"], .fl-pastille[data-couleur="7"] { background-color: var(--rpt-palette-7, #B8F0E4); }
+.fl-surligne[data-couleur="7"] { color: var(--rpt-palette-texte-7, #16181D); }
+.fl-surligne[data-couleur="8"], .fl-pastille[data-couleur="8"] { background-color: var(--rpt-palette-8, #C8F2C0); }
+.fl-surligne[data-couleur="8"] { color: var(--rpt-palette-texte-8, #16181D); }
+.fl-surligne[data-couleur="9"], .fl-pastille[data-couleur="9"] { background-color: var(--rpt-palette-9, #E3EEA6); }
+.fl-surligne[data-couleur="9"] { color: var(--rpt-palette-texte-9, #16181D); }
+.fl-surligne[data-couleur="10"], .fl-pastille[data-couleur="10"] { background-color: var(--rpt-palette-10, #E6E0D4); }
+.fl-surligne[data-couleur="10"] { color: var(--rpt-palette-texte-10, #16181D); }
+.fl-surligne[data-couleur="11"], .fl-pastille[data-couleur="11"] { background-color: var(--rpt-palette-11, #D6DAE0); }
+.fl-surligne[data-couleur="11"] { color: var(--rpt-palette-texte-11, #16181D); }
+
+.fl-redac-surlignage {
+  position: fixed;
+  z-index: 40;
+  background: var(--fl-card);
+  border: 1px solid var(--fl-border3);
+  border-radius: var(--fl-radius-lg);
+  box-shadow: var(--fl-shadow-lg);
+  padding: 8px;
+  font-size: 13px;
+}
+.fl-redac-surlignage-grille {
+  display: grid;
+  grid-template-columns: repeat(6, 28px);
+  gap: 6px;
+}
+.fl-redac-surlignage button.fl-redac-surlignage-retirer {
+  grid-column: 1 / -1;
+  min-height: 32px;
+  padding: 4px 8px;
+  color: var(--fl-text);
+  background: none;
+  border: 0;
+  border-radius: var(--fl-radius-sm);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fl-redac-surlignage-retirer:hover { background: var(--fl-hover-bg); }
+.fl-redac-surlignage-retirer:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: -2px; }
+
+.fl-saut-page {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin: 12px 0;
+  border-top: 1px dashed var(--fl-border3);
+  user-select: none;
+}
+.fl-saut-page::before {
+  content: attr(data-libelle);
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  padding-right: 8px;
+  background: var(--fl-card);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fl-dim);
+}
+.fl-saut-page.ProseMirror-selectednode { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
