@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Alert, Spinner } from '../ui';
 import NotebookSourcePane from './NotebookSourcePane';
@@ -14,7 +14,7 @@ const LIVE_VIDE = { historique: 0, version: 0 };
 
 export default function ReportWritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
-  conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false,
+  conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false, onRemarques = null, ouvrirRelecture = 0,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -34,6 +34,23 @@ export default function ReportWritingPane({
   const relecture = useRelecture({
     doc, editeurs, actif: relectureActive, visible: onglet === 'relecture' && carnetOuvert && !horsRedaction, aller,
   });
+  const surRemarques = useRef(onRemarques);
+  surRemarques.current = onRemarques;
+  const signatureActives = relecture.actives.map((r) => r.empreinte).join('|');
+  const derniereSignature = useRef(null);
+  useEffect(() => {
+    if (derniereSignature.current === signatureActives) return;
+    derniereSignature.current = signatureActives;
+    if (surRemarques.current) surRemarques.current(relecture.actives);
+  }, [signatureActives, relecture.actives]);
+  const dernierOuvrir = useRef(ouvrirRelecture);
+  useEffect(() => {
+    if (dernierOuvrir.current === ouvrirRelecture) return;
+    dernierOuvrir.current = ouvrirRelecture;
+    setMode('redaction');
+    setCarnetOuvert(true);
+    setOnglet('relecture');
+  }, [ouvrirRelecture]);
   const raisonRelecture = blocage ? 'blocage' : obsolete ? 'obsolete' : 'connexion';
   return (
     <div className="fl-redac">

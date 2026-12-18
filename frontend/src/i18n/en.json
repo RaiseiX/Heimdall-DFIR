@@ -3030,13 +3030,29 @@
         "regle_synthese_longue": "Summary too long",
         "regle_sigle_non_defini": "Undefined acronym",
         "regle_interpretation_sans_constat": "Interpretation without a finding",
+        "regle_incertitude_comme_fait": "Uncertainty written as fact",
+        "regle_incoherence_sections": "Inconsistency between sections",
         "msg_date_vague": "“{{expression}}” does not place the event in time. Give a precise date and time, with the time zone (UTC).",
         "msg_quantite_vague": "“{{expression}}” is imprecise. Give the exact number or a numeric range.",
         "msg_passif_sans_acteur": "“{{expression}}” does not say who acted. Name the actor (account, process, host) or state that it is unknown.",
         "msg_formulation_ambigue": "“{{expression}}” does not say which hypothesis is supported. State which one you hold and what it rests on.",
         "msg_sigle_non_defini": "{{sigle}} is not defined at its first appearance. Write the full form, then the acronym in parentheses.",
         "msg_synthese_longue": "The summary has {{mots}} words, against a recommended maximum of {{max}}. Keep the essentials and move the detail to the following sections.",
-        "msg_interpretation_sans_constat": "This interpretation rests on no finding in the section."
+        "msg_interpretation_sans_constat": "This interpretation rests on no finding in the section.",
+        "msg_incertitude_comme_fait": "“{{expression}}” states a fact in a passage presented as a hypothesis. Write the confidence level or attach a finding.",
+        "msg_incoherence_sections": "“{{valeur}}” differs from “{{reference}}” written in the {{section}} section.",
+        "export": {
+          "titre": "Export the report",
+          "restantes_one": "{{count}} review remark is still open",
+          "restantes_other": "{{count}} review remarks are still open",
+          "aide": "They do not prevent the export. They are not written into the PDF or the audit.",
+          "liste": "Open remarks",
+          "autres_one": "and {{count}} other",
+          "autres_other": "and {{count}} others",
+          "revenir": "Back to the review",
+          "annuler": "Cancel",
+          "exporter": "Export the final version"
+        }
       }
     },
     "report_aucune_preuve": "No evidence analyzed: run a parse to generate the report.",

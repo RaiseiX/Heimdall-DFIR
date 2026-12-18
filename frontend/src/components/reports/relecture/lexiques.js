@@ -85,3 +85,89 @@ export const MOTS_NON_PARTICIPES_EN = new Set([
   'indeed', 'hundred', 'speed', 'need', 'seed', 'feed', 'embed', 'proceed', 'exceed', 'succeed', 'bleed', 'breed',
   'creed', 'greed', 'weed', 'steed', 'sacred', 'naked', 'wicked', 'rugged', 'crooked', 'ragged', 'beloved',
 ]);
+
+export const CERTITUDE = {
+  fr: [
+    'prouve', 'démontre', 'établit', 'confirme', 'il est certain', 'certainement', 'sans aucun doute',
+    'de toute évidence', 'assurément', 'indéniablement',
+  ],
+  en: [
+    'proves', 'demonstrates', 'establishes', 'confirms', 'it is certain', 'certainly', 'undoubtedly',
+    'without doubt', 'clearly shows',
+  ],
+};
+
+export const ATTENUATION = {
+  fr: [
+    'pourrait', 'pourraient', 'peut-être', 'probablement', 'vraisemblablement', 'il est possible', 'semble', 'semblent',
+  ],
+  en: ['may', 'might', 'could', 'likely', 'possibly', 'appears', 'suggests', 'not', 'does not'],
+};
+
+export const NEGATION_AVANT_FR = /(?<![\p{L}\p{N}_])n(?:e\s|['’])/iu;
+export const NEGATION_APRES_FR = /(?<![\p{L}\p{N}_])(?:pas|jamais)(?![\p{L}\p{N}_])/iu;
+
+export const MARQUEURS_HYPOTHESE = {
+  fr: ['hypothèses?', 'nous supposons', 'on suppose', 'supposons'],
+  en: ['hypothes[ie]s', 'we assume', 'assuming'],
+};
+
+export const HYPOTHESE_TRANCHEE = {
+  fr: ['écartée?s?', 'rejetée?s?', 'réfutée?s?', 'invalidée?s?', 'infirmée?s?', 'exclue?s?'],
+  en: ['ruled out', 'rejected', 'refuted', 'disproved', 'discarded', 'dismissed'],
+};
+
+export const GRAVITE = {
+  fr: {
+    mots: ['gravité', 'sévérité', 'criticité', 'niveau de risque'],
+    niveaux: {
+      critique: 4, élevée: 3, élevé: 3, haute: 3, haut: 3, moyenne: 2, moyen: 2, modérée: 2, modéré: 2, faible: 1, basse: 1, bas: 1,
+    },
+  },
+  en: {
+    mots: ['severity', 'criticality', 'risk level'],
+    niveaux: { critical: 4, high: 3, medium: 2, moderate: 2, low: 1 },
+  },
+};
+
+export const GRAVITE_MOTS_MAX = 4;
+
+export const NOMS_COMPTES = {
+  fr: {
+    postes: 'poste', poste: 'poste', machines: 'machine', machine: 'machine', hôtes: 'hôte', hôte: 'hôte',
+    serveurs: 'serveur', serveur: 'serveur', comptes: 'compte', compte: 'compte', utilisateurs: 'utilisateur',
+    utilisateur: 'utilisateur', fichiers: 'fichier', fichier: 'fichier', iocs: 'ioc', ioc: 'ioc',
+    'adresses ip': 'adresse ip', 'adresse ip': 'adresse ip', connexions: 'connexion', connexion: 'connexion',
+  },
+  en: {
+    hosts: 'host', host: 'host', machines: 'machine', machine: 'machine', workstations: 'workstation', workstation: 'workstation',
+    servers: 'server', server: 'server', accounts: 'account', account: 'account', users: 'user', user: 'user',
+    files: 'file', file: 'file', iocs: 'ioc', ioc: 'ioc', 'ip addresses': 'ip address', 'ip address': 'ip address',
+    connections: 'connection', connection: 'connection',
+  },
+};
+
+export const MOTS_LIAISON = {
+  fr: new Set([
+    'de', 'd', 'du', 'des', 'la', 'le', 'les', 'l', 'et', 'ou', 'sur', 'dans', 'à', 'au', 'aux', 'par', 'pour', 'avec',
+    'ont', 'sont', 'est', 'a', 'été', 'avait', 'avaient', 'sera', 'seront', 'en', 'vers', 'chez', 'entre', 'sous', 'qui', 'que', 'qu',
+  ]),
+  en: new Set([
+    'of', 'and', 'or', 'on', 'in', 'to', 'for', 'by', 'with', 'have', 'has', 'had', 'from', 'that', 'which', 'were', 'was',
+    'are', 'is', 'will', 'been', 'be', 'at', 'as', 'the', 'a', 'an',
+  ]),
+};
+
+export const EVENEMENTS = {
+  fr: ['compromission initiale', 'accès initial', 'première connexion', 'exfiltration', 'détection', 'chiffrement'],
+  en: ['initial compromise', 'initial access', 'first connection', 'exfiltration', 'detection', 'encryption'],
+};
+
+export const MOIS = {
+  fr: {
+    janvier: 1, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12,
+  },
+  en: {
+    january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+  },
+};
