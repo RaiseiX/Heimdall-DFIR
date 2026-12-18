@@ -1,5 +1,6 @@
-import { TYPES_MENTION, TYPES_IOC, estTypeMention, estTypeIoc, assainirLibelle, mentionValide, EMPREINTE_RE } from './reportMentionsModele';
+import { TYPES_MENTION, TYPES_IOC, estTypeMention, estTypeIoc, assainirLibelle, mentionValide, EMPREINTE_RE, CHEMIN_OCTETS_MAX } from './reportMentionsModele';
 import type { TypeMention } from './reportMentionsModele';
+import { lireEtat, estPret, declencherChemins } from './reportMentionsChemins';
 
 export const PLAFOND_VALEURS = 20000;
 export const DELAI_RECHERCHE = '3s';
@@ -9,6 +10,7 @@ export const CACHE_DOSSIERS_MAX = 50;
 export const CACHE_TTL_MS = 60_000;
 
 const Q_MIN = 2;
+const Q_MIN_CHEMIN = 3;
 const Q_MAX = 128;
 const CURSEUR_MAX = 300;
 const HEX_MIN = 8;
@@ -60,7 +62,7 @@ export function lireParametres(query: Record<string, unknown>): Parametres {
   const q = brut.trim();
   if (q.length < Q_MIN || q.length > Q_MAX || CONTROLES_RE.test(q)) throw new ErreurMentions(400, 'q');
 
-  let types: TypeMention[] = [...TYPES_MENTION];
+  let types: TypeMention[] = TYPES_MENTION.filter((t) => t !== 'chemin');
   let explicite = false;
   if (query.types !== undefined) {
     if (typeof query.types !== 'string') throw new ErreurMentions(400, 'types');
@@ -68,6 +70,7 @@ export function lireParametres(query: Record<string, unknown>): Parametres {
     if (liste.length === 0 || liste.some((t) => !estTypeMention(t))) throw new ErreurMentions(400, 'types');
     types = [...new Set(liste)] as TypeMention[];
     explicite = true;
+    if (types.includes('chemin') && q.length < Q_MIN_CHEMIN) throw new ErreurMentions(400, 'q');
   }
 
   let limite = LIMITE_DEFAUT;
@@ -189,6 +192,41 @@ async function chercherPreuves(pool: any, caseId: string, p: Parametres, n: numb
   return sortie;
 }
 
+type ResultatChemins = { lignes: Ligne[]; indisponible: boolean; partiel: boolean };
+
+async function chercherChemins(pool: any, caseId: string, p: Parametres, n: number): Promise<ResultatChemins> {
+  const contient = `%${echapper(p.q)}%`;
+  const debut = `${echapper(p.q)}%`;
+  const valeurs: unknown[] = [caseId, contient, debut];
+  let curseur = '';
+  if (p.curseur) {
+    valeurs.push(p.curseur[0], p.curseur[1], p.curseur[2]);
+    curseur = 'WHERE (t.rang, t.cle COLLATE "C", t.path COLLATE "C") > ($4, $5, $6)';
+  }
+  valeurs.push(n);
+  const sql = `SELECT t.path, t.cle, t.rang FROM (
+      SELECT c.path AS path, c.path_lower AS cle,
+             CASE WHEN c.path_lower LIKE lower($3::text) ESCAPE '\\' THEN 0 ELSE 1 END AS rang
+        FROM case_mention_paths c
+       WHERE c.case_id = $1 AND c.path_lower LIKE lower($2::text) ESCAPE '\\'
+    ) t
+    ${curseur}
+    ORDER BY t.rang, t.cle COLLATE "C", t.path COLLATE "C"
+    LIMIT $${valeurs.length}`;
+  return lectureSeule<ResultatChemins>(pool, DELAI_RECHERCHE, async (c) => {
+    const etat = await lireEtat(c, caseId);
+    if (!estPret(etat)) return { lignes: [], indisponible: true, partiel: false };
+    const { rows } = await c.query(sql, valeurs);
+    const lignes: Ligne[] = [];
+    for (const r of rows) {
+      const libelle = assainirLibelle(r.path, CHEMIN_OCTETS_MAX);
+      if (libelle !== r.path || !mentionValide({ type: 'chemin', id: r.path, libelle })) continue;
+      lignes.push({ rang: Number(r.rang), cle: r.cle, id: r.path, resultat: { type: 'chemin', id: r.path, libelle } });
+    }
+    return { lignes, indisponible: false, partiel: etat.tronque === true };
+  });
+}
+
 type Liste = { valeurs: string[]; partiel: boolean };
 type EntreeCache = { expire: number; hote?: Promise<Liste>; compte?: Promise<Liste> };
 const cache = new Map<string, EntreeCache>();
@@ -265,7 +303,9 @@ async function chercherValeurs(pool: any, caseId: string, type: 'hote' | 'compte
 
 const apres = (l: Ligne, c: Curseur): boolean => comparer(l, { rang: c[0], cle: c[1], id: c[2] }) > 0;
 
-export async function rechercherMentions(pool: any, caseId: string, p: Parametres): Promise<Reponse> {
+export type OptionsRecherche = { declencher?: (caseId: string) => Promise<unknown> };
+
+export async function rechercherMentions(pool: any, caseId: string, p: Parametres, options: OptionsRecherche = {}): Promise<Reponse> {
   const mono = p.types.length === 1;
   const n = mono ? p.limite + 1 : p.limite;
   const lignes: Ligne[] = [];
@@ -304,6 +344,19 @@ export async function rechercherMentions(pool: any, caseId: string, p: Parametre
   if (p.types.includes('preuve')) {
     await essayer(['preuve'], async () => {
       lignes.push(...(await chercherPreuves(pool, caseId, p, n)));
+    });
+  }
+  if (p.types.includes('chemin')) {
+    const declencher = options.declencher ?? ((id: string) => declencherChemins(pool, id));
+    Promise.resolve().then(() => declencher(caseId)).catch(() => undefined);
+    await essayer(['chemin'], async () => {
+      const r = await chercherChemins(pool, caseId, p, n);
+      if (r.indisponible) {
+        indisponible.push('chemin');
+        return;
+      }
+      if (r.partiel) partiel.push('chemin');
+      lignes.push(...r.lignes);
     });
   }
   if (reussis === 0 && premiere !== null) throw premiere;

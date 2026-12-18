@@ -98,3 +98,11 @@ export const huntingQueue = lazyQueue<HuntJobData>('hunting-jobs', {
   attempts: 2, backoff: { type: 'exponential', delay: 10_000 },
   removeOnComplete: { age: 86_400, count: 200 }, removeOnFail: { age: 7 * 86_400, count: 100 },
 });
+
+export interface MentionIndexJobData {
+  caseId: string;
+}
+export const mentionIndexQueue = lazyQueue<MentionIndexJobData>('mention-index-jobs', {
+  attempts: 2, backoff: { type: 'exponential', delay: 10_000 },
+  removeOnComplete: { age: 86_400, count: 200 }, removeOnFail: { age: 7 * 86_400 },
+});

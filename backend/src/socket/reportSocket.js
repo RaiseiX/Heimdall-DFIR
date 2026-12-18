@@ -133,7 +133,7 @@ function dernierSeqPartage(pool, caseId) {
 }
 
 function identifiantAudit(mention) {
-  if (mention.type === 'hote' || mention.type === 'compte') {
+  if (mention.type === 'hote' || mention.type === 'compte' || mention.type === 'chemin') {
     return crypto.createHash('sha256').update(String(mention.id), 'utf8').digest('hex').slice(0, 16);
   }
   return mention.id;

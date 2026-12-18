@@ -132,6 +132,17 @@ case_dfiq_evidence.added_at
 case_dfiq_evidence.added_by
 case_dfiq_evidence.bookmark_id
 case_dfiq_evidence.case_dfiq_answer_id
+case_mention_index_state.case_id
+case_mention_index_state.construit_le
+case_mention_index_state.nb_chemins
+case_mention_index_state.signature
+case_mention_index_state.statut
+case_mention_index_state.tronque
+case_mention_index_state.updated_at
+case_mention_paths.case_id
+case_mention_paths.evidence_id
+case_mention_paths.path
+case_mention_paths.path_lower
 case_message_reactions.created_at
 case_message_reactions.emoji
 case_message_reactions.id

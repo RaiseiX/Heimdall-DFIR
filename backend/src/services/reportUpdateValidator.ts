@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
-import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, LONGUEUR_MAX as MENTION_LONGUEUR_MAX, copieMention } from './reportMentionsModele';
+import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, CHEMIN_OCTETS_MAX as MENTION_LONGUEUR_MAX, copieMention } from './reportMentionsModele';
 import type { Mention } from './reportMentionsModele';
 
 export type ResultatValidation = { ok: true; mentions?: Mention[] } | { ok: false; raison: string };

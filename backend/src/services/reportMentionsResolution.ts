@@ -1,10 +1,12 @@
 import { assainirLibelle, estTypeIoc, EMPREINTE_RE } from './reportMentionsModele';
 import type { Mention, TypeMention } from './reportMentionsModele';
+import { lireEtat, estPret } from './reportMentionsChemins';
+import type { EtatIndex } from './reportMentionsChemins';
 
 export const DELAI_RESOLUTION = '5s';
 export const MENTIONS_RESOLUTION_MAX = 200;
 
-export type Statut = 'resolue' | 'modifiee' | 'supprimee' | 'introuvable' | 'hors_dossier';
+export type Statut = 'resolue' | 'modifiee' | 'supprimee' | 'introuvable' | 'hors_dossier' | 'en_attente';
 
 export type Resolution = {
   type: TypeMention;
@@ -13,6 +15,10 @@ export type Resolution = {
   changements?: string[];
   actuel?: { type?: TypeMention; libelle: string; empreinte?: string };
   empreinte_etat?: 'non_verifiable';
+  evidence_id?: string;
+  construit_le?: string;
+  verifie_le?: string;
+  tronque?: true;
 };
 
 type Base = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
@@ -70,6 +76,17 @@ async function lignesPreuves(db: Base, caseId: string, ids: string[]): Promise<M
   return sortie;
 }
 
+async function cheminsPresents(db: Base, caseId: string, chemins: string[]): Promise<Map<string, string | null>> {
+  const sortie = new Map<string, string | null>();
+  if (chemins.length === 0) return sortie;
+  const { rows } = await db.query(
+    'SELECT path, evidence_id::text AS evidence_id FROM case_mention_paths WHERE case_id = $1 AND path = ANY($2::text[])',
+    [caseId, chemins],
+  );
+  for (const r of rows) sortie.set(r.path, r.evidence_id ?? null);
+  return sortie;
+}
+
 export async function appartenanceDossier(db: Base, caseId: string, mentions: Mention[]): Promise<boolean> {
   const uniques = dedoublonner(mentions);
   const de = (type: TypeMention) => uniques.filter((m) => m.type === type);
@@ -100,6 +117,13 @@ export async function appartenanceDossier(db: Base, caseId: string, mentions: Me
       if (m.empreinte !== undefined && l.empreinte !== m.empreinte) return false;
     }
   }
+  const chemins = de('chemin');
+  if (chemins.length) {
+    const etat = await lireEtat(db, caseId);
+    if (!estPret(etat)) return false;
+    const presents = await cheminsPresents(db, caseId, chemins.map((m) => m.id));
+    if (!chemins.every((m) => presents.has(m.id) && m.libelle === m.id)) return false;
+  }
   return true;
 }
 
@@ -122,6 +146,9 @@ export async function resoudreMentions(
   const comptesPresents = await valeursPresentes(db, caseId, 'user_name', comptes.map((m) => m.id));
   const lignesI = await lignesIoc(db, caseId, iocs.map((m) => m.id));
   const lignesP = await lignesPreuves(db, caseId, preuves.map((m) => m.id));
+  const chemins = uniques.filter((m) => m.type === 'chemin');
+  const etatChemins: EtatIndex | null = chemins.length ? await lireEtat(db, caseId) : null;
+  const cheminsConnus = estPret(etatChemins) ? await cheminsPresents(db, caseId, chemins.map((m) => m.id)) : new Map<string, string | null>();
 
   const iocManquants = iocs.filter((m) => !lignesI.has(m.id)).map((m) => m.id);
   const iocSupprimes = new Set<string>();
@@ -149,6 +176,18 @@ export async function resoudreMentions(
     if (m.type === 'hote' || m.type === 'compte') {
       const presents = m.type === 'hote' ? hotesPresents : comptesPresents;
       return { ...base, statut: presents.has(m.id) ? 'resolue' : 'introuvable' };
+    }
+    if (m.type === 'chemin') {
+      if (!estPret(etatChemins)) return { ...base, statut: 'en_attente' };
+      if (!cheminsConnus.has(m.id)) return { ...base, statut: 'introuvable', ...(etatChemins.tronque ? { tronque: true as const } : {}) };
+      const evidenceId = cheminsConnus.get(m.id);
+      const date = etatChemins.construit_le ? new Date(etatChemins.construit_le).toISOString() : undefined;
+      return {
+        ...base,
+        statut: 'resolue',
+        ...(evidenceId ? { evidence_id: evidenceId } : {}),
+        ...(date ? { construit_le: date, verifie_le: date } : {}),
+      };
     }
     if (m.type === 'preuve') {
       const l = lignesP.get(m.id);

@@ -20,3 +20,4 @@ require('./parserWorker');
 require('./ingestionWorker');
 require('./huntingWorker');
 require('./integrityWorker');
+require('./mentionPathsWorker');

@@ -2,6 +2,7 @@ const { resoudreMentions } = require('./reportMentionsResolution');
 const { neutraliserIoc } = require('./reportNeutralisation');
 const { mentionValide, estTypeIoc } = require('./reportMentionsModele');
 const { lectureSeule } = require('./reportMentionsRecherche');
+const { declencherChemins } = require('./reportMentionsChemins');
 
 const DELAI_PDF = '5s';
 const MENTIONS_PDF_MAX = 500;
@@ -18,6 +19,7 @@ const LIBELLES_TYPE = Object.freeze({
   hash_md5: 'empreinte MD5',
   hash_sha1: 'empreinte SHA-1',
   hash_sha256: 'empreinte SHA-256',
+  chemin: 'chemin',
 });
 
 const LIBELLES_ETAT = Object.freeze({
@@ -26,6 +28,7 @@ const LIBELLES_ETAT = Object.freeze({
   supprimee: 'supprimée',
   introuvable: 'introuvable',
   hors_dossier: 'hors dossier',
+  en_attente: 'index des chemins en construction',
 });
 
 const porteMention = (span) => span !== null && typeof span === 'object' && Object.prototype.hasOwnProperty.call(span, 'mention');
@@ -37,7 +40,7 @@ function sansMention(span) {
 
 function mentionDe(span) {
   if (!span || typeof span !== 'object' || !span.mention || typeof span.mention !== 'object') return null;
-  const candidate = { type: span.mention.type, id: span.mention.id, libelle: span.text };
+  const candidate = { type: span.mention.type, id: span.mention.id, libelle: span.mention.type === 'chemin' ? span.mention.id : span.text };
   if (span.mention.empreinte !== undefined) candidate.empreinte = span.mention.empreinte;
   return mentionValide(candidate) ? candidate : null;
 }
@@ -91,7 +94,7 @@ const cle = (m) => `${m.type}:${m.id}`;
 
 const texteImprime = (m, statut) => (statut === 'hors_dossier' ? TEXTE_HORS_DOSSIER : estTypeIoc(m.type) ? neutraliserIoc(m.type, m.libelle) : m.libelle);
 
-async function resoudreMentionsPourPdf(db, caseId, blocs, maintenant = new Date()) {
+async function resoudreMentionsPourPdf(db, caseId, blocs, maintenant = new Date(), options = {}) {
   const { trouvees, malformees } = collecter(blocs);
   if (trouvees.length === 0 && malformees === 0) return { blocs, annexe: null };
 
@@ -101,6 +104,10 @@ async function resoudreMentionsPourPdf(db, caseId, blocs, maintenant = new Date(
     if (vues.has(cle(m))) continue;
     vues.add(cle(m));
     uniques.push(m);
+  }
+  if (uniques.some((m) => m.type === 'chemin')) {
+    const declencher = options.declencher || ((id) => declencherChemins(db, id));
+    Promise.resolve().then(() => declencher(caseId)).catch(() => undefined);
   }
   const aResoudre = uniques.slice(0, MENTIONS_PDF_MAX);
   const nonVerifiees = new Set(uniques.slice(MENTIONS_PDF_MAX).map(cle));
