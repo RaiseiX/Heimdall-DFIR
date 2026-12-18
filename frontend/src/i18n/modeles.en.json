@@ -243,6 +243,38 @@
     },
     "presence": {
       "sur_le_champ": "On this field: {{noms}}"
+    },
+    "import": {
+      "action": "Import a .docx",
+      "nom": "Template name",
+      "envoyer": "Import",
+      "annuler": "Cancel",
+      "avis": "The document's header and footer, text and images, are copied into the template. Check that they contain no case or client data.",
+      "en_cours": "Importing…",
+      "erreur": {
+        "extension": "The file must end in .docx.",
+        "docx_trop_gros": "The file is larger than 50 MB.",
+        "docx_invalide": "This file is not a valid Word (.docx) document.",
+        "docx_macros": "The document contains macros and is refused. Save it without macros (.docx).",
+        "docx_dtd": "The document contains a DTD or entity declaration and is refused.",
+        "docx_chemin": "The document contains a disallowed internal path and is refused.",
+        "docx_trop_entrees": "The document contains too many internal entries.",
+        "docx_decompression": "The document expands to an abnormal size and is refused.",
+        "modeles_max": "The maximum number of templates is reached. Archive one before importing.",
+        "nom_invalide": "The template name is invalid.",
+        "caractere_interdit": "The template name contains a forbidden character.",
+        "interdit": "Your role cannot import a template.",
+        "trop_de_demandes": "Too many imports in a short time. Try again shortly.",
+        "trop_de_demandes_delai": "Too many imports in a short time. Try again in {{secondes}} s.",
+        "echec": "The import failed. Try again or check the file."
+      }
+    },
+    "rapport_import": {
+      "titre": "Import report",
+      "tout_repris": "Everything was imported.",
+      "non_repris_one": "{{count}} element was not imported:",
+      "non_repris_other": "{{count}} elements were not imported:",
+      "fermer": "Close the report"
     }
   }
 }

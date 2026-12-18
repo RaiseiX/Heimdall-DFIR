@@ -155,3 +155,11 @@
 .fl-mod-apercu-pdf-tete { display: flex; align-items: baseline; gap: var(--sp-6); flex-wrap: wrap; }
 .fl-mod-apercu-pdf-erreur { margin: 0; }
 .fl-mod-apercu-pdf-cadre { width: 100%; min-height: 520px; flex: 1 1 auto; border: 0; background: var(--fl-panel); }
+
+.fl-mod-import { display: flex; flex-direction: column; gap: var(--sp-3); }
+.fl-mod-import-form { display: flex; flex-direction: column; gap: var(--sp-4); }
+.fl-mod-import p { margin: 0; }
+.fl-mod-rapport { justify-content: space-between; align-items: flex-start; }
+.fl-mod-rapport-corps { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.fl-mod-rapport-corps h3, .fl-mod-rapport-corps p { margin: 0; }
+.fl-mod-rapport-liste { margin: 0; padding: 0; list-style: none; max-height: 20vh; overflow: auto; color: var(--fl-dim); font-size: var(--fs-md); }

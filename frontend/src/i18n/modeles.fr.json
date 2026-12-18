@@ -243,6 +243,38 @@
     },
     "presence": {
       "sur_le_champ": "Sur ce champ : {{noms}}"
+    },
+    "import": {
+      "action": "Importer un .docx",
+      "nom": "Nom du modèle",
+      "envoyer": "Importer",
+      "annuler": "Annuler",
+      "avis": "L'en-tête et le pied de page du document, textes et images, sont copiés dans le modèle. Vérifiez qu'ils ne contiennent aucune donnée de cas ou de client.",
+      "en_cours": "Import en cours…",
+      "erreur": {
+        "extension": "Le fichier doit se terminer par .docx.",
+        "docx_trop_gros": "Le fichier dépasse 50 Mo.",
+        "docx_invalide": "Ce fichier n'est pas un document Word (.docx) valide.",
+        "docx_macros": "Le document contient des macros : il est refusé. Enregistrez-le sans macros (.docx).",
+        "docx_dtd": "Le document contient une déclaration DTD ou d'entité : il est refusé.",
+        "docx_chemin": "Le document contient un chemin interne non autorisé : il est refusé.",
+        "docx_trop_entrees": "Le document contient trop d'entrées internes.",
+        "docx_decompression": "Le document se décompresse en un volume anormal : il est refusé.",
+        "modeles_max": "Le nombre maximal de modèles est atteint. Archivez-en un avant d'importer.",
+        "nom_invalide": "Le nom du modèle est invalide.",
+        "caractere_interdit": "Le nom du modèle contient un caractère interdit.",
+        "interdit": "Vos droits ne permettent pas d'importer un modèle.",
+        "trop_de_demandes": "Trop d'imports en peu de temps. Réessayez dans un moment.",
+        "trop_de_demandes_delai": "Trop d'imports en peu de temps. Réessayez dans {{secondes}} s.",
+        "echec": "L'import a échoué. Réessayez ou vérifiez le fichier."
+      }
+    },
+    "rapport_import": {
+      "titre": "Rapport d'import",
+      "tout_repris": "Tout a été repris.",
+      "non_repris_one": "{{count}} élément n'a pas été repris :",
+      "non_repris_other": "{{count}} éléments n'ont pas été repris :",
+      "fermer": "Fermer le rapport"
     }
   }
 }

@@ -10,6 +10,7 @@ import OngletStyle from './OngletStyle';
 import OngletBandes from './OngletBandes';
 import OngletGarde from './OngletGarde';
 import OngletFiligrane from './OngletFiligrane';
+import RapportImport from './RapportImport';
 import './editeurModele.css';
 
 const ONGLETS = ['structure', 'style', 'bandes', 'garde', 'filigrane'];
@@ -45,7 +46,7 @@ export default function EditeurModele({ socket, ...props }) {
   return <AvecSocket {...props} />;
 }
 
-function Editeur({ id, ecriture, socket, onFermer, onDuplique }) {
+function Editeur({ id, ecriture, socket, onFermer, onDuplique, rapportImport, onRapportFerme }) {
   const { t, i18n } = useTranslation();
   const k = (c, o) => t(`modeleEditeur.${c}`, o);
   const e = useEditeurModele(id, { ecriture, socket });
@@ -111,6 +112,7 @@ function Editeur({ id, ecriture, socket, onFermer, onDuplique }) {
           </div>
         </header>
         <Raison modele={e.modele} ecriture={ecriture} k={k} />
+        {rapportImport && <RapportImport rapport={rapportImport} onFermer={onRapportFerme} />}
         {e.erreurCollab && (
           <div className="fl-mod-bandeau fl-mod-avertir" role="alert">
             <span>{k(`collab.erreur.${e.erreurCollab}`)}</span>

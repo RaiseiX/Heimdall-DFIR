@@ -9,6 +9,8 @@ function id(v) {
   return s;
 }
 
+const TYPE_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
 const base = (v) => `/reports/templates/${id(v)}`;
 
 export const modelesAPI = {
@@ -20,6 +22,13 @@ export const modelesAPI = {
   enregistrerCollab: (m, baseNumero) => api.post(`${base(m)}/collaboration/enregistrer`, { base_numero: baseNumero }),
   dupliquer: (m, nom) => api.post(`${base(m)}/dupliquer`, nom ? { name: nom } : {}),
   deposerLogo: (m, fichier) => api.post(`${base(m)}/logos`, fichier, { headers: { 'Content-Type': fichier.type } }),
+  importerDocx: (fichier, nom) => {
+    const n = typeof nom === 'string' ? nom.trim() : '';
+    return api.post('/reports/templates/import-docx', fichier, {
+      params: n ? { nom: n } : undefined,
+      headers: { 'Content-Type': TYPE_DOCX },
+    });
+  },
   logo: (m, sha) => {
     if (!RE_SHA.test(sha)) throw new Error('empreinte de logo invalide');
     return api.get(`${base(m)}/logos/${sha}`, { responseType: 'blob' });

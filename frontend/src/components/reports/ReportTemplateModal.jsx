@@ -5,6 +5,7 @@ import { X, Plus, Trash2, Save, FileText, Check } from 'lucide-react';
 import { reportsAPI } from '../../utils/api';
 import { currentUser } from '../../utils/auth';
 import EditeurModele from './modele/EditeurModele';
+import ImportDocx from './modele/ImportDocx';
 
 const ELEVATED = new Set(['admin', 'team_lead']);
 
@@ -49,6 +50,7 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
   const [saving, setSaving]       = useState(false);
   const [error, setError]         = useState('');
   const [ouvert, setOuvert]       = useState(null);
+  const [rapportImport, setRapportImport] = useState(null);
   const canWrite = ELEVATED.has(currentUser().role);
   const { t } = useTranslation();
 
@@ -65,8 +67,10 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
           key={ouvert}
           id={ouvert}
           ecriture={canWrite}
-          onFermer={() => { setOuvert(null); charger(); }}
-          onDuplique={(copie) => { charger(); setOuvert(copie.id); }}
+          rapportImport={rapportImport}
+          onRapportFerme={() => setRapportImport(null)}
+          onFermer={() => { setOuvert(null); setRapportImport(null); charger(); }}
+          onDuplique={(copie) => { charger(); setRapportImport(null); setOuvert(copie.id); }}
         />
       </div>
     );
@@ -181,6 +185,7 @@ export default function ReportTemplateModal({ onClose, onSelect }) {
             >
               <Plus size={11} /> New template
             </button>}
+            {canWrite && <ImportDocx onImporte={(modele, rapport) => { charger(); setRapportImport(rapport); setOuvert(modele.id); }} />}
 
             {templates.length === 0 && (
               <div style={{ fontSize: 11, color: 'var(--fl-muted)', fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', textAlign: 'center', padding: '16px 0' }}>

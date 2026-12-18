@@ -1,7 +1,9 @@
 import { Pool, PoolClient } from 'pg';
+import { semerBrouillonModele } from './modeleDocRegistry';
 import {
   CandidatResolution, choisirResolution, configDepuisContenu, contenuDepuisConfigLegacy, empreinteContenu, fusionnerConfigLegacy, jsonCanonique, longueurPoints, validerContenu, verifierTexte,
 } from './reportTemplates';
+import { CATEGORIES } from './docxImport/categories';
 const { appendAuditRow } = require('./auditChain');
 
 export type Queryable = Pick<Pool, 'query'>;
@@ -62,7 +64,7 @@ async function enTransaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): 
 
 const MSG_CARACTERE = 'Caractere interdit (controle, bidirectionnel, invisible ou substitut isole)';
 
-function nomValide(nom: unknown): string {
+export function nomValide(nom: unknown): string {
   if (typeof nom !== 'string' || !nom.trim() || longueurPoints(nom.trim()) > 255) {
     throw new ErreurModeleStore(400, 'nom_invalide', 'Nom requis (255 caracteres au plus)');
   }
@@ -212,6 +214,78 @@ export async function creerModele(pool: Pool, options: Acteur & { nom: unknown; 
   });
 }
 
+export interface LogoImporte { sha256: string; mime: string; octets: Buffer }
+
+export interface OptionsImport extends Acteur {
+  nom: unknown;
+  contenuBrouillon: unknown;
+  logos: LogoImporte[];
+  sha256Docx: string;
+  tailleDocx: number;
+  entreesLues: number;
+  lignesRapport: number;
+  categories: Record<string, number>;
+}
+
+function categoriesFixes(brut: Record<string, number>): Record<string, number> {
+  const sortie: Record<string, number> = {};
+  for (const c of CATEGORIES) {
+    const n = brut?.[c];
+    if (Number.isInteger(n) && n > 0) sortie[c] = Math.min(n, 100000);
+  }
+  return sortie;
+}
+
+export async function creerModeleImporte(pool: Pool, options: OptionsImport): Promise<{ id: number; nom: string }> {
+  const nom = nomValide(options.nom);
+  const neutre = contenuDepuisConfigLegacy({});
+  const assets = new Set(options.logos.map((l) => l.sha256));
+  const verdict = validerContenu(options.contenuBrouillon, { assets });
+  if (!verdict.ok) throw new ErreurModeleStore(400, 'modele_invalide', 'Modele invalide', verdict.erreurs);
+  const config = configDepuisContenu(neutre, {});
+  return enTransaction(pool, async (c) => {
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
+    const total = await c.query('SELECT count(*)::int AS n FROM report_templates WHERE archive_le IS NULL');
+    if (total.rows[0].n >= MAX_MODELES) {
+      throw new ErreurModeleStore(409, 'modeles_max', `${MAX_MODELES} modeles non archives au plus`);
+    }
+    const t = await c.query(
+      `INSERT INTO report_templates (name, description, config, origine, created_by)
+       VALUES ($1, '', $2::jsonb, 'importe', $3) RETURNING id`,
+      [nom, JSON.stringify(config), options.userId],
+    );
+    const id = t.rows[0].id as number;
+    const rev = await insererRevision(c, id, 1, neutre, options.userId);
+    for (const l of options.logos) {
+      await c.query(
+        'INSERT INTO report_template_assets (template_id, sha256, mime, taille, octets, cree_par) VALUES ($1, $2, $3, $4, $5, $6)',
+        [id, l.sha256, l.mime, l.octets.length, l.octets, options.userId],
+      );
+    }
+    await semerBrouillonModele(c, id, 1, options.contenuBrouillon, options.userId);
+    await appendAuditRow(c, {
+      userId: options.userId,
+      action: 'report_template_imported',
+      entityType: 'report_template_rev',
+      entityId: rev.id,
+      details: {
+        template_id: id,
+        nom,
+        origine: 'importe',
+        sha256_docx: options.sha256Docx,
+        taille: options.tailleDocx,
+        entrees: options.entreesLues,
+        images: options.logos.map((l) => l.sha256).sort(),
+        lignes_rapport: options.lignesRapport,
+        categories: categoriesFixes(options.categories),
+        revision_neutre: { numero: 1, empreinte: rev.empreinte },
+      },
+      ipAddress: options.ip ?? null,
+    });
+    return { id, nom };
+  });
+}
+
 async function verrouillerModele(c: Queryable, id: number): Promise<any> {
   const { rows } = await c.query('SELECT * FROM report_templates WHERE id = $1 FOR UPDATE', [id]);
   if (!rows[0]) throw new ErreurModeleStore(404, 'modele_introuvable', 'Template non trouvé');
@@ -310,6 +384,7 @@ export async function reviserModele(
       'UPDATE report_templates SET name = $1, description = $2, config = $3::jsonb, updated_at = NOW() WHERE id = $4',
       [nom, description, JSON.stringify(config), id],
     );
+    const shaDepuisImport = revisionCreee && t.origine === 'importe' && revision.numero === 2 ? await sha256Import(c, id) : null;
     await appendAuditRow(c, {
       userId: options.userId,
       action: 'report_template_revised',
@@ -326,6 +401,7 @@ export async function reviserModele(
         description_avant: t.description ?? '',
         description_apres: description,
         ...(collaboration ? { collaboration } : {}),
+        ...(shaDepuisImport ? { depuis_import: { sha256_docx: shaDepuisImport } } : {}),
       },
       ipAddress: options.ip ?? null,
     });
@@ -392,11 +468,35 @@ function nomDeCopie(source: string): string {
   return points.length <= 255 ? points.join('') : points.slice(0, 254).join('') + '…';
 }
 
+async function sha256Import(c: Queryable, templateId: number): Promise<string | null> {
+  const { rows } = await c.query(
+    "SELECT details->>'sha256_docx' AS sha FROM audit_log WHERE action = 'report_template_imported' AND details->>'template_id' = $1 ORDER BY seq ASC LIMIT 1",
+    [String(templateId)],
+  );
+  const sha = rows[0]?.sha;
+  return typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha) ? sha : null;
+}
+
+async function remonterImport(c: Queryable, departId: number): Promise<number | null> {
+  let courant: number | null = departId;
+  for (let i = 0; i < 20 && courant !== null; i += 1) {
+    const t: { origine: string; template_id: number | null } | undefined = (await c.query(
+      `SELECT t.origine, (SELECT r.template_id FROM report_template_revisions r WHERE r.id = t.duplique_de) AS template_id
+         FROM report_templates t WHERE t.id = $1`,
+      [courant],
+    )).rows[0];
+    if (!t) return null;
+    if (t.origine === 'importe') return courant;
+    courant = t.template_id;
+  }
+  return null;
+}
+
 export async function dupliquerModele(pool: Pool, sourceId: number, options: Acteur & { nom?: unknown }): Promise<any> {
   const nomDemande = options.nom === undefined || options.nom === null || options.nom === '' ? null : nomValide(options.nom);
   return enTransaction(pool, async (c) => {
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
-    const source = (await c.query('SELECT id, name, description, config FROM report_templates WHERE id = $1 FOR SHARE', [sourceId])).rows[0];
+    const source = (await c.query('SELECT id, name, description, config, origine FROM report_templates WHERE id = $1 FOR SHARE', [sourceId])).rows[0];
     if (!source) throw new ErreurModeleStore(404, 'modele_introuvable', 'Template non trouvé');
     const rev = (await c.query(
       'SELECT id, numero, contenu, empreinte FROM report_template_revisions WHERE template_id = $1 ORDER BY numero DESC LIMIT 1', [sourceId])).rows[0];
@@ -420,6 +520,8 @@ export async function dupliquerModele(pool: Pool, sourceId: number, options: Act
        SELECT $1, sha256, mime, taille, octets, $2 FROM report_template_assets WHERE template_id = $3 AND sha256 = ANY($4::text[])`,
       [id, options.userId, sourceId, cites],
     ) : { rowCount: 0 };
+    const origineImport = await remonterImport(c, sourceId);
+    const shaImport = origineImport === null ? null : await sha256Import(c, origineImport);
     await appendAuditRow(c, {
       userId: options.userId,
       action: 'report_template_duplicated',
@@ -428,6 +530,8 @@ export async function dupliquerModele(pool: Pool, sourceId: number, options: Act
       details: {
         template_id: id, nom, source_template_id: sourceId, source_revision_id: rev.id, source_numero: rev.numero,
         empreinte: copie.empreinte, logos_copies: logos.rowCount ?? 0,
+        source_origine: source.origine,
+        ...(origineImport !== null ? { import_template_id: origineImport, ...(shaImport ? { sha256_docx: shaImport } : {}) } : {}),
       },
       ipAddress: options.ip ?? null,
     });
