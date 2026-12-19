@@ -2,7 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { SECTIONS_EDITEUR, libelleSection } from './editor/sections';
-import { decalagesSections } from './collab/richTextSchema';
+import { FRAGMENT } from './collab/richTextSchema';
+import { compteursDocument } from './collab/compteursDocument';
+import { noteDeSelection } from './collab/noteBasPage';
+import useMiseEnPage from './editor/useMiseEnPage';
+import FenetreNote from './editor/FenetreNote';
 import SectionEditeur from './editor/SectionEditeur';
 import BarreOutils from './editor/BarreOutils';
 import BarrePresence, { lireAutres } from './editor/BarrePresence';
@@ -43,6 +47,8 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     ? [...plan.ordre.filter((entree) => entree.type !== 'fixe').map((entree) => entree.cle), ...plan.autres]
     : SECTIONS_EDITEUR), [plan]);
   const [decalages, setDecalages] = useState({});
+  const [note, setNote] = useState(null);
+  const miseEnPage = useMiseEnPage(doc);
   const minuteurMessage = useRef(null);
   const aFocalise = useRef(false);
 
@@ -62,11 +68,12 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       return undefined;
     }
     const recalculer = () => {
-      const suivants = decalagesSections(doc, ordreCles);
+      const suivants = compteursDocument(doc, ordreCles, { fragment: FRAGMENT });
       setDecalages((precedents) => {
         const memes = ordreCles.every((cle) => precedents[cle]
           && precedents[cle].figures === suivants[cle].figures
-          && precedents[cle].tableaux === suivants[cle].tableaux);
+          && precedents[cle].tableaux === suivants[cle].tableaux
+          && precedents[cle].notes === suivants[cle].notes);
         return memes ? precedents : suivants;
       });
     };
@@ -177,6 +184,36 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     rendreFocus();
   }, [rendreFocus]);
 
+  const ouvrirNote = useCallback((info) => {
+    const ed = (info && info.editor) || editeurRef.current;
+    if (!ed || ed.isDestroyed) return;
+    const existante = noteDeSelection(ed.state);
+    const ancre = (info && info.ancre) || (barreRef.current && barreRef.current.querySelector('[data-note]'));
+    setNote({ editor: ed, ancre, texte: existante ? existante.noeud.attrs.texte : '' });
+  }, []);
+
+  const fermerNote = useCallback((rendre) => {
+    const ouverte = note;
+    setNote(null);
+    if (rendre && ouverte && ouverte.editor && !ouverte.editor.isDestroyed) ouverte.editor.view.focus();
+  }, [note]);
+
+  const poserNote = useCallback((texte) => {
+    const ouverte = note;
+    setNote(null);
+    if (!ouverte || !ouverte.editor || ouverte.editor.isDestroyed) return;
+    const chaine = ouverte.editor.chain().focus();
+    if (noteDeSelection(ouverte.editor.state)) chaine.modifierNote(texte).run();
+    else chaine.insererNote(texte).run();
+  }, [note]);
+
+  const retirerNote = useCallback(() => {
+    const ouverte = note;
+    setNote(null);
+    if (!ouverte || !ouverte.editor || ouverte.editor.isDestroyed) return;
+    ouverte.editor.chain().focus().retirerNote().run();
+  }, [note]);
+
   const insererEntree = useCallback(({ texte, source }) => {
     const ed = editeurRef.current;
     setCarnet(null);
@@ -257,7 +294,10 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   }, [actif]);
 
   useEffect(() => {
-    if (!actif) setLien(null);
+    if (!actif) {
+      setLien(null);
+      setNote(null);
+    }
   }, [actif]);
 
   useLayoutEffect(() => {
@@ -284,9 +324,12 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       onMessage={annoncer}
       onLien={ouvrirLien}
       onCarnet={ouvrirCarnet}
+      onNote={ouvrirNote}
       onDepot={deposer}
       decalageFigures={(decalages[cle] || {}).figures || 0}
       decalageTableaux={(decalages[cle] || {}).tableaux || 0}
+      decalageNotes={(decalages[cle] || {}).notes || 0}
+      titresNumerotes={miseEnPage.reglages.titres_numerotes}
     />
   );
 
@@ -294,7 +337,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     <div className="fl-redac-editeur" ref={racineRef} data-style-modele={variables ? '' : undefined}>
       <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
       <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} caseId={caseId} onChange={styleModele.recharger} peutChoisir={peutChoisirModele} />
-      <BarreOutils editor={editeur} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onEchap={rendreFocus} barreRef={barreRef} />
+      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onEchap={rendreFocus} barreRef={barreRef} />
       {lien && createPortal(
         <DialogueLien
           valeur={lien.valeur}
@@ -303,6 +346,16 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
           onValider={poserLien}
           onAnnuler={fermerLien}
           onRetirer={retirerLien}
+        />,
+        document.body,
+      )}
+      {note && createPortal(
+        <FenetreNote
+          valeur={note.texte}
+          ancre={note.ancre}
+          onAppliquer={poserNote}
+          onRetirer={retirerNote}
+          onFermer={fermerNote}
         />,
         document.body,
       )}

@@ -45,6 +45,18 @@ function rectDe(editor, from, to) {
   }
 }
 
+function ancreCurseur(editor) {
+  const rect = () => {
+    try {
+      const c = editor.view.coordsAtPos(editor.state.selection.from);
+      return { top: c.top, bottom: c.bottom, left: c.left, right: c.left, width: 0, height: c.bottom - c.top };
+    } catch {
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    }
+  };
+  return { getBoundingClientRect: rect, contains: () => false };
+}
+
 function memeEtat(a, b) {
   return a.mots === b.mots && a.ia === b.ia;
 }
@@ -90,7 +102,7 @@ function portesEntree(e) {
 }
 
 export default function SectionEditeur({
-  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onDepot, decalageFigures = 0, decalageTableaux = 0,
+  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false,
 }) {
   const { t } = useTranslation();
   const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
@@ -119,14 +131,14 @@ export default function SectionEditeur({
   const bulleFermee = useRef(null);
   const bulleVisible = useRef(false);
   const rappels = useRef({});
-  const decalages = useRef({ figures: 0, tableaux: 0 });
-  decalages.current = { figures: decalageFigures, tableaux: decalageTableaux };
+  const decalages = useRef({ figures: 0, tableaux: 0, notes: 0, titres: false });
+  decalages.current = { figures: decalageFigures, tableaux: decalageTableaux, notes: decalageNotes, titres: titresNumerotes };
   const commandes = COMMANDES.map((c) => ({ ...c, libelle: k(c.cle) }));
   const recherche = useRechercheMentions({ caseId, requete: mention ? mention.requete : '', filtre: filtreMention, actif: Boolean(mention) && Boolean(editable) });
   const itemsMention = recherche.statut === 'ok' ? recherche.items : [];
   const km = (c) => t(`mentions.${c}`);
   rappels.current = {
-    onFocusSection, onLien, onCarnet, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
+    onFocusSection, onLien, onCarnet, onNote, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
     itemsMention, suite: recherche.suite, caseId, onMessage,
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
   };
@@ -136,13 +148,16 @@ export default function SectionEditeur({
     const liste = extensionsRapport({
       fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), libelleSautPage: k('saut_page'), libelleTableau: k('table_libelle'), libelleFigure: k('image_libelle'), vueImage: rendreVueImage(), caseId,
       decalageFigures: () => decalages.current.figures, decalageTableaux: () => decalages.current.tableaux,
+      libelleNote: k('note_libelle'), decalageNotes: () => decalages.current.notes,
+      surNote: (info) => { if (rappels.current.onNote) rappels.current.onNote(info); },
+      titresNumerotes: () => decalages.current.titres,
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
     liste.push(ExtensionRelecture);
     liste.push(CommandeSlash.configure({
       obtenir: (requete) => filtrerCommandes(rappels.current.commandes, requete),
       onEtat: (etatSlash) => setSlash((precedent) => (memeSlash(precedent, etatSlash) ? precedent : etatSlash)),
       executer: (commande, plage, instance) => {
-        commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien });
+        commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien, onNote: () => rappels.current.onNote && rappels.current.onNote({ editor: instance, ancre: ancreCurseur(instance), texte: null }) });
       },
     }));
     if (caseId) {
@@ -231,7 +246,7 @@ export default function SectionEditeur({
 
   useEffect(() => {
     rafraichirNumerotation(editor);
-  }, [editor, decalageFigures, decalageTableaux]);
+  }, [editor, decalageFigures, decalageTableaux, decalageNotes, titresNumerotes]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -436,7 +451,7 @@ export default function SectionEditeur({
 
   const choixSlash = (commande) => {
     if (!slash) return;
-    commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien });
+    commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien, onNote: () => onNote && onNote({ editor, ancre: ancreCurseur(editor), texte: null }) });
   };
 
   const fermerFiche = useCallback(() => { setFiche(null); }, []);
