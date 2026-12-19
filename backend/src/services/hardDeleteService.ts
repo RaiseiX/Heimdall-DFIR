@@ -284,10 +284,13 @@ async function deleteLockedCase(
   await markDeletionOperation(journalPool, operation.id, 'ready_to_commit');
   setOperationPrepared();
   await client.query("SELECT set_config('heimdall.purge_dossier', $1, true)", [String(caseId).toLowerCase()]);
+  const imagesRes = await client.query('SELECT count(*)::int AS n FROM report_images WHERE case_id = $1', [caseId]);
+  const reportImagesDeleted: number = Number(imagesRes.rows[0]?.n ?? 0);
   await client.query('DELETE FROM cases WHERE id = $1', [caseId]);
   await markDeletionOperation(client, operation.id, 'completed', null, {
     files_destroyed: filesDestroyed,
     files_already_absent: filesAlreadyAbsent,
+    report_images_deleted: reportImagesDeleted,
   });
 
   await auditCritical(client, userId, options.auditAction || 'hard_delete_case', 'case', caseId, {
@@ -299,6 +302,7 @@ async function deleteLockedCase(
     files_already_absent: filesAlreadyAbsent,
     files_errors: filesErrors,
     wipe_methods: wipeMethods,
+    report_images_deleted: reportImagesDeleted,
   }, ip);
 
   return { caseId, caseNumber: case_number, filesDestroyed, filesAlreadyAbsent, filesErrors, operationId: operation.id };
