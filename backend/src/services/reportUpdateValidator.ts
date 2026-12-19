@@ -8,6 +8,9 @@ export type ResultatValidation = { ok: true; mentions?: Mention[]; images?: stri
 
 const MENTIONS_MAX = 200;
 const IMAGES_MAX = 50;
+const NOTES_UPDATE_MAX = 50;
+const NOTES_DOC_MAX = 200;
+const NOTE_LONGUEUR_MAX = 1000;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 const PROFONDEUR_MAX = 10;
@@ -20,19 +23,20 @@ const LEGENDE_MAX = 300;
 const LIGNES_FUSION_MAX = 100;
 
 const RACINES = new Set(CLES_SECTIONS.map((cle) => FRAGMENT(cle)));
-const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue']);
+const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes']);
 const RACINE_RELECTURE = 'relecture_ignorees';
 const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
 const NOEUDS = new Set([
   'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
-  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image',
+  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image', 'footnote',
 ]);
-const FEUILLES = new Set(['mention', 'pageBreak', 'image']);
+const FEUILLES = new Set(['mention', 'pageBreak', 'image', 'footnote']);
 const RACINE_SEULE = new Set(['pageBreak', 'image']);
 const ALIGNEMENTS = new Set(['centre', 'droite', 'justifie']);
 const COULEURS_PALETTE = 12;
 const PARENTS_MENTION = new Set(['paragraph', 'heading']);
+const PARENTS_NOTE = new Set(['paragraph']);
 const MARQUES_SIMPLES = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'superscript', 'subscript']);
 const LIEN_REL = 'noopener noreferrer nofollow';
 const TYPES_LISTE = new Set(['1', 'a', 'A', 'i', 'I']);
@@ -83,6 +87,9 @@ ATTRIBUTS.image = {
   alignement: (v) => v === 'gauche' || v === 'droite',
   legende: ATTRIBUTS.table.legende,
 };
+ATTRIBUTS.footnote = {
+  texte: (v) => typeof v === 'string' && v.length >= 1 && v.length <= NOTE_LONGUEUR_MAX && v.replace(INVISIBLES_RE, '') === v,
+};
 const texteMention = (v: unknown): boolean => typeof v === 'string' && v.length >= 1 && v.length <= MENTION_LONGUEUR_MAX;
 ATTRIBUTS.mention = {
   type: (v) => estTypeMention(v),
@@ -96,6 +103,9 @@ const VALEURS_META: Record<string, (v: unknown) => boolean> = {
   ia_utilisee: (v) => typeof v === 'boolean',
   ia_modele: (v) => typeof v === 'string' && v.length <= MODELE_MAX,
   relecture_langue: (v) => v === 'fr' || v === 'en',
+  table_matieres: (v) => typeof v === 'boolean',
+  liste_figures: (v) => typeof v === 'boolean',
+  titres_numerotes: (v) => typeof v === 'boolean',
 };
 
 function valeurMarqueValide(cle: string, valeur: unknown): boolean {
@@ -202,6 +212,8 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
   const dansUpdate = new Set<any>(structs);
   let mentionsDansUpdate = 0;
   let imagesDansUpdate = 0;
+  let notesDansUpdate = 0;
+  let notesExistantes: number | null = null;
   const imagesTouchees = new Map<string, { client: number; clock: number }>();
   const mentionsTouchees = new Map<string, { client: number; clock: number }>();
   const attributsVus = new Set<string>();
@@ -362,6 +374,15 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
         imagesDansUpdate += 1;
         if (imagesDansUpdate > IMAGES_MAX) return { ok: false, raison: 'images' };
       }
+      if (type.nodeName === 'footnote') {
+        if (!info.pere || !(parentType instanceof Y.XmlElement) || !PARENTS_NOTE.has(parentType.nodeName)) {
+          return { ok: false, raison: 'note' };
+        }
+        notesDansUpdate += 1;
+        if (notesDansUpdate > NOTES_UPDATE_MAX) return { ok: false, raison: 'notes' };
+        if (notesExistantes === null) notesExistantes = compterNotes(doc);
+        if (notesExistantes + notesDansUpdate > NOTES_DOC_MAX) return { ok: false, raison: 'notes' };
+      }
       if (type.nodeName === 'mention') {
         if (!info.pere || !(parentType instanceof Y.XmlElement) || !PARENTS_MENTION.has(parentType.nodeName)) {
           return { ok: false, raison: 'mention' };
@@ -401,6 +422,24 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
   const images = verifierImagesSurClone(doc, octets, imagesTouchees, dejaDansDoc);
   if (!images.ok) return images;
   return images.images ? { ...resultat, images: images.images } : resultat;
+}
+
+function compterNotes(doc: Y.Doc): number {
+  let total = 0;
+  const parcourir = (type: any, profondeur: number): void => {
+    if (profondeur > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const enfant: any = item.content.type;
+      if (enfant instanceof Y.XmlElement && enfant.nodeName === 'footnote') total += 1;
+      parcourir(enfant, profondeur + 1);
+    }
+  };
+  for (const racine of RACINES) {
+    const type: any = doc.share.get(racine);
+    if (type) parcourir(type, 0);
+  }
+  return total;
 }
 
 function suppressionsToucheMention(doc: Y.Doc, suppressions: Map<number, { clock: number; len: number }[]>): boolean {

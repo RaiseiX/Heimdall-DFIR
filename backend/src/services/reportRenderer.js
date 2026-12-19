@@ -14,11 +14,15 @@ const { integrityLabel, integritySummary, formatUtcDateTime } = require('./repor
 // created with `bufferPages: true` so the chrome pass can number every page.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const PDFDocument = require('pdfkit');
 const {
   INK, SUB, FAINT, HAIR, PANEL, PAPER, COVER, COVER2,
-  F, FB, FI, FM, FMB, ensure, geoDe,
+  F, FB, FI, FM, FMB, geoDe,
 } = require('./reportPdfTheme');
-const { rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE } = require('./reportRichRenderer');
+const {
+  rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE,
+  ensure, configurerStructure, definirSection, repererDoc, dessinerNotes, indexPage,
+} = require('./reportRichRenderer');
 const { nettoyerTexteUnicode } = require('./reportTexte');
 const { sectionsDuModele } = require('./reportSectionsModele');
 const { CLES_SECTIONS } = require('./reportDraftMigration');
@@ -55,6 +59,8 @@ function chip(doc, x, y, text, color, { fill = true } = {}) {
 function sectionTitle(doc, num, title, A) {
   const { MX, CW } = geoDe(doc);
   ensure(doc, 46);
+  definirSection(doc, num);
+  repererDoc(doc, { type: 'section', numero: num, texte: String(title), y: doc.y });
   const y = doc.y;
   doc.save();
   doc.roundedRect(MX, y, 22, 22, 4).fillColor(A).fillOpacity(0.12).fill();
@@ -107,10 +113,11 @@ function blocsDe(d, cle) {
   return Array.isArray(b) && b.length ? b : null;
 }
 
-function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14 } = {}) {
+function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14, repere = false } = {}) {
   const { MX } = geoDe(doc);
   const nonValide = !!(d.iaNonValidee && d.iaNonValidee[cle]);
   ensure(doc, 40);
+  if (repere) repererDoc(doc, { type: 'section', numero: null, texte: String(label), y: doc.y });
   const ly = doc.y;
   doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
   doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
@@ -640,6 +647,10 @@ function drawNotes(doc, d, num, A) {
 
 // ── Running header / footer (chrome pass over buffered pages) ─────────────────
 
+function numeroPageAffiche(index, debut, modele) {
+  return index - debut + (modele ? 1 : 0);
+}
+
 function addChrome(doc, d, A) {
   const { PW, PH, MX, MR, CW } = geoDe(doc);
   const range = doc.bufferedPageRange();
@@ -647,7 +658,7 @@ function addChrome(doc, d, A) {
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
     if (i === range.start) continue; // skip cover
-    const n = i - range.start + 1, totalNoCover = range.count - 1, pageNo = i - range.start; // cover is page 0
+    const n = i - range.start + 1, totalNoCover = range.count - 1, pageNo = numeroPageAffiche(i, range.start, false);
     doc.save();
     // header
     doc.rect(0, 0, PW, 2).fillColor(A).fillOpacity(0.5).fill().fillOpacity(1);
@@ -878,8 +889,10 @@ function blocsDeCle(d, cle) {
 function drawSectionsModele(doc, d, sections, A, num) {
   const { MX } = geoDe(doc);
   const dansModele = new Set(sections.map((s) => s.cle));
+  definirSection(doc, num);
   const etiquette = (label) => {
     ensure(doc, 40);
+    repererDoc(doc, { type: 'section', numero: null, texte: String(label), y: doc.y });
     const ly = doc.y;
     doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
     doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
@@ -891,7 +904,7 @@ function drawSectionsModele(doc, d, sections, A, num) {
     if (s.reliee) {
       const blocs = blocsDeCle(d, s.cle);
       if (blocs) {
-        blocEtiquette(doc, d, s.cle, titre, blocs, A);
+        blocEtiquette(doc, d, s.cle, titre, blocs, A, { repere: true });
         ia = true;
       } else if (s.obligatoire) {
         etiquette(titre);
@@ -910,7 +923,138 @@ function drawSectionsModele(doc, d, sections, A, num) {
   return true;
 }
 
-function renderModele(doc, d, A, contenu) {
+const CLES_REGLAGES = ['table_matieres', 'liste_figures', 'titres_numerotes'];
+const TITRE_SOMMAIRE = 'Table des matières';
+const TITRE_FIGURES = 'Liste des figures et des tableaux';
+const HAUTEUR_TITRE_SOMMAIRE = 34;
+const HAUTEURS_ENTREE = [17, 14.5, 13.5];
+const RETRAITS_ENTREE = [0, 12, 24];
+const TAILLES_ENTREE = [9.5, 9, 8.5];
+const ESPACE_ENTRE_LISTES = 10;
+
+function reglagesDe(d) {
+  const brut = d.miseEnPage && typeof d.miseEnPage === 'object' ? d.miseEnPage : {};
+  const reglages = {};
+  for (const cle of CLES_REGLAGES) reglages[cle] = brut[cle] === true;
+  return reglages;
+}
+
+function collecteur(final) {
+  const entrees = [];
+  return {
+    entrees,
+    ajouter(doc, entree) {
+      const id = `hd-${entrees.length}`;
+      entrees.push({ ...entree, id, index: indexPage(doc) });
+      if (final) doc.addNamedDestination(id, 'XYZ', geoDe(doc).MX, entree.y === undefined ? doc.y : entree.y, null);
+    },
+  };
+}
+
+function libelleEntree(e, reglages) {
+  if (e.type === 'figure') return `Figure ${e.numero} : ${e.texte}`;
+  if (e.type === 'tableau') return `Tableau ${e.numero} : ${e.texte}`;
+  const affiche = e.type === 'section' || reglages.titres_numerotes;
+  const numero = affiche && e.numero !== null && e.numero !== undefined ? `${e.numero}  ` : '';
+  return numero + e.texte;
+}
+
+function lignesSommaire(entrees, reglages) {
+  const lignes = [];
+  if (reglages.table_matieres) {
+    lignes.push({ genre: 'titre', texte: TITRE_SOMMAIRE });
+    for (const e of entrees) {
+      if (e.type === 'section') lignes.push({ genre: 'entree', e, niveau: 0 });
+      else if (e.type === 'titre' && e.niveau <= 2) lignes.push({ genre: 'entree', e, niveau: e.niveau });
+    }
+  }
+  if (reglages.liste_figures) {
+    const figures = entrees.filter((e) => e.type === 'figure' && e.texte);
+    const tableaux = entrees.filter((e) => e.type === 'tableau' && e.texte);
+    if (figures.length + tableaux.length > 0) {
+      lignes.push({ genre: 'titre', texte: TITRE_FIGURES });
+      for (const e of [...figures, ...tableaux]) lignes.push({ genre: 'entree', e, niveau: 0, simple: true });
+    }
+  }
+  return lignes;
+}
+
+function planifierSommaire(lignes, geo) {
+  const pages = [];
+  let page = null;
+  let y = 0;
+  const nouvelle = () => { page = []; pages.push(page); y = geo.TOP; };
+  for (const ligne of lignes) {
+    if (!page) nouvelle();
+    const h = ligne.genre === 'titre' ? HAUTEUR_TITRE_SOMMAIRE : HAUTEURS_ENTREE[ligne.simple ? 0 : ligne.niveau];
+    const garde = ligne.genre === 'titre' ? h + HAUTEURS_ENTREE[0] * 2 : h;
+    if (y + garde > geo.BOTTOM) nouvelle();
+    else if (ligne.genre === 'titre' && page.length > 0) y += ESPACE_ENTRE_LISTES;
+    page.push({ ligne, y });
+    y += h;
+  }
+  return pages;
+}
+
+function tronquerPour(doc, texte, largeur) {
+  if (doc.widthOfString(texte) <= largeur) return texte;
+  let fin = texte.length;
+  while (fin > 1 && doc.widthOfString(`${texte.slice(0, fin)}…`) > largeur) fin -= 1;
+  return `${texte.slice(0, fin)}…`;
+}
+
+function dessinerLigneSommaire(doc, { ligne, y }, reglages, modele, A) {
+  const { MX, CW } = geoDe(doc);
+  if (ligne.genre === 'titre') {
+    doc.fillColor(INK).font(FB).fontSize(14).text(ligne.texte, MX, y, { width: CW, lineBreak: false });
+    doc.save().moveTo(MX, y + 22).lineTo(MX + CW, y + 22).lineWidth(0.8).strokeColor(HAIR).stroke().restore();
+    return;
+  }
+  const niveau = ligne.simple ? 0 : ligne.niveau;
+  const taille = TAILLES_ENTREE[niveau];
+  const police = !ligne.simple && niveau === 0 ? FB : F;
+  const x0 = MX + RETRAITS_ENTREE[niveau];
+  const numero = String(numeroPageAffiche(ligne.e.index, 0, modele));
+  doc.font(F).fontSize(taille);
+  const largeurNumero = doc.widthOfString(numero);
+  doc.font(police).fontSize(taille);
+  const texte = tronquerPour(doc, nettoyerTexteUnicode(libelleEntree(ligne.e, reglages)), CW - RETRAITS_ENTREE[niveau] - largeurNumero - 26);
+  doc.fillColor(INK).text(texte, x0, y, { lineBreak: false });
+  const finTexte = x0 + doc.widthOfString(texte);
+  doc.font(F).fontSize(taille);
+  const debutPoints = finTexte + 5;
+  const finPoints = MX + CW - largeurNumero - 5;
+  const pas = doc.widthOfString('.') + 1.5;
+  const nombre = Math.floor((finPoints - debutPoints) / pas);
+  if (nombre > 2) doc.fillColor(FAINT).text('.'.repeat(nombre), debutPoints, y, { lineBreak: false, characterSpacing: 1.5 });
+  doc.fillColor(INK).font(F).fontSize(taille).text(numero, MX + CW - largeurNumero, y, { lineBreak: false });
+  doc.goTo(MX, y - 1, CW, HAUTEURS_ENTREE[niveau], ligne.e.id);
+  void A;
+}
+
+function remplirSommaire(doc, passe, modele, A) {
+  const geo = geoDe(doc);
+  const pages = planifierSommaire(lignesSommaire(passe.reperes.entrees, passe.reglages), geo);
+  const derniere = indexPage(doc);
+  pages.slice(0, passe.pagesSommaire).forEach((page, k) => {
+    doc.switchToPage(1 + k);
+    for (const placement of page) dessinerLigneSommaire(doc, placement, passe.reglages, modele, A);
+  });
+  doc.switchToPage(derniere);
+}
+
+function reserverSommaire(doc, passe) {
+  if (passe.mode !== 'final') return;
+  for (let k = 0; k < passe.pagesSommaire; k++) doc.addPage();
+}
+
+function finaliserStructure(doc, passe, modele, A) {
+  dessinerNotes(doc);
+  if (passe.mode === 'final' && passe.pagesSommaire > 0) remplirSommaire(doc, passe, modele, A);
+}
+
+function renderModele(doc, d, A, contenu, passe) {
+  const mesure = passe.mode === 'mesure';
   const diffusion = d.diffusion === 'finale' ? 'finale' : 'brouillon';
   const images = d.images instanceof Map ? d.images : new Map();
   const sec = d.activeSections || new Set();
@@ -921,7 +1065,10 @@ function renderModele(doc, d, A, contenu) {
 
   const geo = geometrie(contenu);
   doc.heimdallGeo = geo;
-  const ouvert = ouvrirRapport(doc, contenu, d, images, diffusion, polices);
+  let ouvert = { ignores: [] };
+  if (mesure) doc.addPage();
+  else ouvert = ouvrirRapport(doc, contenu, d, images, diffusion, polices);
+  reserverSommaire(doc, passe);
   const sections = sectionsDuModele(contenu);
   const dExec = d.blocs ? { ...d, blocs: { ...d.blocs, executive_summary: [] } } : d;
   drawExecutive(doc, sections.some((s) => s.cle === 'executive_summary') ? dExec : d, A);
@@ -942,6 +1089,8 @@ function renderModele(doc, d, A, contenu) {
   drawSources(doc, d, n, A);
   drawMentions(doc, d, n, A);
 
+  finaliserStructure(doc, passe, true, A);
+  if (mesure) return { logosIgnores: [], sectionsVides: [] };
   const ferme = fermerRapport(doc, contenu, d, { geo, diffusion, annexesDes, images, apercu: d.apercu === true, ...polices });
   const vus = new Set();
   const logosIgnores = [];
@@ -955,11 +1104,14 @@ function renderModele(doc, d, A, contenu) {
   return { logosIgnores, sectionsVides: sectionsVides({ blocs: etat }, contenu) };
 }
 
-function renderReport(doc, donnees) {
+function rendreUnePasse(doc, donnees, passe) {
   const { TOP } = geoDe(doc);
+  const mesure = passe.mode === 'mesure';
   const d = { ...donnees, budgetPages: { pages: 0, max: donnees.pagesMax || PAGES_MAX, marque: false } };
   const A = (d.accentColor && /^#([0-9a-f]{6})$/i.test(d.accentColor) && d.accentColor.toLowerCase() !== '#00d4ff') ? d.accentColor : '#6E56CF';
   const sec = d.activeSections || new Set();
+
+  configurerStructure(doc, { reglages: passe.reglages, reperes: passe.reperes, mesure });
 
   if (d.versionExport) {
     doc.info.HeimdallVersion = String(d.versionExport.numero);
@@ -969,9 +1121,10 @@ function renderReport(doc, donnees) {
   }
 
   const contenu = d.modeleContenu;
-  if (estPersonnalise(contenu)) return renderModele(doc, d, A, contenu);
+  if (estPersonnalise(contenu)) return renderModele(doc, d, A, contenu, passe);
 
-  drawCover(doc, d, A);
+  if (!mesure) drawCover(doc, d, A);
+  reserverSommaire(doc, passe);
   drawExecutive(doc, d, A);
 
   let n = 2;
@@ -999,10 +1152,35 @@ function renderReport(doc, donnees) {
   drawSources(doc, d, n, A);
   drawMentions(doc, d, n, A);
 
+  finaliserStructure(doc, passe, false, A);
+  if (mesure) return { logosIgnores: [], sectionsVides: [] };
   addChrome(doc, d, A);
   if (d.diffusion === 'brouillon') dessinerFiligrane(doc, null, geoDe(doc));
   if (d.apercu === true) dessinerMarqueApercu(doc, geoDe(doc));
   return { logosIgnores: [], sectionsVides: [] };
+}
+
+function fabriquerJetable(doc, donnees) {
+  if (typeof donnees.fabriqueDoc === 'function') return donnees.fabriqueDoc();
+  const contenu = donnees.modeleContenu;
+  if (estPersonnalise(contenu)) {
+    const geo = geometrie(contenu);
+    return new PDFDocument({ size: [geo.PW, geo.PH], margin: 0, bufferPages: true, autoFirstPage: false });
+  }
+  return new PDFDocument({ size: 'A4', margin: 0, bufferPages: true });
+}
+
+function renderReport(doc, donnees) {
+  const reglages = reglagesDe(donnees);
+  if (!reglages.table_matieres && !reglages.liste_figures) {
+    return rendreUnePasse(doc, donnees, { mode: 'direct', reglages, reperes: null });
+  }
+  const jetable = fabriquerJetable(doc, donnees);
+  const mesure = collecteur(false);
+  rendreUnePasse(jetable, donnees, { mode: 'mesure', reglages, reperes: mesure });
+  const geo = geoDe(jetable);
+  const pagesSommaire = planifierSommaire(lignesSommaire(mesure.entrees, reglages), geo).length;
+  return rendreUnePasse(doc, donnees, { mode: 'final', reglages, reperes: collecteur(true), pagesSommaire });
 }
 
 module.exports = { renderReport, buildDfiqReportData };

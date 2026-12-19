@@ -1,5 +1,5 @@
 'use strict';
-const { MX, CW, geoDe, INK, SUB, FAINT, HAIR, PANEL, F, FB, FI, FBI, FM, FMB, ensure } = require('./reportPdfTheme');
+const { MX, CW, geoDe, INK, SUB, FAINT, HAIR, PANEL, F, FB, FI, FBI, FM, FMB } = require('./reportPdfTheme');
 const crypto = require('crypto');
 const { nettoyerTexteUnicode } = require('./reportTexte');
 const { validerImage, LIMITES_CAPTURE } = require('./reportIdentite');
@@ -12,6 +12,199 @@ const RE_SHA256 = /^[0-9a-f]{64}$/;
 const images = new WeakMap();
 const usages = new WeakMap();
 const empreintesOctets = new WeakMap();
+const validations = new WeakMap();
+
+const TAILLE_NOTE = 7.5;
+const FILET_NOTE = 8;
+const LARGEUR_FILET_NOTE = 60;
+const PART_RESERVE_NOTES = 0.6;
+const PLACEHOLDER_APPEL = '000';
+const etats = new WeakMap();
+
+function indexPage(doc) {
+  return doc._pageBufferStart + doc._pageBuffer.lastIndexOf(doc.page);
+}
+
+function etatStructure(doc) {
+  let e = etats.get(doc);
+  if (!e) {
+    e = {
+      reglages: {}, reperes: null, mesure: false, section: null, titres: [0, 0, 0],
+      compteur: 0, numeros: new WeakMap(), notes: new Map(), enAttente: 0, attente: new Map(), reserveActive: false,
+    };
+    etats.set(doc, e);
+  }
+  return e;
+}
+
+function plafondNotes(doc) {
+  const g = geoDe(doc);
+  return (g.BOTTOM - g.TOP) * PART_RESERVE_NOTES;
+}
+
+function reserveDePage(doc, e, index) {
+  const entree = e.notes.get(index);
+  const places = entree ? entree.hauteur : 0;
+  const attente = index === indexPage(doc) ? e.enAttente : 0;
+  if (!places && !attente) return 0;
+  return Math.min(FILET_NOTE + places + attente, plafondNotes(doc));
+}
+
+function activerReserve(doc, e) {
+  if (e.reserveActive) return;
+  e.reserveActive = true;
+  Object.defineProperty(doc, 'heimdallReserveBas', { configurable: true, get() { return reserveDePage(doc, e, indexPage(doc)); } });
+}
+
+function ensure(doc, h) {
+  const g = geoDe(doc);
+  const reserve = doc.heimdallReserveBas || 0;
+  if (doc.y + h > g.BOTTOM - reserve) { doc.addPage(); doc.y = g.TOP; }
+}
+
+function configurerStructure(doc, { reglages, reperes, mesure }) {
+  const e = etatStructure(doc);
+  e.reglages = reglages || {};
+  e.reperes = reperes || null;
+  e.mesure = mesure === true;
+}
+
+function definirSection(doc, numero) {
+  const e = etatStructure(doc);
+  if (e.section !== numero) {
+    e.section = numero;
+    e.titres = [0, 0, 0];
+  }
+}
+
+function repererDoc(doc, entree) {
+  const e = etats.get(doc);
+  if (e && e.reperes) e.reperes.ajouter(doc, entree);
+}
+
+function prefixeTitre(doc, niveau) {
+  const e = etats.get(doc);
+  if (!e || !e.reglages.titres_numerotes) return null;
+  const rang = niveau - 1;
+  e.titres[rang] += 1;
+  for (let k = rang + 1; k < 3; k++) e.titres[k] = 0;
+  const parts = [];
+  for (let k = 0; k < rang; k++) {
+    if (!e.titres[k]) e.titres[k] = 1;
+    parts.push(e.titres[k]);
+  }
+  parts.push(e.titres[rang]);
+  return parts.join('.');
+}
+
+function notesDe(spans) {
+  return (spans || []).filter((s) => s && typeof s.note === 'string' && s.note.length > 0);
+}
+
+function policesNote(e) {
+  const p = e.polices || {};
+  return { normal: p.normal || F, gras: p.gras || FB };
+}
+
+function hauteurNote(doc, e, texte) {
+  const g = geoDe(doc);
+  doc.font(policesNote(e).normal).fontSize(TAILLE_NOTE);
+  return doc.heightOfString(`${PLACEHOLDER_APPEL}  ${texte}`, { width: g.CW }) + 2;
+}
+
+function ajusterMarges(doc) {
+  const g = geoDe(doc);
+  doc.page.margins.bottom = g.PH - g.BOTTOM + (doc.heimdallReserveBas || 0);
+}
+
+function attendreNotes(doc, spans, style) {
+  const notes = notesDe(spans);
+  if (!notes.length) return;
+  const e = etatStructure(doc);
+  e.polices = style.polices;
+  activerReserve(doc, e);
+  for (const s of notes) {
+    if (e.attente.has(s)) continue;
+    const h = hauteurNote(doc, e, propre(s.note, style));
+    e.attente.set(s, h);
+    e.enAttente += h;
+  }
+  ajusterMarges(doc);
+}
+
+function viderAttente(doc) {
+  const e = etats.get(doc);
+  if (!e || !e.attente.size) return;
+  e.attente.clear();
+  e.enAttente = 0;
+  ajusterMarges(doc);
+}
+
+function numeroNote(doc, span) {
+  const e = etatStructure(doc);
+  let n = e.numeros.get(span);
+  if (!n) {
+    e.compteur += 1;
+    n = e.compteur;
+    e.numeros.set(span, n);
+  }
+  return n;
+}
+
+function enregistrerNote(doc, span, numero, style) {
+  const e = etatStructure(doc);
+  e.polices = style.polices;
+  activerReserve(doc, e);
+  const texte = propre(span.note, style);
+  const h = hauteurNote(doc, e, texte);
+  const attendue = e.attente.get(span);
+  if (attendue !== undefined) {
+    e.enAttente = Math.max(0, e.enAttente - attendue);
+    e.attente.delete(span);
+  }
+  const plafond = plafondNotes(doc);
+  let cible = indexPage(doc);
+  for (;;) {
+    let entree = e.notes.get(cible);
+    if (!entree) {
+      entree = { liste: [], hauteur: 0, vus: new Set() };
+      e.notes.set(cible, entree);
+    }
+    if (entree.vus.has(span)) break;
+    if (entree.liste.length === 0 || FILET_NOTE + entree.hauteur + h <= plafond) {
+      entree.liste.push({ numero, texte, h });
+      entree.hauteur += h;
+      entree.vus.add(span);
+      break;
+    }
+    cible += 1;
+  }
+  ajusterMarges(doc);
+}
+
+function dessinerNotes(doc) {
+  const e = etats.get(doc);
+  if (!e || e.notes.size === 0) return;
+  const g = geoDe(doc);
+  const dernier = Math.max(...e.notes.keys());
+  while (indexPage(doc) < dernier) doc.addPage();
+  const derniere = indexPage(doc);
+  for (const [index, entree] of [...e.notes.entries()].sort((a, b) => a[0] - b[0])) {
+    doc.switchToPage(index);
+    let y = g.BOTTOM - FILET_NOTE - entree.hauteur;
+    doc.save().moveTo(g.ML, y + 2).lineTo(g.ML + LARGEUR_FILET_NOTE, y + 2).lineWidth(0.5).strokeColor(HAIR).stroke().restore();
+    y += FILET_NOTE;
+    for (const note of entree.liste) {
+      doc.save();
+      const polices = policesNote(e);
+      doc.font(polices.gras).fontSize(TAILLE_NOTE).fillColor(SUB).text(String(note.numero), g.ML, y, { width: g.CW, continued: true, lineBreak: true });
+      doc.font(polices.normal).fontSize(TAILLE_NOTE).fillColor(SUB).text(`  ${note.texte}`, { width: g.CW });
+      doc.restore();
+      y += note.h;
+    }
+  }
+  doc.switchToPage(derniere);
+}
 
 const STYLE_BLOCS = {
   polices: { normal: F, gras: FB, italique: FI, grasItalique: FBI, code: FM, codeGras: FMB },
@@ -122,8 +315,16 @@ function policeSpan(s, style, ctx) {
   return italique ? p.italique : p.normal;
 }
 
+function appelsDeNotes(doc, spans) {
+  if (!notesDe(spans).length) return spans;
+  return spans.map((s) => {
+    if (!s || typeof s.note !== 'string' || !s.note) return s;
+    return { text: String(numeroNote(doc, s)), superscript: true, appelDe: s };
+  });
+}
+
 function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
-  const liste = (spans || []).filter((s) => s && s.text !== undefined && propre(s.text, style) !== '');
+  const liste = (appelsDeNotes(doc, spans) || []).filter((s) => s && s.text !== undefined && propre(s.text, style) !== '');
   if (!liste.length) return false;
   const taille = ctx.taille || style.taille;
   const align = ALIGNEMENT_PDF[ctx.alignement];
@@ -159,6 +360,7 @@ function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
       if (i === 0) doc.text(propre(s.text, style), x, y, opts);
       else doc.text(propre(s.text, style), opts);
       etatSurlignage.courant = null;
+      if (s.appelDe) enregistrerNote(doc, s.appelDe, Number(s.text), style);
     });
   } finally {
     if (retirer) retirer();
@@ -167,7 +369,7 @@ function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
 }
 
 function texteBrut(spans, style) {
-  return (spans || []).map((s) => propre(s && s.text, style)).join('');
+  return (spans || []).map((s) => (s && typeof s.note === 'string' && s.note ? PLACEHOLDER_APPEL : propre(s && s.text, style))).join('');
 }
 
 function hauteurSpans(doc, spans, largeur, style, ctx = {}) {
@@ -228,11 +430,13 @@ function paragraphe(doc, bloc, c, style) {
   const spans = bloc.spans;
   if (!texteBrut(spans, style)) { doc.y += style.espaceBloc; return; }
   const nature = natureDe(bloc);
+  attendreNotes(doc, spans, style);
   ensure(doc, hauteurLigne(doc, style) * 2 + (nature ? hauteurLigne(doc, style, TAILLE_REPERE) + ESPACE_REPERE : 0));
   if (nature) repere(doc, nature, bloc.confiance, c, style);
   const ctx = nature === 'hypothese' ? { italique: true } : {};
   if (bloc.alignement) ctx.alignement = bloc.alignement;
   ecrireSpans(doc, spans, c.x, doc.y, c.largeur, style, ctx);
+  viderAttente(doc);
   doc.y += style.espaceBloc;
 }
 
@@ -246,7 +450,10 @@ function titre(doc, bloc, c, style) {
   if (style.polices.titres) ctx.titre = true;
   if (style.grasTitres) ctx.gras = style.grasTitres[niveau] !== false;
   if (style.couleursTitres && style.couleursTitres[niveau]) ctx.couleur = style.couleursTitres[niveau];
-  ecrireSpans(doc, bloc.spans, c.x, doc.y, c.largeur, style, ctx);
+  const prefixe = prefixeTitre(doc, niveau);
+  const spans = prefixe ? [{ text: `${prefixe} ` }, ...(bloc.spans || [])] : bloc.spans;
+  if (niveau <= 2) repererDoc(doc, { type: 'titre', niveau, numero: prefixe, texte: texteBrut(bloc.spans, style).trim(), y: doc.y });
+  ecrireSpans(doc, spans, c.x, doc.y, c.largeur, style, ctx);
   doc.y += style.espaceBloc;
 }
 
@@ -348,6 +555,7 @@ function legendeTableau(doc, bloc, c, style, etat) {
   const texte = propre(bloc.legende, style);
   if (!texte) return;
   ensure(doc, hauteurLigne(doc, style) * 3);
+  repererDoc(doc, { type: 'tableau', numero, texte: texte.trim(), y: doc.y });
   ecrireSpans(doc, [{ text: `Tableau ${numero} : `, bold: true }, { text: texte }], c.x, doc.y, c.largeur, style, { couleur: style.couleurs.secondaire });
   doc.y += ESPACE_LEGENDE;
 }
@@ -415,14 +623,20 @@ function tableau(doc, bloc, c, style, etat) {
   const hauteurEntetes = mesures.slice(0, enTetes).reduce((a, m) => a + m.h, 0);
   const repeter = enTetes > 0 && enTetes < rows.length && hauteurEntetes <= (g.BOTTOM - g.TOP) / 2;
 
+  const spansDeLigne = (m) => m.places.flatMap((place) => m.row.cells[place.i] || []);
   mesures.forEach((m, index) => {
     const avant = etat ? etat.pages : 0;
+    attendreNotes(doc, spansDeLigne(m), style);
     ensure(doc, m.h);
     if (repeter && index >= enTetes && etat && etat.pages !== avant) {
-      for (let k = 0; k < enTetes; k++) peindre(mesures[k]);
+      for (let k = 0; k < enTetes; k++) {
+        attendreNotes(doc, spansDeLigne(mesures[k]), style);
+        peindre(mesures[k]);
+      }
       ensure(doc, m.h);
     }
     peindre(m);
+    viderAttente(doc);
   });
   doc.y += style.espaceBloc;
   if (bloc.tronque) tronque(doc, c, style);
@@ -437,6 +651,15 @@ function empreinteDe(octets) {
   return e;
 }
 
+function validationImage(octets) {
+  let v = validations.get(octets);
+  if (!v) {
+    v = validerImage(octets, LIMITES_CAPTURE);
+    validations.set(octets, v);
+  }
+  return v;
+}
+
 function imagePretePourPdf(doc, bloc) {
   if (!Buffer.isBuffer(bloc.octets) || bloc.octets.length === 0) return null;
   if (empreinteDe(bloc.octets) !== bloc.sha256) return null;
@@ -446,10 +669,11 @@ function imagePretePourPdf(doc, bloc) {
     images.set(doc, cache);
   }
   if (cache.has(bloc.sha256)) return cache.get(bloc.sha256);
+  const mesure = etats.has(doc) && etats.get(doc).mesure;
   let prete = null;
   try {
-    const validation = validerImage(bloc.octets, LIMITES_CAPTURE);
-    if (validation.ok) prete = { image: doc.openImage(bloc.octets), largeur: validation.largeur, hauteur: validation.hauteur };
+    const validation = validationImage(bloc.octets);
+    if (validation.ok) prete = { image: mesure ? null : doc.openImage(bloc.octets), largeur: validation.largeur, hauteur: validation.hauteur };
   } catch {
     prete = null;
   }
@@ -499,15 +723,18 @@ function imageBlocInterne(doc, bloc, c, style, etat) {
   ensure(doc, h + reserve);
   const y = doc.y;
   const x = bloc.alignement === 'gauche' ? c.x : bloc.alignement === 'droite' ? c.x + c.largeur - w : c.x + (c.largeur - w) / 2;
-  doc.save();
-  try {
-    doc.image(prete.image, x, y, { width: w, height: h });
-  } finally {
-    doc.restore();
+  if (prete.image) {
+    doc.save();
+    try {
+      doc.image(prete.image, x, y, { width: w, height: h });
+    } finally {
+      doc.restore();
+    }
   }
   doc.y = y + h + ESPACE_LEGENDE * 2;
   if (legende) {
     ensure(doc, hauteurLigne(doc, style) * 2);
+    repererDoc(doc, { type: 'figure', numero, texte: legende.trim(), y: doc.y });
     ecrireSpans(doc, [{ text: `Figure ${numero} : `, bold: true }, { text: legende }], c.x, doc.y, c.largeur, style, { couleur: style.couleurs.secondaire });
     doc.y += ESPACE_LEGENDE;
   }
@@ -537,10 +764,11 @@ function libererImage(doc, bloc) {
 }
 
 function imageBloc(doc, bloc, c, style, etat) {
+  const mesure = etats.has(doc) && etats.get(doc).mesure;
   try {
     imageBlocInterne(doc, bloc, c, style, etat);
   } finally {
-    libererImage(doc, bloc);
+    if (!mesure) libererImage(doc, bloc);
   }
 }
 
@@ -583,7 +811,7 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
     touchees.add(doc.page);
     const g = geoDe(doc);
     doc.page.margins.top = g.TOP;
-    doc.page.margins.bottom = g.PH - g.BOTTOM;
+    doc.page.margins.bottom = g.PH - g.BOTTOM + (doc.heimdallReserveBas || 0);
   };
   const budget = style.budget || { pages: 0, max: PAGES_MAX, marque: false };
   const pagesMax = style.pagesMax || budget.max;
@@ -620,4 +848,7 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
   }
 }
 
-module.exports = { rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE, PALETTE_DEFAUT, texteSur };
+module.exports = {
+  rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE, PALETTE_DEFAUT, texteSur,
+  ensure, configurerStructure, definirSection, repererDoc, dessinerNotes, indexPage,
+};

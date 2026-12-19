@@ -44,9 +44,10 @@ function texteNoeud(noeud: any): string {
     const marque = details.filter(Boolean).join(' · ');
     return (legende ? legende + ' ' : '') + (marque ? `[image ${marque}]` : '[image]');
   }
+  if (noeud.n === 'footnote') return typeof noeud.a?.texte === 'string' ? ` [note : ${noeud.a.texte}]` : '';
   if (noeud.n === 'mention') return typeof noeud.a?.libelle === 'string' ? noeud.a.libelle : '';
   const enfants: any[] = Array.isArray(noeud.c) ? noeud.c : [];
-  const inline = enfants.every((e) => e && typeof e.t === 'string' || e?.n === 'hardBreak' || e?.n === 'mention');
+  const inline = enfants.every((e) => e && typeof e.t === 'string' || e?.n === 'hardBreak' || e?.n === 'mention' || e?.n === 'footnote');
   const sep = noeud.n === 'tableRow' ? ' | ' : inline ? '' : '\n';
   return enfants.map(texteNoeud).join(sep);
 }

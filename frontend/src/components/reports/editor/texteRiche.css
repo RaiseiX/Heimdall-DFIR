@@ -5,6 +5,26 @@
 .fl-redac-editeur .ProseMirror sup,
 .fl-redac-editeur .ProseMirror sub { font-size: 0.65em; line-height: 0; }
 
+.fl-redac-editeur .ProseMirror sup.fl-note-rapport {
+  display: inline;
+  font-size: 0.65em;
+  line-height: 0;
+  vertical-align: super;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--fl-accent);
+  text-underline-offset: 2px;
+}
+.fl-redac-editeur .ProseMirror sup.fl-note-rapport::after { content: attr(data-note-numero); }
+.fl-redac-editeur .ProseMirror sup.fl-note-rapport.ProseMirror-selectednode { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+.fl-redac-editeur .ProseMirror [data-numero-titre]::before {
+  content: attr(data-numero-titre) " ";
+  color: var(--fl-dim);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+textarea.fl-redac-note-champ { height: auto; padding: 6px 8px; resize: vertical; line-height: 1.4; }
+
 .fl-surligne { color: inherit; border-radius: 2px; }
 .fl-pastille {
   box-sizing: border-box;

@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { CLES_SECTIONS, migrerBrouillon } from './reportDraftMigration';
+import { CLES_MISE_EN_PAGE } from './reportCanonique';
 import { Bloc, FRAGMENT, blocsVersTexte, contientIa, lireBlocs } from './reportRichText';
 
 export interface BrouillonEtat {
@@ -8,6 +9,7 @@ export interface BrouillonEtat {
   iaUtilisee: boolean;
   iaNonValidee: Record<string, boolean>;
   modeleIa: string | null;
+  miseEnPage: Record<string, boolean>;
 }
 
 function premierModele(blocs: Bloc[]): string | null {
@@ -48,7 +50,9 @@ export function brouillonDepuisEtat(ydoc: Uint8Array): BrouillonEtat {
       const valeur = meta.get('ia_modele');
       if (typeof valeur === 'string' && valeur) modeleIa = valeur;
     }
-    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa };
+    const miseEnPage: Record<string, boolean> = {};
+    for (const cle of CLES_MISE_EN_PAGE) miseEnPage[cle] = meta.get(cle) === true;
+    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa, miseEnPage };
   } finally {
     doc.destroy();
   }

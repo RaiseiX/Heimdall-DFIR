@@ -7,6 +7,8 @@ import { TABLE_PAR_DEFAUT } from './commandes';
 import { CONFIANCES, NATURES, natureAvecConfiance, natureDeSelection } from '../collab/natureParagraphe';
 import { alignementDeSelection } from '../collab/alignementTexte';
 import { ACCEPT_IMAGE } from './imageEnvoi';
+import useMiseEnPage from './useMiseEnPage';
+import { noteDeSelection } from '../collab/noteBasPage';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const DELAI_TIP_MS = 400;
@@ -27,10 +29,11 @@ const STYLES = [
   { id: 'titre3', niveau: 3, cle: 'style_3' },
 ];
 
-export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEchap, barreRef }) {
+export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onEchap, barreRef }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
   const maj = usePlus();
+  const miseEnPage = useMiseEnPage(doc);
   const [courant, setCourant] = useState('style');
   const [menu, setMenu] = useState(null);
   const [tip, setTip] = useState(null);
@@ -89,7 +92,29 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
   const surligne = actif('highlight');
   const couleurSurlignage = surligne ? editor.getAttributes('highlight').couleur : null;
 
+  const peutNote = Boolean(editor && !editor.isDestroyed && (noteDeSelection(editor.state) || (typeof editor.can().insererNote === 'function' && editor.can().insererNote('x'))));
+
+  const caseMiseEnPage = (cle, libelle) => ({
+    id: cle,
+    libelle,
+    check: true,
+    coche: miseEnPage.reglages[cle],
+    onSelect: () => {
+      setMenu(null);
+      miseEnPage.definir(cle, !miseEnPage.reglages[cle]);
+      if (editor && !editor.isDestroyed) editor.view.focus();
+    },
+  });
+
   const MENUS = {
+    mise_en_page: () => ({
+      nom: k('mise_en_page'),
+      items: [
+        caseMiseEnPage('table_matieres', k('mise_en_page_table_matieres')),
+        caseMiseEnPage('liste_figures', k('mise_en_page_liste_figures')),
+        caseMiseEnPage('titres_numerotes', k('mise_en_page_titres_numerotes')),
+      ],
+    }),
     nature: () => {
       const confianceOk = etatNature.applicable && natureAvecConfiance(etatNature.nature);
       return {
@@ -316,6 +341,18 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
         >
           {k('image')}
         </button>
+        <button
+          type="button"
+          className="fl-redac-outil fl-redac-outil-mot"
+          aria-label={k('note')}
+          aria-haspopup="dialog"
+          data-note="1"
+          onClick={(e) => { if (!inactif && peutNote && onNote) onNote(e.currentTarget); }}
+          {...attrs('note', k('note_aide'))}
+          disabled={inactif || !peutNote}
+        >
+          {k('note')}
+        </button>
         <input
           ref={choixImage}
           type="file"
@@ -377,6 +414,19 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
         <Sep />
         {declencheur('inserer', (<><span>{k('inserer')}</span><ChevronDown size={12} aria-hidden="true" /></>), k('inserer_aide'), { mot: true })}
         {declencheur('nature', (<><span>{etatNature.nature ? libelleNature : k('nature_court')}</span><ChevronDown size={12} aria-hidden="true" /></>), k('nature_aide'), { mot: true, nom: `${k('nature_titre')} : ${libelleNature}` })}
+        <button
+          type="button"
+          className="fl-redac-outil fl-redac-outil-mot"
+          aria-haspopup="menu"
+          aria-expanded={menu && menu.id === 'mise_en_page' ? 'true' : 'false'}
+          data-menu="mise_en_page"
+          onClick={(e) => ouvrirMenu('mise_en_page', e.currentTarget)}
+          {...attrs('mise_en_page', k('mise_en_page_aide'))}
+          disabled={inactif || !doc}
+        >
+          <span>{k('mise_en_page')}</span>
+          <ChevronDown size={12} aria-hidden="true" />
+        </button>
         <span className="fl-redac-barre-espace" />
         {declencheur('plus', <MoreHorizontal size={16} aria-hidden="true" />, k('plus'))}
       </div>

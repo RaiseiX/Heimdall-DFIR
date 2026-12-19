@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { Pool } from 'pg';
 import { loadDraft, saveDraft } from './reportDraftStore';
 import { createDocRegistry } from './yDocRegistry';
+import { CLES_MISE_EN_PAGE } from './reportCanonique';
 import { CLES_SECTIONS, migrerBrouillon } from './reportDraftMigration';
 import { assurerVersionInitiale, dernierSeq, sauvegarderAvecJournal, EntreeJournal } from './reportHistoryStore';
 import logger from '../config/logger';
@@ -86,6 +87,7 @@ export interface Brouillon {
   iaNonValidee: Record<string, boolean>;
   modeleIa: string | null;
   modificationsExclues?: boolean;
+  miseEnPage?: Record<string, boolean>;
 }
 
 function premierModele(blocs: Bloc[]): string | null {
@@ -137,7 +139,9 @@ export async function lireBrouillon(pool: Pool, caseIdBrut: string): Promise<Bro
       const valeur = meta.get('ia_modele');
       if (typeof valeur === 'string' && valeur) modeleIa = valeur;
     }
-    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa, ...(modificationsExclues ? { modificationsExclues } : {}) };
+    const miseEnPage: Record<string, boolean> = {};
+    for (const cle of CLES_MISE_EN_PAGE) miseEnPage[cle] = meta.get(cle) === true;
+    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa, miseEnPage, ...(modificationsExclues ? { modificationsExclues } : {}) };
   } finally {
     doc.destroy();
   }

@@ -31,6 +31,15 @@ export const COMMANDES = [
       contexte.onLien(null);
     },
   },
+  {
+    id: 'note',
+    cle: 'note',
+    mots: ['footnote', 'bas de page'],
+    agir: (editor, plage, contexte) => {
+      editor.chain().focus().deleteRange(plage).run();
+      if (contexte.onNote) contexte.onNote(null);
+    },
+  },
   { id: 'constat', cle: 'repere_constat', mots: ['fact', 'finding'], agir: bloc((c) => c.definirNature('constat')) },
   { id: 'interpretation', cle: 'repere_interpretation', mots: ['interpretation'], agir: bloc((c) => c.definirNature('interpretation')) },
   { id: 'hypothese', cle: 'repere_hypothese', mots: ['hypothesis'], agir: bloc((c) => c.definirNature('hypothese')) },

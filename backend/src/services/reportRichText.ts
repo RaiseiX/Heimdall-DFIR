@@ -15,6 +15,7 @@ export type Span = {
   link?: string;
   ia?: string;
   mention?: { type: TypeMention; id: string; empreinte?: string };
+  note?: string;
 };
 
 export type Nature = 'constat' | 'interpretation' | 'hypothese';
@@ -45,6 +46,7 @@ const PROFONDEUR_MAX = 8;
 const BLOCS_MAX = 2000;
 const COLONNES_MAX = 20;
 const LEGENDE_MAX = 300;
+const NOTE_MAX = 1000;
 const LIGNES_MAX = 500;
 const CARACTERES_MAX = 20000;
 const MODELE_MAX = 64;
@@ -218,6 +220,18 @@ function attributsImage(sha256: unknown, largeur: unknown, alignement: unknown, 
   return attributs;
 }
 
+function noteLue(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length === 0 || v.length > NOTE_MAX) return null;
+  const nette = v.replace(INVISIBLES_RE, '');
+  return nette ? nette : null;
+}
+
+function noteEcrite(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const nette = v.replace(INVISIBLES_RE, '');
+  return nette && nette.length <= NOTE_MAX ? nette : null;
+}
+
 function alignementValide(v: unknown): v is Alignement {
   return typeof v === 'string' && (ALIGNEMENTS as readonly string[]).includes(v);
 }
@@ -244,8 +258,13 @@ function ecrireMention(parent: Y.XmlElement, span: Span): boolean {
   return true;
 }
 
-function ecrireSpans(parent: Y.XmlElement, spans: Span[]): void {
+function ecrireSpans(parent: Y.XmlElement, spans: Span[], avecNotes = true): void {
   for (const span of spans) {
+    if (span.note !== undefined) {
+      const texte = avecNotes ? noteEcrite(span.note) : null;
+      if (texte) ajouterElement(parent, 'footnote', { texte });
+      continue;
+    }
     if (span.mention && ecrireMention(parent, span)) continue;
     const morceaux = String(span.text ?? '').split('\n');
     morceaux.forEach((morceau, index) => {
@@ -279,7 +298,7 @@ function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
       case 'heading': {
         const attributs: Record<string, string | number> = { level: b.level };
         if (alignementValide(b.alignement)) attributs.alignement = b.alignement;
-        ecrireSpans(ajouterElement(parent, 'heading', attributs), b.spans);
+        ecrireSpans(ajouterElement(parent, 'heading', attributs), b.spans, false);
         break;
       }
       case 'pageBreak':
@@ -402,7 +421,7 @@ function marquesDe(attributs: Record<string, any> | undefined): Omit<Span, 'text
   return marques;
 }
 
-function lireSpans(noeud: Y.XmlElement, etat: Etat): Span[] {
+function lireSpans(noeud: Y.XmlElement, etat: Etat, avecNotes = true): Span[] {
   const spans: Span[] = [];
   for (const enfant of noeud.toArray()) {
     if (etat.tronque) break;
@@ -416,6 +435,12 @@ function lireSpans(noeud: Y.XmlElement, etat: Etat): Span[] {
     } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'hardBreak') {
       const saut = prendre(etat, '\n');
       if (saut) spans.push({ text: saut });
+    } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'footnote') {
+      if (!avecNotes) continue;
+      const note = noteLue(attributsDe(enfant).texte);
+      if (note === null) continue;
+      if (prendre(etat, note) !== note) break;
+      spans.push({ text: '', note });
     } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'mention') {
       const attributs = attributsDe(enfant);
       if (!mentionValide(attributs)) continue;
@@ -475,7 +500,7 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
     case 'heading': {
       const niveau = Number(attributsDe(noeud).level);
       const level = (niveau === 1 || niveau === 2 || niveau === 3 ? niveau : 1) as 1 | 2 | 3;
-      const titre: Bloc = { type: 'heading', level, spans: lireSpans(noeud, etat) };
+      const titre: Bloc = { type: 'heading', level, spans: lireSpans(noeud, etat, false) };
       const alignement = attributsDe(noeud).alignement;
       if (alignementValide(alignement)) titre.alignement = alignement;
       return titre;
@@ -588,7 +613,7 @@ export function lireBlocs(fragment: Y.XmlFragment): Bloc[] {
 }
 
 function texteSpans(spans: Span[]): string {
-  return spans.map((s) => (s.link ? `[${s.text}](${s.link})` : s.text)).join('');
+  return spans.map((s) => (s.note !== undefined ? ` [note : ${s.note}]` : s.link ? `[${s.text}](${s.link})` : s.text)).join('');
 }
 
 function prefixer(texte: string, premier: string, suite: string): string {
