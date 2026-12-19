@@ -10,6 +10,7 @@ const { caseAccessParam, canAccessCase, ELEVATED } = require('../middleware/case
 const { origineDuNarratif } = require('../services/reportNarrative');
 const { numeroterSources, resoudreSources } = require('../services/reportSources');
 const { resoudreMentionsPourPdf } = require('../services/reportMentionsPdf');
+const { resoudreImagesPourPdf, contientImages } = require('../services/reportImages');
 const { latestIntegrityChecks, integrityLabel } = require('../services/reportIntegrity');
 const notebookDocs = require('../services/notebookDocs');
 const reportDocs = require('../services/reportDocRegistry');
@@ -19,7 +20,7 @@ const Y = require('yjs');
 const { brouillonDepuisEtat } = require('../services/reportBrouillonEtat');
 const { creerVersion, hashDepuisYdoc, verrouillerVersions } = require('../services/reportHistoryStore');
 const { HASH_ALGO } = require('../services/reportCanonique');
-const { reserverVersionLourde, repondreLimite } = require('../services/reportRateLimite');
+const { reserverVersionLourde, reserverRenduImages, repondreLimite } = require('../services/reportRateLimite');
 const { reconcilierParDossier } = require('../services/reportExportOrphelins');
 const { produireNarratif, ErreurNarratif } = require('../services/reportAiDraft');
 const templatesStore = require('../services/reportTemplatesStore');
@@ -315,6 +316,21 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
   let versionExport = null;
   let exportTermine = false;
   let reservation = null;
+  let reservationImages = null;
+  const libererImages = () => {
+    if (reservationImages) {
+      reservationImages.liberer();
+      reservationImages = null;
+    }
+  };
+  res.once('close', libererImages);
+  const reserverImages = (blocs) => {
+    if (reservationImages || !contientImages(blocs)) return null;
+    const r = reserverRenduImages(req.user.id, { apercu: req.body?.apercu === true });
+    if (!r.ok) return r;
+    reservationImages = r;
+    return null;
+  };
   const libererReservation = () => {
     if (reservation) {
       reservation.liberer();
@@ -601,6 +617,12 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         if (typeof br.texte[cle] === 'string' && br.texte[cle].trim()) texteSections[cle] = br.texte[cle];
       }
       if (Object.keys(texteSections).length) aiNarrative = texteSections;
+      const saturePre = reserverImages(br.blocs);
+      if (saturePre) {
+        libererApercu();
+        libererReservation();
+        return repondreLimite(res, saturePre.retryAfter, saturePre);
+      }
       brouillonRetenu = br;
       brouillonContenu = aiNarrative !== null;
       assiste = br.iaUtilisee;
@@ -691,10 +713,20 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       blocsNarratif = blocsDepuisNarratif(aiNarrative);
     }
     const noteBlocsBrutes = brouillonRetenu ? (brouillonRetenu.blocs.analyst_note || []) : blocsDepuisNotes(analystNotes);
+    const saturePost = reserverImages({ ...blocsNarratif, analyst_note: noteBlocsBrutes });
+    if (saturePost) {
+      libererApercu();
+      libererReservation();
+      await tracerEchecExport(null, 'rendus_images_satures');
+      return repondreLimite(res, saturePost.retryAfter, saturePost);
+    }
     const numerotes = numeroterSources({ blocs: { ...blocsNarratif, analyst_note: noteBlocsBrutes } });
     const sources = await resoudreSources(pool, caseId, numerotes.sources);
     const mentionsPdf = await resoudreMentionsPourPdf(pool, caseId, numerotes.blocs);
-    const { analyst_note: noteBlocs, ...blocsNumerotes } = mentionsPdf.blocs;
+    const blocsAvecImages = await resoudreImagesPourPdf(pool, caseId, mentionsPdf.blocs, {
+      auditer: (action, details) => auditLog(req.user.id, action, 'case', caseId, details, req.ip),
+    });
+    const { analyst_note: noteBlocs, ...blocsNumerotes } = blocsAvecImages;
 
     // margin:0 — the renderer manages all layout/pagination manually. A non-zero
     // margin makes pdfkit auto-add pages whenever absolute-positioned content
@@ -768,6 +800,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       org, classification, footerText, accentColor,
       generatedBy: req.user.full_name,
     });
+    libererImages();
     if (apercu) {
       doc.on('end', async () => {
         try {

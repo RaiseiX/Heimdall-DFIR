@@ -1,6 +1,42 @@
 const LIMITE_HORAIRE = 20;
 const ATTENTE_CONCURRENCE_S = 5;
 const enVol = new Map();
+const LIMITE_APERCUS_IMAGES = 60;
+const FENETRE_APERCUS_MS = 60 * 60 * 1000;
+const RENDUS_IMAGES_MAX = 2;
+const apercusImages = new Map();
+let rendusImages = 0;
+
+function reserverRenduImages(userId, { apercu = false, maintenant = Date.now() } = {}) {
+  if (rendusImages >= RENDUS_IMAGES_MAX) {
+    return { ok: false, retryAfter: ATTENTE_CONCURRENCE_S, code: 'rendus_images_satures', message: 'Trop de rendus avec images en cours, réessayer dans quelques secondes.' };
+  }
+  if (apercu) {
+    const recents = (apercusImages.get(userId) ?? []).filter((t) => t > maintenant - FENETRE_APERCUS_MS);
+    if (recents.length >= LIMITE_APERCUS_IMAGES) {
+      apercusImages.set(userId, recents);
+      const attente = Math.ceil((recents[0] + FENETRE_APERCUS_MS - maintenant) / 1000);
+      return { ok: false, retryAfter: Math.max(1, attente), code: 'limite_horaire_apercus_images', message: `Limite atteinte : ${LIMITE_APERCUS_IMAGES} aperçus avec images par heure.` };
+    }
+    recents.push(maintenant);
+    apercusImages.set(userId, recents);
+  }
+  rendusImages += 1;
+  let libere = false;
+  return {
+    ok: true,
+    liberer() {
+      if (libere) return;
+      libere = true;
+      rendusImages = Math.max(0, rendusImages - 1);
+    },
+  };
+}
+
+function reinitialiserRendusImages() {
+  apercusImages.clear();
+  rendusImages = 0;
+}
 
 async function reserverVersionLourde(db, userId) {
   const { rows } = await db.query(
@@ -43,13 +79,15 @@ async function reserverVersionLourde(db, userId) {
   };
 }
 
-function repondreLimite(res, retryAfter) {
+function repondreLimite(res, retryAfter, refus) {
   res.set('Retry-After', String(retryAfter));
   return res.status(429).json({
-    error: 'Limite atteinte : 20 exports ou restaurations par heure.',
-    code: 'limite_horaire',
+    error: (refus && refus.message) || 'Limite atteinte : 20 exports ou restaurations par heure.',
+    code: (refus && refus.code) || 'limite_horaire',
     retry_after: retryAfter,
   });
 }
 
-module.exports = { LIMITE_HORAIRE, reserverVersionLourde, repondreLimite };
+module.exports = {
+  LIMITE_HORAIRE, LIMITE_APERCUS_IMAGES, RENDUS_IMAGES_MAX, reserverVersionLourde, reserverRenduImages, reinitialiserRendusImages, repondreLimite,
+};

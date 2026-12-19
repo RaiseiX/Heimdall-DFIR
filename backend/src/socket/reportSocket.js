@@ -15,6 +15,7 @@ const { teinte } = require('./reportPresence');
 const { lierClient, lireLiaisons, dernierSeq } = require('../services/reportHistoryStore');
 const mentionsResolution = require('../services/reportMentionsResolution');
 const { lectureSeule } = require('../services/reportMentionsRecherche');
+const reportImages = require('../services/reportImages');
 const { appendAuditRow } = require('../services/auditChain');
 
 const PROTOCOLE_RAPPORT = 3;
@@ -33,6 +34,7 @@ const LIAISONS_NON_CONFIRMEES_MAX = 2;
 const LIAISONS_NON_CONFIRMEES_MAX_UTILISATEUR = 20;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const MENTIONS_AUDIT_MAX = 20;
+const IMAGES_AUDIT_MAX = 20;
 const DELAI_APPARTENANCE = '3s';
 
 const normaliser = (id) => (typeof id === 'string' ? id.toLowerCase() : id);
@@ -177,6 +179,8 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   const abonnements = new Set();
   const nonConfirmees = new Set();
   let dernierAuditMention = null;
+  let dernierAuditImage = null;
+  let refusImagesSupprimes = 0;
   let refusSupprimes = 0;
   let fenetre = { debut: 0, compte: 0 };
   const seau = { instant: Date.now(), jetons: UPDATES_MAX_PAR_SECONDE, octets: OCTETS_MAX_PAR_SECONDE };
@@ -417,6 +421,46 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
             }
           } else {
             refusSupprimes += 1;
+          }
+          if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+          socket.emit('report:error', { caseId, code: 'update_refusee' });
+          return;
+        }
+      }
+      if (verdict.images && verdict.images.length > 0) {
+        let presentes;
+        try {
+          presentes = await lectureSeule(pool, DELAI_APPARTENANCE, (client) => reportImages.imagesDuDossier(client, caseId, verdict.images));
+        } catch (errImages) {
+          if (logger) logger.warn('[report] image check failed', { caseId, err: errImages?.message });
+          if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) {
+            socket.emit('report:error', { caseId, code: 'update_refusee' });
+          }
+          return;
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+        if (!verdict.images.every((sha) => presentes.has(sha))) {
+          if (logger) logger.warn('[report] image reference refused', { caseId, userId: user.id });
+          const maintenant = Date.now();
+          if (dernierAuditImage === null || maintenant - dernierAuditImage >= intervalleAuditMentionsMs) {
+            const details = { case_id: caseId, images: verdict.images.slice(0, IMAGES_AUDIT_MAX).map((sha) => sha.slice(0, 16)) };
+            if (refusImagesSupprimes > 0) details.refus_supprimes = refusImagesSupprimes;
+            dernierAuditImage = maintenant;
+            refusImagesSupprimes = 0;
+            try {
+              await appendAuditRow(pool, {
+                userId: user?.id ?? null,
+                action: 'report_image_ref_refusee',
+                entityType: 'report',
+                entityId: caseId,
+                details,
+                ipAddress: null,
+              });
+            } catch (errAudit) {
+              if (logger) logger.warn('[report] image refusal audit failed', { caseId, err: errAudit?.message });
+            }
+          } else {
+            refusImagesSupprimes += 1;
           }
           if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
           socket.emit('report:error', { caseId, code: 'update_refusee' });

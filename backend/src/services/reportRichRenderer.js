@@ -1,8 +1,17 @@
 'use strict';
 const { MX, CW, geoDe, INK, SUB, FAINT, HAIR, PANEL, F, FB, FI, FBI, FM, FMB, ensure } = require('./reportPdfTheme');
+const crypto = require('crypto');
 const { nettoyerTexteUnicode } = require('./reportTexte');
+const { validerImage, LIMITES_CAPTURE } = require('./reportIdentite');
 
 const PAGES_MAX = 200;
+const IMAGES_DESSINEES_MAX = 100;
+const HAUTEUR_CADRE_IMAGE = 56;
+const TAILLE_MENTION_IMAGE = 7;
+const RE_SHA256 = /^[0-9a-f]{64}$/;
+const images = new WeakMap();
+const usages = new WeakMap();
+const empreintesOctets = new WeakMap();
 
 const STYLE_BLOCS = {
   polices: { normal: F, gras: FB, italique: FI, grasItalique: FBI, code: FM, codeGras: FMB },
@@ -304,33 +313,235 @@ function code(doc, bloc, c, style) {
   doc.y += m / 2 + style.espaceBloc;
 }
 
-function tableau(doc, bloc, c, style) {
+const PX_VERS_PT = 0.75;
+const COLONNES_TABLEAU_MAX = 20;
+const ESPACE_LEGENDE = 3;
+
+function fondCellule(indice, style) {
+  if (!Number.isInteger(indice)) return null;
+  return couleurSurlignage({ highlight: indice }, style);
+}
+
+function largeursColonnes(rows, n, total, largeurs) {
+  const connus = [];
+  for (let i = 0; i < n; i++) {
+    const px = Array.isArray(largeurs) ? largeurs[i] : 0;
+    connus.push(Number.isFinite(px) && px > 0 ? px * PX_VERS_PT : 0);
+  }
+  const positifs = connus.filter((x) => x > 0);
+  if (!positifs.length) return Array.from({ length: n }, () => total / n);
+  const moyenne = positifs.reduce((a, x) => a + x, 0) / positifs.length;
+  const brutes = connus.map((x) => (x > 0 ? x : moyenne));
+  const somme = brutes.reduce((a, x) => a + x, 0);
+  const echelle = somme > total ? total / somme : 1;
+  return brutes.map((x) => x * echelle);
+}
+
+function porteeDe(row, i, n) {
+  const p = Array.isArray(row.portees) ? row.portees[i] : 1;
+  return Number.isInteger(p) && p > 1 ? Math.min(p, n) : 1;
+}
+
+function legendeTableau(doc, bloc, c, style, etat) {
+  const budget = etat && etat.budget;
+  const numero = budget ? (budget.tableaux = (budget.tableaux || 0) + 1) : 1;
+  const texte = propre(bloc.legende, style);
+  if (!texte) return;
+  ensure(doc, hauteurLigne(doc, style) * 3);
+  ecrireSpans(doc, [{ text: `Tableau ${numero} : `, bold: true }, { text: texte }], c.x, doc.y, c.largeur, style, { couleur: style.couleurs.secondaire });
+  doc.y += ESPACE_LEGENDE;
+}
+
+function tableau(doc, bloc, c, style, etat) {
   const rows = bloc.rows || [];
-  const n = rows.reduce((mx, r) => Math.max(mx, (r.cells || []).length), 0);
+  const n = Math.min(COLONNES_TABLEAU_MAX, rows.reduce((mx, r) => {
+    const cells = r.cells || [];
+    let somme = 0;
+    for (let i = 0; i < cells.length; i++) somme += porteeDe(r, i, COLONNES_TABLEAU_MAX);
+    return Math.max(mx, somme);
+  }, 0));
   if (!n) {
     if (bloc.tronque) tronque(doc, c, style);
     return;
   }
-  const w = c.largeur / n;
+  if (typeof bloc.legende === 'string' && bloc.legende) legendeTableau(doc, bloc, c, style, etat);
   const p = style.margeCellule;
-  for (const row of rows) {
+  const largeurs = largeursColonnes(rows, n, c.largeur, bloc.largeurs);
+  const decalages = [0];
+  largeurs.forEach((w, i) => decalages.push(decalages[i] + w));
+  const totale = decalages[n];
+
+  const geometrie = (row) => {
+    const cells = row.cells || [];
+    const places = [];
+    let col = 0;
+    for (let i = 0; i < cells.length && col < n; i++) {
+      const portee = Math.min(porteeDe(row, i, n), n - col);
+      places.push({ i, x: decalages[col], w: decalages[col + portee] - decalages[col] });
+      col += portee;
+    }
+    return places;
+  };
+
+  const dessiner = (row) => {
     const ctx = row.header ? { gras: true } : {};
+    const places = geometrie(row);
     let h = 0;
-    for (let i = 0; i < n; i++) {
-      h = Math.max(h, hauteurSpans(doc, (row.cells || [])[i], w - p * 2, style, ctx));
+    for (const place of places) {
+      h = Math.max(h, hauteurSpans(doc, row.cells[place.i], place.w - p * 2, style, ctx));
     }
     h = Math.max(h, hauteurLigne(doc, style)) + p * 2;
-    ensure(doc, h);
+    return { row, ctx, places, h };
+  };
+
+  const peindre = ({ row, ctx, places, h }) => {
     const y = doc.y;
-    if (row.header) doc.save().rect(c.x, y, c.largeur, h).fillColor(style.couleurs.fond).fill().restore();
-    for (let i = 0; i < n; i++) {
-      ecrireSpans(doc, (row.cells || [])[i], c.x + i * w + p, y + p, w - p * 2, style, ctx);
+    if (row.header) doc.save().rect(c.x, y, totale, h).fillColor(style.couleurs.fond).fill().restore();
+    const fonds = Array.isArray(row.fonds) ? row.fonds : [];
+    for (const place of places) {
+      const fond = fondCellule(fonds[place.i], style);
+      if (fond) doc.save().fillColor(fond.couleur).rect(c.x + place.x, y, place.w, h).fill().restore();
+      const cellCtx = fond ? { ...ctx, couleur: fond.texte } : ctx;
+      ecrireSpans(doc, row.cells[place.i], c.x + place.x + p, y + p, place.w - p * 2, style, cellCtx);
     }
-    doc.save().moveTo(c.x, y + h).lineTo(c.x + c.largeur, y + h).lineWidth(0.5).strokeColor(style.couleurs.filet).stroke().restore();
+    doc.save().moveTo(c.x, y + h).lineTo(c.x + totale, y + h).lineWidth(0.5).strokeColor(style.couleurs.filet).stroke().restore();
     doc.y = y + h;
-  }
+  };
+
+  let enTetes = 0;
+  while (enTetes < rows.length && rows[enTetes].header) enTetes++;
+  const mesures = rows.map(dessiner);
+  const g = geoDe(doc);
+  const hauteurEntetes = mesures.slice(0, enTetes).reduce((a, m) => a + m.h, 0);
+  const repeter = enTetes > 0 && enTetes < rows.length && hauteurEntetes <= (g.BOTTOM - g.TOP) / 2;
+
+  mesures.forEach((m, index) => {
+    const avant = etat ? etat.pages : 0;
+    ensure(doc, m.h);
+    if (repeter && index >= enTetes && etat && etat.pages !== avant) {
+      for (let k = 0; k < enTetes; k++) peindre(mesures[k]);
+      ensure(doc, m.h);
+    }
+    peindre(m);
+  });
   doc.y += style.espaceBloc;
   if (bloc.tronque) tronque(doc, c, style);
+}
+
+function empreinteDe(octets) {
+  let e = empreintesOctets.get(octets);
+  if (!e) {
+    e = crypto.createHash('sha256').update(octets).digest('hex');
+    empreintesOctets.set(octets, e);
+  }
+  return e;
+}
+
+function imagePretePourPdf(doc, bloc) {
+  if (!Buffer.isBuffer(bloc.octets) || bloc.octets.length === 0) return null;
+  if (empreinteDe(bloc.octets) !== bloc.sha256) return null;
+  let cache = images.get(doc);
+  if (!cache) {
+    cache = new Map();
+    images.set(doc, cache);
+  }
+  if (cache.has(bloc.sha256)) return cache.get(bloc.sha256);
+  let prete = null;
+  try {
+    const validation = validerImage(bloc.octets, LIMITES_CAPTURE);
+    if (validation.ok) prete = { image: doc.openImage(bloc.octets), largeur: validation.largeur, hauteur: validation.hauteur };
+  } catch {
+    prete = null;
+  }
+  cache.set(bloc.sha256, prete);
+  return prete;
+}
+
+function empreinteCourte(bloc) {
+  return typeof bloc.sha256 === 'string' && RE_SHA256.test(bloc.sha256) ? bloc.sha256.slice(0, 16) : '';
+}
+
+function cadreImage(doc, bloc, c, style, message) {
+  const court = empreinteCourte(bloc);
+  ensure(doc, HAUTEUR_CADRE_IMAGE + style.espaceBloc);
+  const y = doc.y;
+  doc.save().lineWidth(0.75).strokeColor(style.couleurs.secondaire).dash(3, { space: 3 }).rect(c.x, y, c.largeur, HAUTEUR_CADRE_IMAGE).stroke().undash().restore();
+  ecrireSpans(doc, [{ text: message, italic: true }], c.x + 8, y + 16, c.largeur - 16, style, { couleur: style.couleurs.secondaire });
+  if (court) ecrireSpans(doc, [{ text: `SHA-256 ${court}`, code: true }], c.x + 8, y + 34, c.largeur - 16, style, { couleur: style.couleurs.secondaire, taille: TAILLE_MENTION_IMAGE });
+  doc.y = y + HAUTEUR_CADRE_IMAGE + style.espaceBloc;
+}
+
+function imageBlocInterne(doc, bloc, c, style, etat) {
+  const budget = (etat && etat.budget) || {};
+  const legende = typeof bloc.legende === 'string' ? propre(bloc.legende, style) : '';
+  if (legende) budget.figures = (budget.figures || 0) + 1;
+  const numero = budget.figures;
+  if (bloc.etat === 'limite' || (budget.imagesDessinees || 0) >= IMAGES_DESSINEES_MAX) {
+    cadreImage(doc, bloc, c, style, '[Image non dessinée : limite atteinte]');
+    return;
+  }
+  const prete = imagePretePourPdf(doc, bloc);
+  if (!prete) {
+    cadreImage(doc, bloc, c, style, '[Image indisponible]');
+    return;
+  }
+  budget.imagesDessinees = (budget.imagesDessinees || 0) + 1;
+  const pct = Number.isInteger(bloc.largeur) && bloc.largeur >= 10 && bloc.largeur <= 100 ? bloc.largeur : 100;
+  const g = geoDe(doc);
+  const reserve = hauteurLigne(doc, style) * 2 + hauteurLigne(doc, style, TAILLE_MENTION_IMAGE) + style.espaceBloc * 2;
+  const hauteurMax = Math.max(40, g.BOTTOM - g.TOP - reserve);
+  let w = c.largeur * pct / 100;
+  let h = w * prete.hauteur / prete.largeur;
+  if (h > hauteurMax) {
+    w = w * hauteurMax / h;
+    h = hauteurMax;
+  }
+  ensure(doc, h + reserve);
+  const y = doc.y;
+  const x = bloc.alignement === 'gauche' ? c.x : bloc.alignement === 'droite' ? c.x + c.largeur - w : c.x + (c.largeur - w) / 2;
+  doc.save();
+  try {
+    doc.image(prete.image, x, y, { width: w, height: h });
+  } finally {
+    doc.restore();
+  }
+  doc.y = y + h + ESPACE_LEGENDE * 2;
+  if (legende) {
+    ensure(doc, hauteurLigne(doc, style) * 2);
+    ecrireSpans(doc, [{ text: `Figure ${numero} : `, bold: true }, { text: legende }], c.x, doc.y, c.largeur, style, { couleur: style.couleurs.secondaire });
+    doc.y += ESPACE_LEGENDE;
+  }
+  ecrireSpans(doc, [{ text: `Illustration fournie par l'analyste, pas une pièce à conviction · SHA-256 ${empreinteCourte(bloc)}` }], c.x, doc.y, c.largeur, style, { couleur: style.couleurs.citation, taille: TAILLE_MENTION_IMAGE });
+  doc.y += style.espaceBloc;
+}
+
+function libererImage(doc, bloc) {
+  if (!Number.isInteger(bloc.usages) || bloc.usages < 1 || typeof bloc.sha256 !== 'string') return;
+  let suivi = usages.get(doc);
+  if (!suivi) {
+    suivi = new Map();
+    usages.set(doc, suivi);
+  }
+  let rec = suivi.get(bloc.sha256);
+  if (!rec) {
+    rec = { vus: 0, blocs: [] };
+    suivi.set(bloc.sha256, rec);
+  }
+  rec.vus += 1;
+  rec.blocs.push(bloc);
+  if (rec.vus < bloc.usages) return;
+  for (const b of rec.blocs) delete b.octets;
+  suivi.delete(bloc.sha256);
+  const cache = images.get(doc);
+  if (cache) cache.delete(bloc.sha256);
+}
+
+function imageBloc(doc, bloc, c, style, etat) {
+  try {
+    imageBlocInterne(doc, bloc, c, style, etat);
+  } finally {
+    libererImage(doc, bloc);
+  }
 }
 
 function sautDePage(doc) {
@@ -354,9 +565,10 @@ function blocsDans(doc, blocs, c, style, etat) {
       case 'taskList': liste(doc, bloc, c, style, etat); break;
       case 'blockquote': citation(doc, bloc, c, style, etat); break;
       case 'codeBlock': code(doc, bloc, c, style); break;
-      case 'table': tableau(doc, bloc, c, style); break;
+      case 'table': tableau(doc, bloc, c, style, etat); break;
       case 'tronque': tronque(doc, c, style); break;
       case 'pageBreak': sautDePage(doc); break;
+      case 'image': imageBloc(doc, bloc, c, style, etat); break;
       default: break;
     }
   }
@@ -375,7 +587,7 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
   };
   const budget = style.budget || { pages: 0, max: PAGES_MAX, marque: false };
   const pagesMax = style.pagesMax || budget.max;
-  const etat = { pages: 0 };
+  const etat = { pages: 0, budget };
   const c = { x: style.x, largeur: style.largeur };
   const marquer = () => {
     if (budget.marque) return;

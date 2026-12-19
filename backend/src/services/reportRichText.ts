@@ -27,20 +27,24 @@ export type Alignement = 'centre' | 'droite' | 'justifie';
 export const ALIGNEMENTS: readonly Alignement[] = ['centre', 'droite', 'justifie'];
 export const COULEURS_PALETTE = 12;
 
+export interface LigneTableau { header: boolean; cells: Span[][]; fonds?: (number | null)[]; portees?: number[] }
+
 export type Bloc =
   | { type: 'paragraph'; spans: Span[]; nature?: Nature; confiance?: Confiance; alignement?: Alignement }
   | { type: 'heading'; level: 1 | 2 | 3; spans: Span[]; alignement?: Alignement }
   | { type: 'pageBreak' }
+  | { type: 'image'; sha256: string; largeur?: number | null; alignement?: 'gauche' | 'droite' | null; legende?: string | null }
   | { type: 'bulletList' | 'orderedList'; items: Bloc[][] }
   | { type: 'taskList'; items: { checked: boolean; blocs: Bloc[] }[] }
   | { type: 'blockquote'; blocs: Bloc[] }
   | { type: 'codeBlock'; text: string }
-  | { type: 'table'; rows: { header: boolean; cells: Span[][] }[]; tronque?: true }
+  | { type: 'table'; rows: LigneTableau[]; largeurs?: number[]; legende?: string; tronque?: true }
   | { type: 'tronque' };
 
 const PROFONDEUR_MAX = 8;
 const BLOCS_MAX = 2000;
-const COLONNES_MAX = 8;
+const COLONNES_MAX = 20;
+const LEGENDE_MAX = 300;
 const LIGNES_MAX = 500;
 const CARACTERES_MAX = 20000;
 const MODELE_MAX = 64;
@@ -185,7 +189,7 @@ export function texteVersBlocs(texte: string): Bloc[] {
 
 type Parent = Y.XmlFragment | Y.XmlElement;
 
-function ajouterElement(parent: Parent, nom: string, attributs?: Record<string, string | number | boolean>): Y.XmlElement {
+function ajouterElement(parent: Parent, nom: string, attributs?: Record<string, unknown>): Y.XmlElement {
   const el = new Y.XmlElement(nom);
   parent.insert(parent.length, [el]);
   if (attributs) for (const [k, v] of Object.entries(attributs)) (el as Y.XmlElement<any>).setAttribute(k, v);
@@ -194,6 +198,24 @@ function ajouterElement(parent: Parent, nom: string, attributs?: Record<string, 
 
 function couleurValide(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < COULEURS_PALETTE;
+}
+
+function legendeValide(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const nette = v.replace(INVISIBLES_RE, '').trim().slice(0, LEGENDE_MAX);
+  return nette ? nette : null;
+}
+
+const SHA256_IMAGE_RE = /^[0-9a-f]{64}$/;
+
+function attributsImage(sha256: unknown, largeur: unknown, alignement: unknown, legende: unknown): Record<string, string | number> | null {
+  if (typeof sha256 !== 'string' || !SHA256_IMAGE_RE.test(sha256)) return null;
+  const attributs: Record<string, string | number> = { sha256 };
+  if (typeof largeur === 'number' && Number.isInteger(largeur) && largeur >= 10 && largeur <= 100) attributs.largeur = largeur;
+  if (alignement === 'gauche' || alignement === 'droite') attributs.alignement = alignement;
+  const nette = legendeValide(legende);
+  if (nette) attributs.legende = nette;
+  return attributs;
 }
 
 function alignementValide(v: unknown): v is Alignement {
@@ -263,6 +285,12 @@ function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
       case 'pageBreak':
         ajouterElement(parent, 'pageBreak');
         break;
+      case 'image': {
+        if (!(parent instanceof Y.XmlFragment)) break;
+        const attributs = attributsImage(b.sha256, b.largeur, b.alignement, b.legende);
+        if (attributs) ajouterElement(parent, 'image', attributs);
+        break;
+      }
       case 'bulletList':
       case 'orderedList':
         ecrireListe(ajouterElement(parent, b.type), b.items, 'listItem');
@@ -288,13 +316,26 @@ function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
         break;
       }
       case 'table': {
-        const table = ajouterElement(parent, 'table');
+        const legende = legendeValide(b.legende);
+        const table = ajouterElement(parent, 'table', legende ? { legende } : undefined);
+        const largeurs = Array.isArray(b.largeurs) ? b.largeurs : [];
         for (const row of b.rows) {
           const tr = ajouterElement(table, 'tableRow');
-          for (const cell of row.cells) {
-            const td = ajouterElement(tr, row.header ? 'tableHeader' : 'tableCell');
+          let colonne = 0;
+          row.cells.forEach((cell, i) => {
+            const attrs: Record<string, unknown> = {};
+            const portee = Array.isArray(row.portees) && Number.isInteger(row.portees[i]) && row.portees[i] > 1 ? Math.min(row.portees[i], COLONNES_MAX) : 1;
+            if (portee > 1) attrs.colspan = portee;
+            const fond = Array.isArray(row.fonds) ? row.fonds[i] : null;
+            if (couleurValide(fond)) attrs.fond = fond;
+            const largeursCellule = largeurs.slice(colonne, colonne + portee);
+            if (largeursCellule.length === portee && largeursCellule.some((x) => Number.isInteger(x) && x > 0)) {
+              attrs.colwidth = largeursCellule.map((x) => (Number.isInteger(x) && x > 0 && x <= 10000 ? x : 0));
+            }
+            colonne += portee;
+            const td = ajouterElement(tr, row.header ? 'tableHeader' : 'tableCell', attrs);
             ecrireSpans(ajouterElement(td, 'paragraph'), cell);
-          }
+          });
         }
         break;
       }
@@ -441,6 +482,12 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
     }
     case 'pageBreak':
       return profondeur === 1 ? { type: 'pageBreak' } : null;
+    case 'image': {
+      if (profondeur !== 1) return null;
+      const a = attributsDe(noeud);
+      const attributs = attributsImage(a.sha256, a.largeur, a.alignement, a.legende);
+      return attributs ? { type: 'image', ...attributs } as Bloc : null;
+    }
     case 'bulletList':
     case 'orderedList': {
       const items: Bloc[][] = [];
@@ -470,7 +517,8 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
     case 'codeBlock':
       return { type: 'codeBlock', text: prendre(etat, texteBrut(noeud)) };
     case 'table': {
-      const rows: { header: boolean; cells: Span[][] }[] = [];
+      const rows: LigneTableau[] = [];
+      const largeurs: number[] = [];
       let lignesTronquees = false;
       for (const tr of noeud.toArray()) {
         if (etat.tronque) break;
@@ -481,11 +529,25 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
         }
         if (!compter(etat)) break;
         const cells: Span[][] = [];
+        const fonds: (number | null)[] = [];
+        const portees: number[] = [];
         let header = false;
+        let colonne = 0;
         for (const td of tr.toArray()) {
           if (etat.tronque || cells.length >= COLONNES_MAX) break;
           if (!(td instanceof Y.XmlElement) || (td.nodeName !== 'tableCell' && td.nodeName !== 'tableHeader')) continue;
           if (td.nodeName === 'tableHeader') header = true;
+          const attributs = attributsDe(td);
+          const portee = Number.isInteger(attributs.colspan) && (attributs.colspan as number) > 1 ? Math.min(attributs.colspan as number, COLONNES_MAX) : 1;
+          fonds.push(couleurValide(attributs.fond) ? attributs.fond : null);
+          portees.push(portee);
+          if (Array.isArray(attributs.colwidth)) {
+            attributs.colwidth.slice(0, portee).forEach((x: unknown, k: number) => {
+              const col = colonne + k;
+              if (col < COLONNES_MAX && Number.isInteger(x) && (x as number) > 0 && (x as number) <= 10000 && !largeurs[col]) largeurs[col] = x as number;
+            });
+          }
+          colonne += portee;
           const spans: Span[] = [];
           for (const p of td.toArray()) {
             if (!(p instanceof Y.XmlElement) || p.nodeName !== 'paragraph') continue;
@@ -497,9 +559,21 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
           }
           cells.push(spans);
         }
-        rows.push({ header, cells });
+        const ligne: LigneTableau = { header, cells };
+        if (fonds.some((f) => f !== null)) ligne.fonds = fonds;
+        if (portees.some((x) => x > 1)) ligne.portees = portees;
+        rows.push(ligne);
       }
-      return lignesTronquees ? { type: 'table', rows, tronque: true } : { type: 'table', rows };
+      const table: Bloc = { type: 'table', rows };
+      if (largeurs.some((x) => x > 0)) {
+        const complet: number[] = [];
+        for (let i = 0; i < largeurs.length; i += 1) complet.push(largeurs[i] || 0);
+        table.largeurs = complet;
+      }
+      const legende = legendeValide(attributsDe(noeud).legende);
+      if (legende) table.legende = legende;
+      if (lignesTronquees) table.tronque = true;
+      return table;
     }
     default:
       return null;
@@ -550,7 +624,12 @@ function texteBloc(b: Bloc): string {
     case 'codeBlock':
       return '```\n' + b.text + '\n```';
     case 'table':
-      return b.rows.map((r) => '| ' + r.cells.map((c) => texteSpans(c).replace(/\n/g, ' ')).join(' | ') + ' |').concat(b.tronque ? ['[texte tronqué]'] : []).join('\n');
+      return (b.legende ? [b.legende] : [])
+        .concat(b.rows.map((r) => '| ' + r.cells.map((c) => texteSpans(c).replace(/\n/g, ' ')).join(' | ') + ' |'))
+        .concat(b.tronque ? ['[texte tronqué]'] : [])
+        .join('\n');
+    case 'image':
+      return b.legende ?? '';
     case 'tronque':
       return '[texte tronqué]';
     default:
@@ -559,7 +638,7 @@ function texteBloc(b: Bloc): string {
 }
 
 export function blocsVersTexte(blocs: Bloc[]): string {
-  return blocs.filter((b) => b.type !== 'pageBreak').map(texteBloc).join('\n\n');
+  return blocs.filter((b) => b.type !== 'pageBreak' && !(b.type === 'image' && !b.legende)).map(texteBloc).join('\n\n');
 }
 
 function spansContiennentIa(spans: Span[]): boolean {

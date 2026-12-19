@@ -34,6 +34,16 @@ function texteNoeud(noeud: any): string {
   if (typeof noeud.t === 'string') return noeud.t;
   if (noeud.n === 'hardBreak') return '\n';
   if (noeud.n === 'pageBreak') return '[saut de page]';
+  if (noeud.n === 'image') {
+    const a = noeud.a && typeof noeud.a === 'object' ? noeud.a : {};
+    const legende = typeof a.legende === 'string' ? a.legende : '';
+    const sha = typeof a.sha256 === 'string' && /^[0-9a-f]{64}$/.test(a.sha256) ? a.sha256.slice(0, 16) : '';
+    const details = [sha];
+    if (Number.isInteger(a.largeur) && a.largeur >= 10 && a.largeur < 100) details.push(`${a.largeur} %`);
+    if (a.alignement === 'gauche' || a.alignement === 'droite') details.push(a.alignement);
+    const marque = details.filter(Boolean).join(' · ');
+    return (legende ? legende + ' ' : '') + (marque ? `[image ${marque}]` : '[image]');
+  }
   if (noeud.n === 'mention') return typeof noeud.a?.libelle === 'string' ? noeud.a.libelle : '';
   const enfants: any[] = Array.isArray(noeud.c) ? noeud.c : [];
   const inline = enfants.every((e) => e && typeof e.t === 'string' || e?.n === 'hardBreak' || e?.n === 'mention');
@@ -64,6 +74,8 @@ export function unitesDeSection(noeuds: any[]): Unite[] {
     if (noeud && LISTES.has(noeud.n)) {
       for (const item of Array.isArray(noeud.c) ? noeud.c : []) sortie.push(unite(item));
     } else if (noeud && noeud.n === 'table') {
+      const legende = noeud.a && typeof noeud.a.legende === 'string' ? noeud.a.legende : '';
+      if (legende) sortie.push({ type: 'tableLegende', texte: legende, cle: JSON.stringify({ legende }) });
       for (const ligne of Array.isArray(noeud.c) ? noeud.c : []) sortie.push(unite(ligne));
     } else {
       sortie.push(unite(noeud));
