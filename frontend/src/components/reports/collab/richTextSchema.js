@@ -13,6 +13,8 @@ import { Mention } from './mentionRapport.js';
 import { AlignementTexte } from './alignementTexte.js';
 import { Exposant, Indice, Surlignage } from './marquesTexte.js';
 import { SautPage } from './sautPage.js';
+import { TableauxRapport, compterTableaux } from './tableauxRapport.js';
+import { ImageRapport, compterFigures } from './imageRapport.js';
 
 export const FRAGMENT = (cle) => 'riche:' + cle;
 
@@ -30,7 +32,7 @@ function adapter(ext) {
     return ext.extend({ addKeyboardShortcuts: () => ({}) }).configure(ext.options);
   }
   if (ext.name === 'doc') {
-    return ext.extend({ content: '(block|pageBreak)+' }).configure(ext.options);
+    return ext.extend({ content: '(block|pageBreak|image)+' }).configure(ext.options);
   }
   if (ext.name === 'codeBlock') {
     return ext.extend({
@@ -65,7 +67,7 @@ const StarterKitRapport = StarterKit.extend({
   },
 });
 
-export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, caseId } = {}) {
+export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, libelleTableau, libelleFigure, vueImage, caseId, decalageFigures, decalageTableaux } = {}) {
   const extensions = [
     StarterKitRapport.configure({
       undoRedo: false,
@@ -85,7 +87,9 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     Indice,
     Surlignage,
     SautPage.configure({ libelle: libelleSautPage || '' }),
-    Table,
+    Table.configure({ resizable: true, cellMinWidth: 40 }),
+    TableauxRapport.configure({ libelle: libelleTableau || '', decalage: decalageTableaux || null }),
+    ImageRapport.configure({ caseId: caseId || null, libelle: libelleFigure || '', vue: vueImage || null, decalage: decalageFigures || null }),
     TableRow,
     TableHeader,
     TableCell,
@@ -102,6 +106,20 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     }
   }
   return extensions;
+}
+
+export function decalagesSections(doc, cles) {
+  const decalages = {};
+  let figures = 0;
+  let tableaux = 0;
+  (cles || []).forEach((cle) => {
+    decalages[cle] = { figures, tableaux };
+    if (!doc) return;
+    const fragment = doc.getXmlFragment(FRAGMENT(cle));
+    figures += compterFigures(fragment);
+    tableaux += compterTableaux(fragment);
+  });
+  return decalages;
 }
 
 export function schemaRapport() {

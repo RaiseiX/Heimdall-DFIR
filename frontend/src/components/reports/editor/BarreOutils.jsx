@@ -6,6 +6,7 @@ import MenuSurlignage from './MenuSurlignage';
 import { TABLE_PAR_DEFAUT } from './commandes';
 import { CONFIANCES, NATURES, natureAvecConfiance, natureDeSelection } from '../collab/natureParagraphe';
 import { alignementDeSelection } from '../collab/alignementTexte';
+import { ACCEPT_IMAGE } from './imageEnvoi';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const DELAI_TIP_MS = 400;
@@ -34,9 +35,11 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
   const [menu, setMenu] = useState(null);
   const [tip, setTip] = useState(null);
   const minuterie = useRef(null);
+  const choixImage = useRef(null);
   const interne = useRef(null);
   const barre = barreRef || interne;
   const inactif = desactive || !editor;
+  const peutImage = Boolean(editor && !editor.isDestroyed && editor.storage.collageImage && editor.storage.collageImage.deposer);
 
   useEffect(() => {
     if (!editor) return undefined;
@@ -302,6 +305,30 @@ export default function BarreOutils({ editor, desactive, onLien, onCarnet, onEch
         >
           {k('saut_page')}
         </button>
+        <button
+          type="button"
+          className="fl-redac-outil fl-redac-outil-mot"
+          aria-label={k('image')}
+          aria-haspopup="dialog"
+          onClick={() => { if (!inactif && peutImage && choixImage.current) choixImage.current.click(); }}
+          {...attrs('image', k('image_aide'))}
+          disabled={inactif || !peutImage}
+        >
+          {k('image')}
+        </button>
+        <input
+          ref={choixImage}
+          type="file"
+          hidden
+          tabIndex={-1}
+          accept={ACCEPT_IMAGE}
+          multiple
+          onChange={(e) => {
+            const fichiers = Array.from(e.target.files || []);
+            e.target.value = '';
+            if (fichiers.length && peutImage) editor.storage.collageImage.deposer(fichiers);
+          }}
+        />
         <Sep />
         {bascule('puces', List, k('liste_puces'), 'Shift+8', (c) => c.toggleBulletList(), 'bulletList')}
         {bascule('numerotee', ListOrdered, k('liste_num'), 'Shift+7', (c) => c.toggleOrderedList(), 'orderedList')}

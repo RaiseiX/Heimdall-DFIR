@@ -115,3 +115,4 @@ db/migrations/report_templates_identite.sql
 db/migrations/report_template_asset_guard_fonds.sql
 db/migrations/report_template_drafts.sql
 db/migrations/case_mention_paths.sql
+db/migrations/report_images.sql

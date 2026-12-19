@@ -531,6 +531,16 @@ report_drafts.updated_at
 report_drafts.ydoc
 report_history_usage.bytes
 report_history_usage.case_id
+report_images.case_id
+report_images.cree_le
+report_images.cree_par
+report_images.hauteur
+report_images.largeur
+report_images.mime
+report_images.octets
+report_images.origine
+report_images.sha256
+report_images.taille
 report_template_assets.cree_le
 report_template_assets.cree_par
 report_template_assets.id

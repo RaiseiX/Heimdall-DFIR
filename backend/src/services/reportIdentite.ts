@@ -47,6 +47,10 @@ export const ANNEXE_MAX = 16 * 1024;
 export const ANNEXES_TOTAL_MAX = 64 * 1024;
 export const PIXELS_MAX = 4_000_000;
 
+export interface LimitesImage { cote: number; pixels: number }
+export const LIMITES_LOGO: LimitesImage = Object.freeze({ cote: COTE_MAX, pixels: PIXELS_MAX });
+export const LIMITES_CAPTURE: LimitesImage = Object.freeze({ cote: 8192, pixels: 12_000_000 });
+
 export type ImageValidee =
   | { ok: true; type: 'image/png' | 'image/jpeg'; largeur: number; hauteur: number }
   | { ok: false; raison: 'type_refuse' | 'illisible' | 'trop_grande' };
@@ -72,11 +76,11 @@ function crc32(octets: Buffer, debut: number, fin: number): number {
 
 const refus = (raison: 'type_refuse' | 'illisible' | 'trop_grande'): ImageValidee => ({ ok: false, raison });
 
-function horsPlafond(largeur: number, hauteur: number): boolean {
-  return largeur > COTE_MAX || hauteur > COTE_MAX || largeur * hauteur > PIXELS_MAX;
+function horsPlafond(largeur: number, hauteur: number, limites: LimitesImage): boolean {
+  return largeur > limites.cote || hauteur > limites.cote || largeur * hauteur > limites.pixels;
 }
 
-function validerPng(o: Buffer): ImageValidee {
+function validerPng(o: Buffer, limites: LimitesImage): ImageValidee {
   let pos = 8;
   let entete: { largeur: number; hauteur: number; couleur: number } | null = null;
   let palette = 0;
@@ -99,7 +103,7 @@ function validerPng(o: Buffer): ImageValidee {
       const [profondeur, couleur, compression, filtrage, entrelace] = [donnees[8], donnees[9], donnees[10], donnees[11], donnees[12]];
       if (!largeur || !hauteur || compression !== 0 || filtrage !== 0) return refus('illisible');
       if (profondeur !== 8 || entrelace !== 0 || !(couleur in OCTETS_PAR_PIXEL)) return refus('type_refuse');
-      if (horsPlafond(largeur, hauteur)) return refus('trop_grande');
+      if (horsPlafond(largeur, hauteur, limites)) return refus('trop_grande');
       entete = { largeur, hauteur, couleur };
       continue;
     }
@@ -147,7 +151,7 @@ function validerPng(o: Buffer): ImageValidee {
 
 const SOF_ACCEPTES = [0xc0, 0xc1, 0xc2];
 
-function validerJpeg(o: Buffer): ImageValidee {
+function validerJpeg(o: Buffer, limites: LimitesImage): ImageValidee {
   let pos = 2;
   let dims: { largeur: number; hauteur: number } | null = null;
   let balayage = false;
@@ -173,7 +177,7 @@ function validerJpeg(o: Buffer): ImageValidee {
       const composantes = o[pos + 9];
       if (precision !== 8 || ![1, 3, 4].includes(composantes)) return refus('type_refuse');
       if (!largeur || !hauteur) return refus('illisible');
-      if (horsPlafond(largeur, hauteur)) return refus('trop_grande');
+      if (horsPlafond(largeur, hauteur, limites)) return refus('trop_grande');
       dims = { largeur, hauteur };
     }
     pos += 2 + longueur;
@@ -191,10 +195,10 @@ function validerJpeg(o: Buffer): ImageValidee {
   }
 }
 
-export function validerImage(octets: Buffer): ImageValidee {
+export function validerImage(octets: Buffer, limites: LimitesImage = LIMITES_LOGO): ImageValidee {
   const type = typeImage(octets);
-  if (type === 'image/png') return validerPng(octets);
-  if (type === 'image/jpeg') return validerJpeg(octets);
+  if (type === 'image/png') return validerPng(octets, limites);
+  if (type === 'image/jpeg') return validerJpeg(octets, limites);
   return refus('type_refuse');
 }
 

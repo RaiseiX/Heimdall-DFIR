@@ -274,6 +274,8 @@ export const reportsAPI = {
     return api.get(`/reports/${caseId}/mentions/recherche`, { params, signal });
   },
   resoudreMentions: (caseId, mentions) => api.post(`/reports/${caseId}/mentions/resolution`, { mentions }),
+  envoyerImage: (caseId, blob, origine) => api.post(`/reports/${encodeURIComponent(caseId)}/images`, blob, { headers: { 'Content-Type': blob.type, 'X-Image-Origine': origine }, transformRequest: [(corps) => corps] }),
+  lireImage: (caseId, sha256, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/images/${encodeURIComponent(sha256)}`, { responseType: 'blob', signal: opts.signal }),
   download: (id) => api.get(`/reports/download/${id}`, { responseType: 'blob' }),
 
   listTemplates: (params) => api.get('/reports/templates', params ? { params } : undefined),

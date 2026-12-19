@@ -2,6 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
 import Menu from './Menu';
+import MenuSurlignage from './MenuSurlignage';
+import ChampLegende from './ChampLegende';
+import { fondDeSelection, legendeDeSelection } from '../collab/tableauxRapport';
 
 function enTeteActif(editor) {
   const { $from } = editor.state.selection;
@@ -17,7 +20,7 @@ function enTeteActif(editor) {
 
 export default function BarreTableau({ editor, table, onFermer }) {
   const { t } = useTranslation();
-  const k = (cle) => t(`casedetail.redaction.editeur.${cle}`);
+  const k = (cle, options) => t(`casedetail.redaction.editeur.${cle}`, options);
   const ref = useRef(null);
   const [courant, setCourant] = useState(0);
   const [menu, setMenu] = useState(null);
@@ -85,10 +88,17 @@ export default function BarreTableau({ editor, table, onFermer }) {
 
   const apres = (fn) => () => { setMenu(null); agir(fn)(); };
 
+  const fond = fondDeSelection(editor.state);
+  const legende = legendeDeSelection(editor.state);
+  const ouvrir = (id) => (e) => { const ancre = e.currentTarget; setMenu((m) => (m && m.id === id ? null : { id, ancre })); };
+
   const boutons = [
     { id: 'ligne', libelle: k('table_ligne'), onClick: agir((c) => c.addRowAfter()) },
     { id: 'colonne', libelle: k('table_colonne'), onClick: agir((c) => c.addColumnAfter()) },
     { id: 'entete', libelle: k('table_entete'), presse: entete, onClick: agir((c) => c.toggleHeaderRow()) },
+    { id: 'fond', libelle: k('table_fond'), menu: 'menu', onClick: ouvrir('fond') },
+    { id: 'legende', libelle: k('table_legende'), menu: 'dialog', onClick: ouvrir('legende') },
+    { id: 'supprimer', libelle: k('table_supprimer'), menu: 'menu', onClick: ouvrir('supprimer') },
   ];
 
   return (
@@ -103,31 +113,23 @@ export default function BarreTableau({ editor, table, onFermer }) {
         onMouseDown={(e) => { if (e.target.closest && e.target.closest('button')) e.preventDefault(); }}
         onKeyDown={surTouche}
       >
-        {boutons.map(({ id, libelle, presse, onClick }, i) => (
+        {boutons.map(({ id, libelle, presse, menu: type, onClick }, i) => (
           <button
             key={id}
             type="button"
             className="fl-redac-outil fl-redac-outil-mot"
+            data-outil={id}
             {...(presse === undefined ? {} : { 'aria-pressed': presse ? 'true' : 'false' })}
+            {...(type ? { 'aria-haspopup': type, 'aria-expanded': menu && menu.id === id ? 'true' : 'false' } : {})}
             tabIndex={courant === i ? 0 : -1}
             onClick={onClick}
           >
             {libelle}
+            {(id === 'fond' || id === 'supprimer') && <ChevronDown size={12} aria-hidden="true" />}
           </button>
         ))}
-        <button
-          type="button"
-          className="fl-redac-outil fl-redac-outil-mot"
-          aria-haspopup="menu"
-          aria-expanded={menu ? 'true' : 'false'}
-          tabIndex={courant === boutons.length ? 0 : -1}
-          onClick={(e) => { const ancre = e.currentTarget; setMenu((m) => (m ? null : { ancre })); }}
-        >
-          {k('table_supprimer')}
-          <ChevronDown size={12} aria-hidden="true" />
-        </button>
       </div>
-      {menu && (
+      {menu && menu.id === 'supprimer' && (
         <Menu
           nom={k('table_supprimer')}
           ancre={menu.ancre}
@@ -138,6 +140,27 @@ export default function BarreTableau({ editor, table, onFermer }) {
             { sep: true },
             { id: 'table', libelle: k('table_suppr_table'), onSelect: apres((c) => c.deleteTable()) },
           ]}
+        />
+      )}
+      {menu && menu.id === 'fond' && (
+        <MenuSurlignage
+          nom={k('table_fond')}
+          ancre={menu.ancre}
+          actuel={fond}
+          libelleCouleur={(i) => k('table_fond_couleur', { n: i + 1 })}
+          libelleRetirer={k('table_fond_retirer')}
+          onChoisir={(i) => { agir((c) => c.definirFond(i))(); fermerMenu(true); }}
+          onRetirer={() => { agir((c) => c.retirerFond())(); fermerMenu(true); }}
+          onFermer={fermerMenu}
+        />
+      )}
+      {menu && menu.id === 'legende' && (
+        <ChampLegende
+          ancre={menu.ancre}
+          valeur={legende || ''}
+          onAppliquer={(texte) => { agir((c) => c.definirLegende(texte))(); fermerMenu(true); }}
+          onRetirer={() => { agir((c) => c.retirerLegende())(); fermerMenu(true); }}
+          onFermer={fermerMenu}
         />
       )}
     </>
