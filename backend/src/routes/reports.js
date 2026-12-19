@@ -18,6 +18,7 @@ const { texteVersBlocs } = require('../services/reportRichText');
 const { SECTIONS_NARRATIF } = require('../services/reportDraftMigration');
 const Y = require('yjs');
 const { brouillonDepuisEtat } = require('../services/reportBrouillonEtat');
+const { reglagesMiseEnPage } = require('../services/reportCanonique');
 const { creerVersion, hashDepuisYdoc, verrouillerVersions } = require('../services/reportHistoryStore');
 const { HASH_ALGO } = require('../services/reportCanonique');
 const { reserverVersionLourde, reserverRenduImages, repondreLimite } = require('../services/reportRateLimite');
@@ -608,6 +609,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const useDraft = bodyUseDraft === true;
     let aiNarrative = null;
     let brouillonRetenu = null;
+    let miseEnPage = null;
     let brouillonContenu = false;
     let assiste = req.body?.narrative_ai_assisted;
     if (useDraft) {
@@ -624,6 +626,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         return repondreLimite(res, saturePre.retryAfter, saturePre);
       }
       brouillonRetenu = br;
+      if (apercu && br.miseEnPage) miseEnPage = br.miseEnPage;
       brouillonContenu = aiNarrative !== null;
       assiste = br.iaUtilisee;
     } else {
@@ -687,6 +690,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         modificationsExclues: fige.modificationsExclues === true,
       };
       const brVersion = brouillonDepuisEtat(fige.ydoc);
+      miseEnPage = reglagesMiseEnPage(fige.ydoc);
       const texteVersion = {};
       for (const cle of SECTIONS_NARRATIF) {
         if (typeof brVersion.texte[cle] === 'string' && brVersion.texte[cle].trim()) texteVersion[cle] = brVersion.texte[cle];
@@ -788,6 +792,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       diffusion,
       ...(versionExport && versionExport.creeLe ? { maintenant: new Date(versionExport.creeLe) } : {}),
       modeleContenu: modeleRetenu.contenu,
+      miseEnPage,
+      fabriqueDoc: () => ouvrirDocument(modeleRetenu.contenu, { Title: 'mesure' }).doc,
       images,
       iaNonValidee: brouillonRetenu ? brouillonRetenu.iaNonValidee : {},
       narrativeOrigine,
