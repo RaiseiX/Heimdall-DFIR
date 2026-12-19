@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { SECTIONS_EDITEUR, libelleSection } from './editor/sections';
+import { decalagesSections } from './collab/richTextSchema';
 import SectionEditeur from './editor/SectionEditeur';
 import BarreOutils from './editor/BarreOutils';
 import BarrePresence, { lireAutres } from './editor/BarrePresence';
@@ -38,6 +39,10 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const variables = styleModele.variables;
   const sectionsModele = useSectionsModele(caseId, styleModele.modele, SECTIONS_EDITEUR);
   const plan = sectionsModele.plan;
+  const ordreCles = useMemo(() => (plan
+    ? [...plan.ordre.filter((entree) => entree.type !== 'fixe').map((entree) => entree.cle), ...plan.autres]
+    : SECTIONS_EDITEUR), [plan]);
+  const [decalages, setDecalages] = useState({});
   const minuteurMessage = useRef(null);
   const aFocalise = useRef(false);
 
@@ -50,6 +55,25 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   etatsRef.current = etats;
   const courantRef = useRef(courante);
   courantRef.current = courante;
+
+  useEffect(() => {
+    if (!doc) {
+      setDecalages({});
+      return undefined;
+    }
+    const recalculer = () => {
+      const suivants = decalagesSections(doc, ordreCles);
+      setDecalages((precedents) => {
+        const memes = ordreCles.every((cle) => precedents[cle]
+          && precedents[cle].figures === suivants[cle].figures
+          && precedents[cle].tableaux === suivants[cle].tableaux);
+        return memes ? precedents : suivants;
+      });
+    };
+    recalculer();
+    doc.on('update', recalculer);
+    return () => doc.off('update', recalculer);
+  }, [doc, ordreCles]);
 
   useEffect(() => {
     if (onEditeurs) onEditeurs(editeurs);
@@ -261,6 +285,8 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       onLien={ouvrirLien}
       onCarnet={ouvrirCarnet}
       onDepot={deposer}
+      decalageFigures={(decalages[cle] || {}).figures || 0}
+      decalageTableaux={(decalages[cle] || {}).tableaux || 0}
     />
   );
 

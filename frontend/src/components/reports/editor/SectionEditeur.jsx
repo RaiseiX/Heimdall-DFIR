@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { ChevronDown } from 'lucide-react';
 import { extensionsRapport, FRAGMENT } from '../collab/richTextSchema';
+import { rafraichirNumerotation } from '../collab/imageRapport';
 import { validerIa, TYPE_ENTREE, lireEntreeDeposee } from '../reportWriting';
 import { creerCurseur, creerSelection } from './curseur';
 import { etatSection, plagesIa } from './etatSection';
@@ -10,6 +11,9 @@ import { validerPlages, retirerPlages } from './retraitIa';
 import PassageIa from './PassageIa';
 import BulleSelection from './BulleSelection';
 import BarreTableau from './BarreTableau';
+import BarreImage from './BarreImage';
+import { CollageImage } from './collageImage';
+import { rendreVueImage } from './VueImage';
 import MenuSlash, { idOption } from './MenuSlash';
 import { CommandeSlash } from './commandeSlash';
 import MenuMention, { idOptionMention } from './MenuMention';
@@ -69,13 +73,24 @@ function tableDe(editor) {
   }
 }
 
+function imageDe(editor) {
+  try {
+    const { selection } = editor.state;
+    if (!selection.node || selection.node.type.name !== 'image') return null;
+    const el = editor.view.nodeDOM(selection.from);
+    return el && el.nodeType === 1 ? el : null;
+  } catch {
+    return null;
+  }
+}
+
 function portesEntree(e) {
   const types = e.dataTransfer && e.dataTransfer.types;
   return Boolean(types) && Array.prototype.includes.call(types, TYPE_ENTREE);
 }
 
 export default function SectionEditeur({
-  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onDepot,
+  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onDepot, decalageFigures = 0, decalageTableaux = 0,
 }) {
   const { t } = useTranslation();
   const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
@@ -93,29 +108,34 @@ export default function SectionEditeur({
   const [filtreMention, setFiltreMention] = useState('tous');
   const [fiche, setFiche] = useState(null);
   const [tableEl, setTableEl] = useState(null);
+  const [imageEl, setImageEl] = useState(null);
   const [depot, setDepot] = useState(false);
   const minuteurSurvol = useRef(null);
   const minuteurMasque = useRef(null);
   const barreIa = useRef(null);
   const zoneBulle = useRef(null);
   const zoneTable = useRef(null);
+  const zoneImage = useRef(null);
   const bulleFermee = useRef(null);
   const bulleVisible = useRef(false);
   const rappels = useRef({});
+  const decalages = useRef({ figures: 0, tableaux: 0 });
+  decalages.current = { figures: decalageFigures, tableaux: decalageTableaux };
   const commandes = COMMANDES.map((c) => ({ ...c, libelle: k(c.cle) }));
   const recherche = useRechercheMentions({ caseId, requete: mention ? mention.requete : '', filtre: filtreMention, actif: Boolean(mention) && Boolean(editable) });
   const itemsMention = recherche.statut === 'ok' ? recherche.items : [];
   const km = (c) => t(`mentions.${c}`);
   rappels.current = {
     onFocusSection, onLien, onCarnet, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
-    itemsMention, suite: recherche.suite, caseId,
+    itemsMention, suite: recherche.suite, caseId, onMessage,
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
   };
   bulleVisible.current = Boolean(bulle);
 
   const extensions = useMemo(() => {
     const liste = extensionsRapport({
-      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), libelleSautPage: k('saut_page'), caseId,
+      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), libelleSautPage: k('saut_page'), libelleTableau: k('table_libelle'), libelleFigure: k('image_libelle'), vueImage: rendreVueImage(), caseId,
+      decalageFigures: () => decalages.current.figures, decalageTableaux: () => decalages.current.tableaux,
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
     liste.push(ExtensionRelecture);
     liste.push(CommandeSlash.configure({
@@ -132,6 +152,21 @@ export default function SectionEditeur({
         executer: (item, plage, instance) => { insererMention(instance, plage, item); },
         onTab: (sens) => setFiltreMention((f) => FILTRES[(FILTRES.indexOf(f) + sens + FILTRES.length) % FILTRES.length]),
         onFin: () => { rappels.current.suite(); },
+      }));
+    }
+    if (caseId) {
+      liste.push(CollageImage.configure({
+        caseId,
+        surErreur: (erreur) => {
+          const { onMessage: signaler } = rappels.current;
+          if (signaler) signaler({ texte: t(`casedetail.redaction.editeur.image_err_${erreur.code}`) });
+        },
+        surMessage: ({ envoi, insere }) => {
+          const { onMessage: signaler } = rappels.current;
+          if (!signaler) return;
+          if (envoi) signaler({ texte: t('casedetail.redaction.editeur.image_envoi') });
+          else if (insere) signaler({ texte: t('casedetail.redaction.editeur.image_inseree') });
+        },
       }));
     }
     liste.push(ResolutionMentions.configure({
@@ -195,6 +230,10 @@ export default function SectionEditeur({
   }, [editor, cle, onEditor]);
 
   useEffect(() => {
+    rafraichirNumerotation(editor);
+  }, [editor, decalageFigures, decalageTableaux]);
+
+  useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     editor.setEditable(Boolean(editable));
     editor.view.dom.setAttribute('aria-readonly', editable ? 'false' : 'true');
@@ -252,12 +291,14 @@ export default function SectionEditeur({
 
   useEffect(() => {
     if (!editor) return undefined;
-    const dansBarres = (el) => Boolean(el) && ([barreIa, zoneBulle, zoneTable].some((r) => r.current && r.current.contains(el)) || Boolean(el.closest && el.closest('.fl-redac-menu')));
+    const dansBarres = (el) => Boolean(el) && ([barreIa, zoneBulle, zoneTable, zoneImage].some((r) => r.current && r.current.contains(el)) || Boolean(el.closest && el.closest('.fl-redac-menu, .fl-redac-surlignage')));
     const majTable = () => {
       if (editor.isDestroyed) return;
       if (editable && !editor.isFocused) return;
       const table = editable && editor.isActive('table') ? tableDe(editor) : null;
       setTableEl((precedent) => (precedent === table ? precedent : table));
+      const image = editable ? imageDe(editor) : null;
+      setImageEl((precedent) => (precedent === image ? precedent : image));
     };
     const suivre = () => {
       if (editor.isDestroyed) return;
@@ -290,6 +331,7 @@ export default function SectionEditeur({
       setCible((c) => (c && c.origine === 'selection' ? null : c));
       setBulle(null);
       setTableEl(null);
+      setImageEl(null);
     };
     editor.on('selectionUpdate', suivre);
     editor.on('transaction', majTable);
@@ -308,6 +350,7 @@ export default function SectionEditeur({
       setCible(null);
       setBulle(null);
       setTableEl(null);
+      setImageEl(null);
       setSlash(null);
       setMention(null);
     }
@@ -371,6 +414,8 @@ export default function SectionEditeur({
 
   const fermerTable = () => { editor.view.focus(); };
 
+  const fermerImage = () => { editor.view.focus(); };
+
   const sortieFocusBulle = (e) => {
     const vers = e.relatedTarget;
     if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers))) return;
@@ -379,8 +424,14 @@ export default function SectionEditeur({
 
   const sortieFocusTable = (e) => {
     const vers = e.relatedTarget;
-    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers) || (vers.closest && vers.closest('.fl-redac-menu')))) return;
+    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers) || (vers.closest && vers.closest('.fl-redac-menu, .fl-redac-surlignage')))) return;
     setTableEl(null);
+  };
+
+  const sortieFocusImage = (e) => {
+    const vers = e.relatedTarget;
+    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers) || (vers.closest && vers.closest('.fl-redac-dialogue')))) return;
+    setImageEl(null);
   };
 
   const choixSlash = (commande) => {
@@ -471,6 +522,11 @@ export default function SectionEditeur({
         {tableEl && editable && editor && (
           <div ref={zoneTable} onBlur={sortieFocusTable}>
             <BarreTableau editor={editor} table={tableEl} onFermer={fermerTable} />
+          </div>
+        )}
+        {imageEl && editable && editor && (
+          <div ref={zoneImage} onBlur={sortieFocusImage}>
+            <BarreImage editor={editor} image={imageEl} onFermer={fermerImage} />
           </div>
         )}
         {slash && editable && (
