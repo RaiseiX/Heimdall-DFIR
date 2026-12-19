@@ -29,12 +29,38 @@ function noeudsDe(enfants: any[]): any[] {
   return sortie;
 }
 
+export const CLES_MISE_EN_PAGE = ['table_matieres', 'liste_figures', 'titres_numerotes'] as const;
+
+function miseEnPageActive(meta: Y.Map<unknown>): Record<string, true> | null {
+  const actives: Record<string, true> = {};
+  for (const cle of CLES_MISE_EN_PAGE) if (meta.get(cle) === true) actives[cle] = true;
+  return Object.keys(actives).length > 0 ? actives : null;
+}
+
+export function reglagesMiseEnPage(ydoc: Uint8Array): Record<string, boolean> {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, ydoc, 'version');
+    const meta = doc.getMap('meta');
+    const reglages: Record<string, boolean> = {};
+    for (const cle of CLES_MISE_EN_PAGE) reglages[cle] = meta.get(cle) === true;
+    return reglages;
+  } finally {
+    doc.destroy();
+  }
+}
+
 export function contenuCanonique(doc: Y.Doc): string {
   const meta = doc.getMap('meta');
+  const miseEnPage = miseEnPageActive(meta);
   const charge = {
     v: 1,
     format: meta.get('format') ?? null,
-    meta: { ia_utilisee: meta.get('ia_utilisee') ?? null, ia_modele: meta.get('ia_modele') ?? null },
+    meta: {
+      ia_utilisee: meta.get('ia_utilisee') ?? null,
+      ia_modele: meta.get('ia_modele') ?? null,
+      ...(miseEnPage ? { mise_en_page: miseEnPage } : {}),
+    },
     sections: CLES_SECTIONS.map((cle) => [cle, noeudsDe(doc.getXmlFragment(FRAGMENT(cle)).toArray())]),
   };
   return JSON.stringify(canonicalize(charge));
