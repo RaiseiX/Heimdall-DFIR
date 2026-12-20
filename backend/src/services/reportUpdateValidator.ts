@@ -1,14 +1,18 @@
 import * as Y from 'yjs';
 import { CLES_SECTIONS } from './reportDraftMigration';
-import { FRAGMENT, INVISIBLES_RE } from './reportRichText';
+import { FRAGMENT, INVISIBLES_RE, exceptionValide } from './reportRichText';
 import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, CHEMIN_OCTETS_MAX as MENTION_LONGUEUR_MAX, copieMention } from './reportMentionsModele';
 import type { Mention } from './reportMentionsModele';
 
-export type ResultatValidation = { ok: true; mentions?: Mention[]; images?: string[] } | { ok: false; raison: string };
+export type OperationException = { section: string; op: 'pose' | 'retrait'; valeur: string; raison?: string };
+
+export type ResultatValidation = { ok: true; mentions?: Mention[]; images?: string[]; exceptions?: OperationException[] } | { ok: false; raison: string };
 
 const MENTIONS_MAX = 200;
 const IMAGES_MAX = 50;
 const NOTES_UPDATE_MAX = 50;
+const EXCEPTIONS_UPDATE_MAX = 50;
+const EXCEPTIONS_DOC_MAX = 200;
 const NOTES_DOC_MAX = 200;
 const NOTE_LONGUEUR_MAX = 1000;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -143,6 +147,7 @@ function valeurMarqueValide(cle: string, valeur: unknown): boolean {
     const modele = valeur.modele;
     return modele === null || (typeof modele === 'string' && modele.length <= MODELE_MAX);
   }
+  if (cle === 'neutralisation') return exceptionValide(valeur);
   return false;
 }
 
@@ -215,11 +220,18 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
   let notesDansUpdate = 0;
   let notesExistantes: number | null = null;
   const imagesTouchees = new Map<string, { client: number; clock: number }>();
+  const exceptionsTouchees = new Map<string, { client: number; clock: number }>();
+  const codesCandidats = new Map<string, { client: number; clock: number }>();
+  const neutralisationsDansUpdate = new Set<string>();
+  let formatsException = 0;
   const mentionsTouchees = new Map<string, { client: number; clock: number }>();
   const attributsVus = new Set<string>();
   const cleId = (id: { client: number; clock: number }): string => `${id.client}:${id.clock}`;
   const toucher = (item: any): void => {
     mentionsTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
+  };
+  const toucherException = (item: any): void => {
+    exceptionsTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
   };
   const toucherImage = (item: any): void => {
     imagesTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
@@ -334,8 +346,16 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
       if (contenu instanceof Y.ContentFormat) {
         const cle = (contenu as any).key;
         const valeur = (contenu as any).value;
-        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia' || cle === 'highlight';
+        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia' || cle === 'highlight' || cle === 'neutralisation';
         if (!connue || !valeurMarqueValide(cle, valeur)) return { ok: false, raison: 'marque' };
+        if (cle === 'neutralisation') {
+          formatsException += 1;
+          if (formatsException > EXCEPTIONS_UPDATE_MAX) return { ok: false, raison: 'exceptions' };
+          toucherException(info.pere);
+          neutralisationsDansUpdate.add(cleId(info.pere.id));
+        } else if (cle === 'code') {
+          codesCandidats.set(cleId(info.pere.id), { client: info.pere.id.client, clock: info.pere.id.clock });
+        }
         continue;
       }
       return { ok: false, raison: 'contenu' };
@@ -398,12 +418,28 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     }
   }
 
+  for (const [cle, id] of codesCandidats) {
+    if (exceptionsTouchees.has(cle)) continue;
+    if (neutralisationsDansUpdate.has(cle)) {
+      exceptionsTouchees.set(cle, id);
+      continue;
+    }
+    if (dejaDansDoc(id)) {
+      const t = texteDe(doc, id);
+      if (t && porteUneMarque(t)) exceptionsTouchees.set(cle, id);
+    }
+  }
+
   if (suppressionsToucheMention(doc, suppressions)) {
     for (const [client, plages] of suppressions) {
       for (const plage of plages) {
         for (let clock = plage.clock; clock < plage.clock + plage.len && Y.getState(doc.store, client) > clock; ) {
           const item: any = Y.getItem(doc.store, Y.createID(client, clock));
           const parent = item instanceof Y.Item ? item.parent : null;
+          if (item instanceof Y.Item && item.content instanceof Y.ContentFormat && parent instanceof Y.XmlText && parent._item) {
+            const cleFormat = (item.content as any).key;
+            if (cleFormat === 'neutralisation' || (cleFormat === 'code' && porteUneMarque(parent))) toucherException(parent._item);
+          }
           if (item instanceof Y.Item && item.parentSub !== null && parent instanceof Y.XmlElement && parent._item) {
             if (parent.nodeName === 'mention') toucher(parent._item);
             else if (parent.nodeName === 'image') toucherImage(parent._item);
@@ -414,14 +450,180 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     }
   }
 
-  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0) return { ok: true };
-  const resultat: ResultatValidation = mentionsTouchees.size === 0
+  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0) return { ok: true };
+  let resultat: ResultatValidation = mentionsTouchees.size === 0
     ? { ok: true }
     : verifierMentionsSurClone(doc, octets, mentionsTouchees, dejaDansDoc);
-  if (!resultat.ok || imagesTouchees.size === 0) return resultat;
-  const images = verifierImagesSurClone(doc, octets, imagesTouchees, dejaDansDoc);
-  if (!images.ok) return images;
-  return images.images ? { ...resultat, images: images.images } : resultat;
+  if (!resultat.ok) return resultat;
+  if (imagesTouchees.size > 0) {
+    const images = verifierImagesSurClone(doc, octets, imagesTouchees, dejaDansDoc);
+    if (!images.ok) return images;
+    if (images.images) resultat = { ...resultat, images: images.images };
+  }
+  if (exceptionsTouchees.size > 0) {
+    const exceptions = verifierExceptionsSurClone(doc, octets, exceptionsTouchees, dejaDansDoc);
+    if (!exceptions.ok) return exceptions;
+    if (exceptions.exceptions) resultat = { ...resultat, exceptions: exceptions.exceptions };
+  }
+  return resultat;
+}
+
+type PlageException = { valeur: string; raison: string; code: boolean };
+
+function typeVivant(type: any): boolean {
+  for (let cur = type; cur; ) {
+    const item = cur._item;
+    if (!item) return true;
+    if (item.deleted) return false;
+    cur = item.parent;
+    if (!(cur instanceof Y.AbstractType)) return false;
+  }
+  return true;
+}
+
+function racineEtCode(type: any): { racine: string | null; dansCode: boolean } {
+  let dansCode = false;
+  let cur = type;
+  for (let sauts = 0; cur && sauts <= PROFONDEUR_MAX + 4; sauts += 1) {
+    if (cur instanceof Y.XmlElement && cur.nodeName === 'codeBlock') dansCode = true;
+    const item = cur._item;
+    if (!item) {
+      const nom = Y.findRootTypeKey(cur);
+      return { racine: nom, dansCode };
+    }
+    cur = item.parent;
+    if (!(cur instanceof Y.AbstractType)) return { racine: null, dansCode };
+  }
+  return { racine: null, dansCode };
+}
+
+function plagesException(type: Y.XmlText): PlageException[] {
+  const plages: PlageException[] = [];
+  if (!typeVivant(type)) return plages;
+  for (const op of type.toDelta() as { insert?: unknown; attributes?: Record<string, any> }[]) {
+    const marque = op.attributes ? op.attributes.neutralisation : undefined;
+    if (marque === undefined || marque === null || typeof marque !== 'object') continue;
+    plages.push({
+      valeur: String(marque.valeur),
+      raison: String(marque.raison),
+      code: !!op.attributes && op.attributes.code !== undefined && op.attributes.code !== null,
+    });
+  }
+  return plages;
+}
+
+function porteUneMarque(type: Y.XmlText): boolean {
+  for (const op of type.toDelta() as { attributes?: Record<string, any> }[]) {
+    const marque = op.attributes ? op.attributes.neutralisation : undefined;
+    if (marque !== undefined && marque !== null) return true;
+  }
+  return false;
+}
+
+function compterPlagesDocument(doc: Y.Doc): number {
+  let total = 0;
+  const parcourir = (type: any, profondeur: number): void => {
+    if (profondeur > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const enfant: any = item.content.type;
+      if (enfant instanceof Y.XmlText) {
+        for (const op of enfant.toDelta() as { attributes?: Record<string, any> }[]) {
+          const marque = op.attributes ? op.attributes.neutralisation : undefined;
+          if (marque !== undefined && marque !== null) total += 1;
+        }
+      } else {
+        parcourir(enfant, profondeur + 1);
+      }
+    }
+  };
+  for (const racine of RACINES) {
+    const type: any = doc.share.get(racine);
+    if (type) parcourir(type, 0);
+  }
+  return total;
+}
+
+function texteDe(doc: Y.Doc, id: { client: number; clock: number }): Y.XmlText | null {
+  if (Y.getState(doc.store, id.client) <= id.clock) return null;
+  const item: any = Y.getItem(doc.store, id as any);
+  if (!(item instanceof Y.Item) || !(item.content instanceof Y.ContentType)) return null;
+  const type: any = item.content.type;
+  return type instanceof Y.XmlText ? type : null;
+}
+
+function verifierExceptionsSurClone(
+  doc: Y.Doc,
+  octets: Uint8Array,
+  touchees: Map<string, { client: number; clock: number }>,
+  dejaDansDoc: (id: { client: number; clock: number }) => boolean,
+): ResultatValidation {
+  const avant = new Map<string, PlageException[]>();
+  for (const [cle, id] of touchees) {
+    const t = dejaDansDoc(id) ? texteDe(doc, id) : null;
+    avant.set(cle, t ? plagesException(t) : []);
+  }
+
+  const clone = new Y.Doc({ gc: false });
+  const operations: OperationException[] = [];
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
+      return { ok: false, raison: 'exception' };
+    }
+    const cleDe = (p: PlageException): string => `${p.valeur}\u0000${p.raison}`;
+    for (const [cle, id] of touchees) {
+      const t = texteDe(clone, id);
+      const apres = t ? plagesException(t) : [];
+      const situation = t ? racineEtCode(t) : { racine: null, dansCode: false };
+      if (apres.some((p) => p.code) || (apres.length > 0 && situation.dansCode)) return { ok: false, raison: 'exception' };
+      const plagesAvant = avant.get(cle) ?? [];
+      const comptesAvant = new Map<string, number>();
+      for (const p of plagesAvant) comptesAvant.set(cleDe(p), (comptesAvant.get(cleDe(p)) ?? 0) + 1);
+      const comptesApres = new Map<string, number>();
+      for (const p of apres) comptesApres.set(cleDe(p), (comptesApres.get(cleDe(p)) ?? 0) + 1);
+      const section = t && situation.racine && situation.racine.startsWith('riche:') ? situation.racine.slice('riche:'.length) : null;
+      const sectionAvant = (() => {
+        const ancien = dejaDansDoc(id) ? texteDe(doc, id) : null;
+        const r = ancien ? racineEtCode(ancien).racine : null;
+        return r && r.startsWith('riche:') ? r.slice('riche:'.length) : null;
+      })();
+      const restantsAvant = new Map(comptesAvant);
+      for (const p of apres) {
+        const k = cleDe(p);
+        const reste = restantsAvant.get(k) ?? 0;
+        if (reste > 0) {
+          restantsAvant.set(k, reste - 1);
+          continue;
+        }
+        if (section === null) return { ok: false, raison: 'exception' };
+        operations.push({ section, op: 'pose', valeur: p.valeur, raison: p.raison });
+        if (operations.length > EXCEPTIONS_UPDATE_MAX) return { ok: false, raison: 'exceptions' };
+      }
+      const restantsApres = new Map(comptesApres);
+      for (const p of plagesAvant) {
+        const k = cleDe(p);
+        const reste = restantsApres.get(k) ?? 0;
+        if (reste > 0) {
+          restantsApres.set(k, reste - 1);
+          continue;
+        }
+        const s = section ?? sectionAvant;
+        if (s === null) return { ok: false, raison: 'exception' };
+        operations.push({ section: s, op: 'retrait', valeur: p.valeur });
+        if (operations.length > EXCEPTIONS_UPDATE_MAX) return { ok: false, raison: 'exceptions' };
+      }
+      if (operations.length > EXCEPTIONS_UPDATE_MAX) return { ok: false, raison: 'exceptions' };
+    }
+    if (operations.some((o) => o.op === 'pose') && compterPlagesDocument(clone) > EXCEPTIONS_DOC_MAX) return { ok: false, raison: 'exceptions' };
+  } catch {
+    return { ok: false, raison: 'exception' };
+  } finally {
+    clone.destroy();
+  }
+  return operations.length === 0 ? { ok: true } : { ok: true, exceptions: operations };
 }
 
 function compterNotes(doc: Y.Doc): number {

@@ -35,6 +35,10 @@ const LIAISONS_NON_CONFIRMEES_MAX_UTILISATEUR = 20;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const MENTIONS_AUDIT_MAX = 20;
 const IMAGES_AUDIT_MAX = 20;
+const EXCEPTIONS_AUDIT_MAX = 20;
+const EXCEPTIONS_PAR_MINUTE_MAX = 30;
+const FENETRE_EXCEPTIONS_MS = 60_000;
+const LIMITES_EXCEPTIONS_NETTOYAGE = 500;
 const DELAI_APPARTENANCE = '3s';
 
 const normaliser = (id) => (typeof id === 'string' ? id.toLowerCase() : id);
@@ -58,6 +62,35 @@ function reglerFenetreNonConfirmees(ms) {
 }
 
 const cleNonConfirmee = (caseId, userId) => `${caseId}:${userId}`;
+
+const limitesExceptions = new Map();
+
+function purgerLimitesExceptions(maintenant) {
+  for (const [cle, instants] of limitesExceptions) {
+    while (instants.length > 0 && instants[0] <= maintenant - FENETRE_EXCEPTIONS_MS) instants.shift();
+    if (instants.length === 0) limitesExceptions.delete(cle);
+  }
+}
+
+function reserverOperationsException(caseId, userId, nombre) {
+  const maintenant = Date.now();
+  if (limitesExceptions.size > LIMITES_EXCEPTIONS_NETTOYAGE) purgerLimitesExceptions(maintenant);
+  const cle = cleNonConfirmee(caseId, userId);
+  const instants = limitesExceptions.get(cle) || [];
+  while (instants.length > 0 && instants[0] <= maintenant - FENETRE_EXCEPTIONS_MS) instants.shift();
+  if (instants.length + nombre > EXCEPTIONS_PAR_MINUTE_MAX) {
+    if (instants.length === 0) limitesExceptions.delete(cle);
+    else limitesExceptions.set(cle, instants);
+    return false;
+  }
+  for (let i = 0; i < nombre; i += 1) instants.push(maintenant);
+  limitesExceptions.set(cle, instants);
+  return true;
+}
+
+function reinitialiserLimiteExceptions() {
+  limitesExceptions.clear();
+}
 
 function nonConfirmeesActives(caseId, userId) {
   const cle = cleNonConfirmee(caseId, userId);
@@ -141,6 +174,23 @@ function identifiantAudit(mention) {
   return mention.id;
 }
 
+function exceptionsPourAudit(exceptions) {
+  const parSection = new Map();
+  for (const e of exceptions) {
+    if (!parSection.has(e.section)) parSection.set(e.section, []);
+    parSection.get(e.section).push(e);
+  }
+  return Array.from(parSection, ([section, liste]) => ({
+    section,
+    operations: liste.slice(0, EXCEPTIONS_AUDIT_MAX).map((e) => {
+      const operation = { op: e.op, valeur_sha256: crypto.createHash('sha256').update(e.valeur, 'utf8').digest('hex') };
+      if (e.op === 'pose') operation.raison = e.raison;
+      return operation;
+    }),
+    total: liste.length,
+  }));
+}
+
 function mentionsPourAudit(mentions) {
   const vues = new Set();
   const liste = [];
@@ -182,6 +232,8 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   let dernierAuditImage = null;
   let refusImagesSupprimes = 0;
   let refusSupprimes = 0;
+  let dernierAuditException = null;
+  let refusExceptionsSupprimes = 0;
   let fenetre = { debut: 0, compte: 0 };
   const seau = { instant: Date.now(), jetons: UPDATES_MAX_PAR_SECONDE, octets: OCTETS_MAX_PAR_SECONDE };
 
@@ -475,6 +527,55 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         return;
       }
       if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      if (verdict.exceptions && verdict.exceptions.length > 0) {
+        const poses = verdict.exceptions.filter((e) => e.op === 'pose').length;
+        if (poses > 0 && !reserverOperationsException(caseId, user.id, poses)) {
+          if (logger) logger.warn('[report] neutralisation exception rate limited', { caseId, userId: user.id });
+          const maintenant = Date.now();
+          if (dernierAuditException === null || maintenant - dernierAuditException >= intervalleAuditMentionsMs) {
+            const details = { case_id: caseId, operations: verdict.exceptions.length };
+            if (refusExceptionsSupprimes > 0) details.refus_supprimes = refusExceptionsSupprimes;
+            dernierAuditException = maintenant;
+            refusExceptionsSupprimes = 0;
+            try {
+              await appendAuditRow(pool, {
+                userId: user?.id ?? null,
+                action: 'report_neutralisation_exception_refusee',
+                entityType: 'report',
+                entityId: caseId,
+                details,
+                ipAddress: null,
+              });
+            } catch (errAudit) {
+              if (logger) logger.warn('[report] neutralisation exception refusal audit failed', { caseId, err: errAudit?.message });
+            }
+          } else {
+            refusExceptionsSupprimes += 1;
+          }
+          if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+          socket.emit('report:error', { caseId, code: 'update_refusee' });
+          return;
+        }
+        for (const ligne of exceptionsPourAudit(verdict.exceptions)) {
+          try {
+            await appendAuditRow(pool, {
+              userId: user?.id ?? null,
+              action: 'report_neutralisation_exception',
+              entityType: 'report',
+              entityId: caseId,
+              details: { case_id: caseId, section: ligne.section, operations: ligne.operations, total: ligne.total },
+              ipAddress: null,
+            });
+          } catch (errAudit) {
+            if (logger) logger.warn('[report] neutralisation exception audit failed', { caseId, err: errAudit?.message });
+            if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) {
+              socket.emit('report:error', { caseId, code: 'update_refusee' });
+            }
+            return;
+          }
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      }
       if (!registre.appliquerUpdateAudite(pool, caseId, octets, { userId: user?.id ?? null })) return;
       for (const id of ids) {
         if ((meta.to.get(id) ?? 0) > (meta.from.get(id) ?? 0)) {
@@ -484,6 +585,7 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
       }
     } catch (err) {
       if (logger) logger.warn('[report] rejected update', { caseId, err: err?.message });
+      if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) socket.emit('report:error', { caseId, code: 'update_refusee' });
       return;
     }
     socket.to(salle(caseId)).emit('report:update', { caseId, update });
@@ -543,4 +645,4 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   };
 }
 
-module.exports = { brancherRapport, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };
+module.exports = { brancherRapport, reinitialiserLimiteExceptions, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };

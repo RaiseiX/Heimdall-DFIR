@@ -18,12 +18,17 @@ import MenuSlash, { idOption } from './MenuSlash';
 import { CommandeSlash } from './commandeSlash';
 import MenuMention, { idOptionMention } from './MenuMention';
 import FicheMention from './FicheMention';
+import FicheIndicateur from './FicheIndicateur';
+import { ExtensionIndicateurs, rafraichirIndicateurs } from './extensionIndicateurs';
+import { useConfianceNeutralisation } from './useConfianceNeutralisation';
+import { poserException, retirerException } from '../collab/exceptionNeutralisation';
 import { CommandeMention, insererMention, remplacerParArobase } from './commandeMention';
 import { ResolutionMentions } from './resolutionMentions';
 import { lienMention } from './lienMention';
 import { useRechercheMentions, FILTRES } from './useRechercheMentions';
 import { reportsAPI } from '../../../utils/api';
 import './mention.css';
+import './indicateur.css';
 import { COMMANDES, filtrerCommandes } from './commandes';
 import { libelleRepere } from './repere';
 import './repere.css';
@@ -102,7 +107,7 @@ function portesEntree(e) {
 }
 
 export default function SectionEditeur({
-  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false,
+  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false, confianceModele = null,
 }) {
   const { t } = useTranslation();
   const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
@@ -119,6 +124,7 @@ export default function SectionEditeur({
   const [mention, setMention] = useState(null);
   const [filtreMention, setFiltreMention] = useState('tous');
   const [fiche, setFiche] = useState(null);
+  const [ficheInd, setFicheInd] = useState(null);
   const [tableEl, setTableEl] = useState(null);
   const [imageEl, setImageEl] = useState(null);
   const [depot, setDepot] = useState(false);
@@ -137,9 +143,10 @@ export default function SectionEditeur({
   const recherche = useRechercheMentions({ caseId, requete: mention ? mention.requete : '', filtre: filtreMention, actif: Boolean(mention) && Boolean(editable) });
   const itemsMention = recherche.statut === 'ok' ? recherche.items : [];
   const km = (c) => t(`mentions.${c}`);
+  const confiance = useConfianceNeutralisation({ modele: confianceModele });
   rappels.current = {
     onFocusSection, onLien, onCarnet, onNote, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
-    itemsMention, suite: recherche.suite, caseId, onMessage,
+    itemsMention, suite: recherche.suite, caseId, onMessage, confiance, etiquetteException: km('ind_etiquette_exception'),
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
   };
   bulleVisible.current = Boolean(bulle);
@@ -153,6 +160,11 @@ export default function SectionEditeur({
       titresNumerotes: () => decalages.current.titres,
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
     liste.push(ExtensionRelecture);
+    liste.push(ExtensionIndicateurs.configure({
+      confiance: () => rappels.current.confiance,
+      etiquette: () => rappels.current.etiquetteException,
+      surClic: (info) => { setFiche(null); setFicheInd(info); },
+    }));
     liste.push(CommandeSlash.configure({
       obtenir: (requete) => filtrerCommandes(rappels.current.commandes, requete),
       onEtat: (etatSlash) => setSlash((precedent) => (memeSlash(precedent, etatSlash) ? precedent : etatSlash)),
@@ -197,6 +209,7 @@ export default function SectionEditeur({
           window.open(lien, '_blank', 'noopener,noreferrer');
           return;
         }
+        setFicheInd(null);
         setFiche(info);
       },
     }));
@@ -237,6 +250,10 @@ export default function SectionEditeur({
       if (surFocus) surFocus(cle);
     },
   }, [extensions]);
+
+  useEffect(() => {
+    rafraichirIndicateurs(editor);
+  }, [editor, confiance]);
 
   useEffect(() => {
     if (!editor) return undefined;
@@ -455,6 +472,21 @@ export default function SectionEditeur({
   };
 
   const fermerFiche = useCallback(() => { setFiche(null); }, []);
+  const fermerFicheInd = useCallback(() => { setFicheInd(null); }, []);
+
+  const poserExceptionFiche = (valeur, raison) => {
+    if (!ficheInd) return false;
+    const ok = poserException(editor, ficheInd.from, ficheInd.to, valeur, raison);
+    rafraichirIndicateurs(editor);
+    return ok;
+  };
+
+  const retirerExceptionFiche = () => {
+    if (!ficheInd) return false;
+    const ok = retirerException(editor, ficheInd.from, ficheInd.to);
+    rafraichirIndicateurs(editor);
+    return ok;
+  };
 
   const choixMention = (item) => {
     if (!mention) return;
@@ -562,6 +594,17 @@ export default function SectionEditeur({
             onFiltre={setFiltreMention}
             onChoisir={choixMention}
             onSuite={recherche.suite}
+          />
+        )}
+        {ficheInd && editor && (
+          <FicheIndicateur
+            fiche={ficheInd}
+            caseId={caseId}
+            editable={Boolean(editable)}
+            onFermer={fermerFicheInd}
+            onPoser={poserExceptionFiche}
+            onRetirer={retirerExceptionFiche}
+            onMessage={onMessage}
           />
         )}
         {fiche && (
