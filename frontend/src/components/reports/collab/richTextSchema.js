@@ -10,6 +10,7 @@ import { LienRapport } from './lienRapport.js';
 import { MarqueIa } from './marqueIa.js';
 import { NatureParagraphe } from './natureParagraphe.js';
 import { Mention } from './mentionRapport.js';
+import { ExceptionNeutralisation } from './exceptionNeutralisation.js';
 import { AlignementTexte } from './alignementTexte.js';
 import { Exposant, Indice, Surlignage } from './marquesTexte.js';
 import { SautPage } from './sautPage.js';
@@ -89,6 +90,7 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     Exposant,
     Indice,
     Surlignage,
+    ExceptionNeutralisation,
     SautPage.configure({ libelle: libelleSautPage || '' }),
     Table.configure({ resizable: true, cellMinWidth: 40 }),
     TableauxRapport.configure({ libelle: libelleTableau || '', decalage: decalageTableaux || null }),
