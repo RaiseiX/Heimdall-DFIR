@@ -1,5 +1,7 @@
 import { Pool, PoolClient } from 'pg';
 import { semerBrouillonModele } from './modeleDocRegistry';
+import { diffConfiance } from './reportConfiance';
+import type { Confiance } from './reportNeutralisation';
 import {
   CandidatResolution, choisirResolution, configDepuisContenu, contenuDepuisConfigLegacy, empreinteContenu, fusionnerConfigLegacy, jsonCanonique, longueurPoints, validerContenu, verifierTexte,
 } from './reportTemplates';
@@ -183,6 +185,12 @@ async function insererRevision(c: Queryable, templateId: number, numero: number,
   return rows[0];
 }
 
+function detailsNeutralisationCreation(contenu: any): { neutralisation?: { ajoutes: Confiance; retires: Confiance } } {
+  const { ajoutes, retires } = diffConfiance(null, contenu?.neutralisation?.confiance);
+  if (!ajoutes.domaines.length && !ajoutes.plages.length) return {};
+  return { neutralisation: { ajoutes, retires } };
+}
+
 export async function creerModele(pool: Pool, options: Acteur & { nom: unknown; description?: unknown } & EntreeContenu): Promise<any> {
   const nom = nomValide(options.nom);
   const description = descriptionValide(options.description);
@@ -207,7 +215,7 @@ export async function creerModele(pool: Pool, options: Acteur & { nom: unknown; 
       action: 'report_template_created',
       entityType: 'report_template_rev',
       entityId: rev.id,
-      details: { template_id: id, nom, origine: 'cree', numero: 1, empreinte: rev.empreinte },
+      details: { template_id: id, nom, origine: 'cree', numero: 1, empreinte: rev.empreinte, ...detailsNeutralisationCreation(contenu) },
       ipAddress: options.ip ?? null,
     });
     return lireModele(c, id);
@@ -279,6 +287,7 @@ export async function creerModeleImporte(pool: Pool, options: OptionsImport): Pr
         lignes_rapport: options.lignesRapport,
         categories: categoriesFixes(options.categories),
         revision_neutre: { numero: 1, empreinte: rev.empreinte },
+        ...detailsNeutralisationCreation(neutre),
       },
       ipAddress: options.ip ?? null,
     });
@@ -327,7 +336,7 @@ export async function creerModeleDepuisContenu(pool: Pool, options: OptionsCreat
       action: options.action,
       entityType: 'report_template_rev',
       entityId: rev.id,
-      details: { template_id: id, nom, origine: options.origine, numero: 1, empreinte: rev.empreinte, ...options.details },
+      details: { template_id: id, nom, origine: options.origine, numero: 1, empreinte: rev.empreinte, ...detailsNeutralisationCreation(options.contenu), ...options.details },
       ipAddress: options.ip ?? null,
     });
     return { id, nom, empreinte: rev.empreinte as string };
@@ -432,6 +441,8 @@ export async function reviserModele(
       'UPDATE report_templates SET name = $1, description = $2, config = $3::jsonb, updated_at = NOW() WHERE id = $4',
       [nom, description, JSON.stringify(config), id],
     );
+    const diffBrut = diffConfiance(derniere?.contenu?.neutralisation?.confiance, contenu?.neutralisation?.confiance);
+    const diffNeutralisation = [diffBrut.ajoutes, diffBrut.retires].some((l) => l.domaines.length || l.plages.length) ? diffBrut : null;
     const shaDepuisImport = revisionCreee && t.origine === 'importe' && revision.numero === 2 ? await sha256Import(c, id) : null;
     await appendAuditRow(c, {
       userId: options.userId,
@@ -449,6 +460,7 @@ export async function reviserModele(
         description_avant: t.description ?? '',
         description_apres: description,
         ...(collaboration ? { collaboration } : {}),
+        ...(diffNeutralisation ? { neutralisation: diffNeutralisation } : {}),
         ...(shaDepuisImport ? { depuis_import: { sha256_docx: shaDepuisImport } } : {}),
       },
       ipAddress: options.ip ?? null,

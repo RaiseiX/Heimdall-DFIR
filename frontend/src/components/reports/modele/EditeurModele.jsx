@@ -11,10 +11,11 @@ import OngletStyle from './OngletStyle';
 import OngletBandes from './OngletBandes';
 import OngletGarde from './OngletGarde';
 import OngletFiligrane from './OngletFiligrane';
+import OngletNeutralisation from './OngletNeutralisation';
 import RapportImport from './RapportImport';
 import './editeurModele.css';
 
-const ONGLETS = ['structure', 'style', 'bandes', 'garde', 'filigrane'];
+const ONGLETS = ['structure', 'style', 'bandes', 'garde', 'filigrane', 'neutralisation'];
 const VARIANTES = ['garde', 'corps', 'annexes'];
 
 function court(v, vide) {
@@ -109,7 +110,7 @@ function Editeur({ id, ecriture, socket, onFermer, onDuplique, rapportImport, on
       else setExport({ enCours: false, erreur: statut === 403 ? 'interdit' : 'echec' });
     }
   };
-  const Onglet = { structure: OngletStructure, style: OngletStyle, bandes: OngletBandes, garde: OngletGarde, filigrane: OngletFiligrane }[onglet];
+  const Onglet = { structure: OngletStructure, style: OngletStyle, bandes: OngletBandes, garde: OngletGarde, filigrane: OngletFiligrane, neutralisation: OngletNeutralisation }[onglet];
 
   return (
     <EditeurContexte.Provider value={contexte}>

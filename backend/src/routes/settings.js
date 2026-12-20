@@ -3,7 +3,7 @@
 // Write: admin only.
 const express = require('express');
 const { pool } = require('../config/database');
-const { authenticate, requireRole, auditLog } = require('../middleware/auth');
+const { authenticate, requireRole, auditLog, auditCritical } = require('../middleware/auth');
 const logger = require('../config/logger').default;
 
 const router = express.Router();
@@ -281,6 +281,62 @@ router.post('/retention/run', authenticate, requireRole('admin'), async (req, re
     res.json(result);
   } catch (err) {
     logger.error('settings.retention run:', err.message);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+const { diffConfiance, normaliserConfianceStricte, lire: lireConfiance } = require('../services/reportConfiance');
+
+function confianceStockee(valeur) {
+  return lireConfiance(valeur && typeof valeur === 'object' ? valeur.confiance : null);
+}
+
+router.get('/report-neutralisation', authenticate, async (req, res) => {
+  try {
+    const r = await pool.query(`SELECT value FROM system_settings WHERE key = 'report_neutralisation'`);
+    res.json({ confiance: confianceStockee(r.rows[0]?.value) });
+  } catch (err) {
+    logger.error('settings.report-neutralisation GET:', err.message);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+router.put('/report-neutralisation', authenticate, requireRole('team_lead'), async (req, res) => {
+  try {
+    const corps = req.body && typeof req.body === 'object' ? req.body : {};
+    const brut = corps.confiance && typeof corps.confiance === 'object' ? corps.confiance : corps;
+    const n = normaliserConfianceStricte(brut);
+    if ('erreurs' in n) {
+      try {
+        await auditLog(req.user.id, 'report_neutralisation_confiance_refusee', 'system', null, { erreurs: n.erreurs.length }, req.ip);
+      } catch (e) {
+        logger.warn('settings.report-neutralisation refusal audit failed:', e && e.message);
+      }
+      return res.status(400).json({ erreurs: n.erreurs });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['report_neutralisation']);
+      const avant = await client.query(`SELECT value FROM system_settings WHERE key = 'report_neutralisation' FOR UPDATE`);
+      const diff = diffConfiance(confianceStockee(avant.rows[0]?.value), n);
+      await client.query(
+        `INSERT INTO system_settings (key, value, updated_at, updated_by)
+         VALUES ('report_neutralisation', $1, NOW(), $2)
+         ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = NOW(), updated_by = $2`,
+        [JSON.stringify({ confiance: n }), req.user.id]
+      );
+      await auditCritical(client, req.user.id, 'report_neutralisation_confiance', 'system', null, diff, req.ip);
+      await client.query('COMMIT');
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch (e) { logger.warn('settings.report-neutralisation rollback failed:', e && e.message); }
+      throw err;
+    } finally {
+      client.release();
+    }
+    res.json({ confiance: n });
+  } catch (err) {
+    logger.error('settings.report-neutralisation PUT:', err.message);
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });
