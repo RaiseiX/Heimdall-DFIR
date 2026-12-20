@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { mentionValide, assainirLibelle, CHEMIN_OCTETS_MAX } from './reportMentionsModele';
 import type { TypeMention } from './reportMentionsModele';
+import { trouverIndicateurs, INVISIBLES_RE as INVISIBLES_NEUTRALISATION_RE } from './reportNeutralisation';
 
 export type Span = {
   text: string;
@@ -16,6 +17,7 @@ export type Span = {
   ia?: string;
   mention?: { type: TypeMention; id: string; empreinte?: string };
   note?: string;
+  neutralisation?: { valeur: string; raison: string };
 };
 
 export type Nature = 'constat' | 'interpretation' | 'hypothese';
@@ -56,6 +58,48 @@ export const INVISIBLES_RE = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F\\u200B-
 const INVISIBLES_CODE_RE = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
 const INTERDITS_RE = new RegExp('[\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u180e\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u2064\\u3000\\ufeff]');
 const ABSOLU_RE = /^https?:\/\/[^/\\]/i;
+
+const EXCEPTION_VALEUR_MAX = 2048;
+const EXCEPTION_RAISON_MIN = 3;
+const EXCEPTION_RAISON_MAX = 300;
+const EXCEPTION_RAISON_INTERDITS_RE = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F]');
+const EXCEPTIONS_LUES_MAX = 200;
+const VERDICTS_MEMO_MAX = 1000;
+const verdictsExceptions = new Map<string, boolean>();
+
+function exceptionValideMemo(v: unknown): v is { valeur: string; raison: string } {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const { valeur, raison } = v as { valeur?: unknown; raison?: unknown };
+  if (typeof valeur !== 'string' || typeof raison !== 'string') return exceptionValide(v);
+  const cle = valeur + '\u0000' + raison;
+  const connu = verdictsExceptions.get(cle);
+  const forme = Object.keys(v).length === 2 && Object.getPrototypeOf(v) === Object.prototype;
+  if (connu !== undefined && forme) return connu;
+  const verdict = exceptionValide(v);
+  if (forme) {
+    if (verdictsExceptions.size >= VERDICTS_MEMO_MAX) verdictsExceptions.clear();
+    verdictsExceptions.set(cle, verdict);
+  }
+  return verdict;
+}
+
+export function exceptionValide(v: unknown): v is { valeur: string; raison: string } {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return false;
+  const cles = Object.keys(v);
+  if (cles.length !== 2 || !cles.includes('valeur') || !cles.includes('raison')) return false;
+  const { valeur, raison } = v as { valeur: unknown; raison: unknown };
+  if (typeof valeur !== 'string' || valeur.length < 1 || valeur.length > EXCEPTION_VALEUR_MAX) return false;
+  if (INVISIBLES_NEUTRALISATION_RE.test(valeur) || EXCEPTION_RAISON_INTERDITS_RE.test(valeur)) return false;
+  const trouves = trouverIndicateurs(valeur);
+  if (trouves.length !== 1 || trouves[0].debut !== 0 || trouves[0].fin !== valeur.length) return false;
+  if (typeof raison !== 'string') return false;
+  if (raison !== raison.trim()) return false;
+  if (raison.length < EXCEPTION_RAISON_MIN || raison.length > EXCEPTION_RAISON_MAX) return false;
+  if (EXCEPTION_RAISON_INTERDITS_RE.test(raison) || INVISIBLES_NEUTRALISATION_RE.test(raison)) return false;
+  return true;
+}
 
 export function FRAGMENT(cle: string): string {
   return 'riche:' + cle;
@@ -243,6 +287,7 @@ function formatSpan(span: Span): Record<string, unknown> {
   else if (span.subscript) attrs.subscript = {};
   if (couleurValide(span.highlight)) attrs.highlight = { couleur: span.highlight };
   if (typeof span.link === 'string' && lienAutorise(span.link)) attrs.link = { href: span.link };
+  if (!span.code && exceptionValide(span.neutralisation)) attrs.neutralisation = { valeur: span.neutralisation.valeur, raison: span.neutralisation.raison };
   if (typeof span.ia === 'string') attrs.ia = { modele: span.ia };
   return attrs;
 }
@@ -373,7 +418,7 @@ export function ecrireBlocs(fragment: Y.XmlFragment, blocs: Bloc[]): void {
   else faire();
 }
 
-type Etat = { blocs: number; caracteres: number; tronque: boolean };
+type Etat = { blocs: number; caracteres: number; tronque: boolean; exceptions: number };
 
 function prendre(etat: Etat, texte: string): string {
   if (etat.tronque) return '';
@@ -404,7 +449,7 @@ function attributsDe(noeud: Y.XmlElement): Record<string, unknown> {
   }
 }
 
-function marquesDe(attributs: Record<string, any> | undefined): Omit<Span, 'text'> {
+function marquesDe(attributs: Record<string, any> | undefined, etat: Etat): Omit<Span, 'text'> {
   const marques: Omit<Span, 'text'> = {};
   if (!attributs || typeof attributs !== 'object') return marques;
   for (const marque of MARQUES) if (attributs[marque] !== undefined && attributs[marque] !== null) marques[marque] = true;
@@ -414,6 +459,12 @@ function marquesDe(attributs: Record<string, any> | undefined): Omit<Span, 'text
   if (surlignage && typeof surlignage === 'object' && couleurValide(surlignage.couleur)) marques.highlight = surlignage.couleur;
   const href = attributs.link && typeof attributs.link === 'object' ? attributs.link.href : undefined;
   if (typeof href === 'string' && lienAutorise(href)) marques.link = href;
+  if (marques.code !== true && attributs.neutralisation !== undefined && attributs.neutralisation !== null && etat.exceptions < EXCEPTIONS_LUES_MAX) {
+    etat.exceptions += 1;
+    if (exceptionValideMemo(attributs.neutralisation)) {
+      marques.neutralisation = { valeur: attributs.neutralisation.valeur, raison: attributs.neutralisation.raison };
+    }
+  }
   if (attributs.ia !== undefined && attributs.ia !== null) {
     const modele = typeof attributs.ia === 'object' ? attributs.ia.modele : undefined;
     marques.ia = typeof modele === 'string' ? modele.replace(INVISIBLES_RE, '').slice(0, MODELE_MAX) : '';
@@ -429,7 +480,7 @@ function lireSpans(noeud: Y.XmlElement, etat: Etat, avecNotes = true): Span[] {
       for (const op of enfant.toDelta() as { insert?: unknown; attributes?: Record<string, unknown> }[]) {
         if (typeof op.insert !== 'string') continue;
         const propre = prendre(etat, op.insert.replace(INVISIBLES_RE, ''));
-        if (propre) spans.push({ text: propre, ...marquesDe(op.attributes) });
+        if (propre) spans.push({ text: propre, ...marquesDe(op.attributes, etat) });
         if (etat.tronque) break;
       }
     } else if (enfant instanceof Y.XmlElement && enfant.nodeName === 'hardBreak') {
@@ -606,7 +657,7 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
 }
 
 export function lireBlocs(fragment: Y.XmlFragment): Bloc[] {
-  const etat: Etat = { blocs: 0, caracteres: 0, tronque: false };
+  const etat: Etat = { blocs: 0, caracteres: 0, tronque: false, exceptions: 0 };
   const blocs = lireEnfants(fragment, 1, etat);
   if (etat.tronque) blocs.push({ type: 'tronque' });
   return blocs;
