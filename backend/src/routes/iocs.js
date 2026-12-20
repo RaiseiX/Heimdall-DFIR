@@ -9,6 +9,8 @@ const { denoiseByEntity } = require('../services/triageService');
 const logger = require('../config/logger').default;
 const router = express.Router();
 const { hashIocMatchSql, unmatchableIocsSql } = require('../services/hashIocMatch');
+const net = require('net');
+const { refanger } = require('../services/reportNeutralisation');
 router.use(authenticate);
 router.param('caseId', caseAccessParam);
 
@@ -191,9 +193,55 @@ router.get('/:caseId', authenticate, async (req, res) => {
   }
 });
 
+const TYPES_IOC = new Set(['ip', 'domain', 'url', 'hash_md5', 'hash_sha1', 'hash_sha256', 'filename', 'registry_key', 'mutex', 'user_agent', 'email', 'other']);
+const VALEUR_MAX = 500;
+const LABEL = '[\\p{L}\\p{N}\\p{M}_-]+';
+const NOM_RE = new RegExp(`^(?:\\*\\.)?${LABEL}(?:\\.${LABEL})*\\.?$`, 'u');
+const HOTE_URL_RE = new RegExp(`^(?:${LABEL}(?:\\.${LABEL})*|\\[[0-9A-Fa-f:.]+\\])(?::\\d{1,5})?$`, 'u');
+const SCHEMA_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+function ipValide(texte) {
+  if (net.isIP(texte)) return true;
+  const port = /^(.+):(\d{1,5})$/.exec(texte);
+  if (port && net.isIPv4(port[1])) return true;
+  const crochets = /^\[(.+)\](?::\d{1,5})?$/.exec(texte);
+  return Boolean(crochets && net.isIPv6(crochets[1]));
+}
+
+function urlValide(texte) {
+  if (/\s/.test(texte)) return false;
+  const reste = texte.replace(SCHEMA_RE, '');
+  if (!reste) return false;
+  const fin = reste.search(/[/?#\\]/);
+  const autorite = fin < 0 ? reste : reste.slice(0, fin);
+  const hote = autorite.slice(autorite.lastIndexOf('@') + 1);
+  return HOTE_URL_RE.test(hote);
+}
+
+function emailValide(texte) {
+  const i = texte.indexOf('@');
+  if (i <= 0 || texte.lastIndexOf('@') !== i || /\s/.test(texte)) return false;
+  return NOM_RE.test(texte.slice(i + 1));
+}
+
+function erreurIoc(ioc_type, value) {
+  if (typeof ioc_type !== 'string' || !TYPES_IOC.has(ioc_type)) return 'Type d\u2019IOC invalide';
+  if (typeof value !== 'string' || !value.trim()) return 'Valeur d\u2019IOC requise';
+  if (value.length > VALEUR_MAX) return `Valeur d\u2019IOC limitée à ${VALEUR_MAX} caractères`;
+  const texte = refanger(value.trim());
+  let ok = true;
+  if (ioc_type === 'ip') ok = ipValide(texte);
+  else if (ioc_type === 'domain') ok = NOM_RE.test(texte);
+  else if (ioc_type === 'url') ok = urlValide(texte);
+  else if (ioc_type === 'email') ok = emailValide(texte);
+  return ok ? null : `La valeur ne correspond pas au type ${ioc_type}`;
+}
+
 router.post('/:caseId', authenticate, async (req, res) => {
   try {
-    const { ioc_type, value, description, severity, is_malicious, source, first_seen, last_seen, tags } = req.body;
+    const { ioc_type, value, description, severity, is_malicious, source, first_seen, last_seen, tags } = req.body || {};
+    const erreur = erreurIoc(ioc_type, value);
+    if (erreur) return res.status(400).json({ error: erreur });
     const result = await pool.query(
       `INSERT INTO iocs (case_id, ioc_type, value, description, severity, is_malicious, source, first_seen, last_seen, tags, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
@@ -534,6 +582,7 @@ router.post('/:caseId/import-stix', authenticate, async (req, res) => {
 
   const toInsert = [];
   let skipped = 0;
+  let ignores = 0;
 
   for (const bundle of bundles) {
     const objects = Array.isArray(bundle.objects) ? bundle.objects : [];
@@ -541,6 +590,7 @@ router.post('/:caseId/import-stix', authenticate, async (req, res) => {
       if (obj.type !== 'indicator') continue;
       const parsed = parsePattern(obj.pattern);
       if (!parsed) { skipped++; continue; }
+      if (erreurIoc(parsed.ioc_type, parsed.value)) { ignores++; continue; }
 
       const labels = Array.isArray(obj.labels) ? obj.labels : [];
       const isMalicious = labels.some(l =>
@@ -566,7 +616,7 @@ router.post('/:caseId/import-stix', authenticate, async (req, res) => {
   }
 
   if (toInsert.length === 0) {
-    return res.json({ created: 0, skipped, errors: 0,
+    return res.json({ created: 0, skipped, ignores, errors: 0,
       message: 'Aucun indicateur STIX trouvé dans les bundles fournis.' });
   }
 
@@ -591,10 +641,10 @@ router.post('/:caseId/import-stix', authenticate, async (req, res) => {
   }
 
   await auditLog(req.user.id, 'import_stix', 'iocs', caseId,
-    { created, skipped, bundles_count: bundles.length }, req.ip).catch(() => {});
+    { created, skipped, ignores, bundles_count: bundles.length }, req.ip).catch(() => {});
 
-  res.json({ created, skipped, errors,
-    message: `${created} IOC(s) importé(s), ${skipped} ignoré(s), ${errors} erreur(s).` });
+  res.json({ created, skipped, ignores, errors,
+    message: `${created} IOC(s) importé(s), ${skipped + ignores} ignoré(s), ${errors} erreur(s).` });
 });
 
 router.get('/:value/cross-cases', authenticate, async (req, res) => {

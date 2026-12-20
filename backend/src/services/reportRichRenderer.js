@@ -3,6 +3,7 @@ const { MX, CW, geoDe, INK, SUB, FAINT, HAIR, PANEL, F, FB, FI, FBI, FM, FMB } =
 const crypto = require('crypto');
 const { nettoyerTexteUnicode } = require('./reportTexte');
 const { validerImage, LIMITES_CAPTURE } = require('./reportIdentite');
+const { estDeConfiance } = require('./reportNeutralisation');
 
 const PAGES_MAX = 200;
 const IMAGES_DESSINEES_MAX = 100;
@@ -323,6 +324,11 @@ function appelsDeNotes(doc, spans) {
   });
 }
 
+function lienPermis(href, style) {
+  if (!style.confiance) return false;
+  return estDeConfiance('url', href, style.confiance);
+}
+
 function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
   const liste = (appelsDeNotes(doc, spans) || []).filter((s) => s && s.text !== undefined && propre(s.text, style) !== '');
   if (!liste.length) return false;
@@ -334,7 +340,7 @@ function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
   const retirer = surlignes ? installerSurlignage(doc, etatSurlignage) : null;
   try {
     liste.forEach((s, i) => {
-      const lien = typeof s.link === 'string' && LIEN_HTTP.test(s.link) ? s.link : null;
+      const lien = typeof s.link === 'string' && LIEN_HTTP.test(s.link) && lienPermis(s.link, style) ? s.link : null;
       const tailleBase = s.code ? Math.min(taille, style.tailleCode + 1) : taille;
       const surligne = couleurSurlignage(s, style);
       const marque = s.superscript ? 1 : s.subscript ? -1 : 0;

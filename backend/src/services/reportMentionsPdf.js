@@ -1,5 +1,5 @@
 const { resoudreMentions } = require('./reportMentionsResolution');
-const { neutraliserIoc } = require('./reportNeutralisation');
+const { neutraliserIoc, estDeConfiance } = require('./reportNeutralisation');
 const { mentionValide, estTypeIoc } = require('./reportMentionsModele');
 const { lectureSeule } = require('./reportMentionsRecherche');
 const { declencherChemins } = require('./reportMentionsChemins');
@@ -92,9 +92,14 @@ function collecter(blocs) {
 
 const cle = (m) => `${m.type}:${m.id}`;
 
-const texteImprime = (m, statut) => (statut === 'hors_dossier' ? TEXTE_HORS_DOSSIER : estTypeIoc(m.type) ? neutraliserIoc(m.type, m.libelle) : m.libelle);
+const texteImprime = (m, statut, confiance) => {
+  if (statut === 'hors_dossier') return TEXTE_HORS_DOSSIER;
+  if (!estTypeIoc(m.type)) return m.libelle;
+  return estDeConfiance(m.type, m.libelle, confiance) ? m.libelle : neutraliserIoc(m.type, m.libelle);
+};
 
 async function resoudreMentionsPourPdf(db, caseId, blocs, maintenant = new Date(), options = {}) {
+  const confiance = options.confiance || null;
   const { trouvees, malformees } = collecter(blocs);
   if (trouvees.length === 0 && malformees === 0) return { blocs, annexe: null };
 
@@ -120,7 +125,7 @@ async function resoudreMentionsPourPdf(db, caseId, blocs, maintenant = new Date(
     for (const r of resultat.resolutions) statuts.set(cle(r), r.statut);
   }
   const statutDe = (m) => statuts.get(cle(m)) || 'hors_dossier';
-  const texteDe = (m) => (nonVerifiees.has(cle(m)) ? texteImprime(m, 'resolue') : texteImprime(m, statutDe(m)));
+  const texteDe = (m) => (nonVerifiees.has(cle(m)) ? texteImprime(m, 'resolue', confiance) : texteImprime(m, statutDe(m), confiance));
 
   const sortie = {};
   for (const [nom, liste] of Object.entries(blocs)) {
@@ -134,7 +139,7 @@ async function resoudreMentionsPourPdf(db, caseId, blocs, maintenant = new Date(
   if (aResoudre.length === 0) return { blocs: sortie, annexe: null };
   const lignes = aResoudre.map((m) => {
     const statut = statutDe(m);
-    return { libelle: texteImprime(m, statut), type: LIBELLES_TYPE[m.type], etat: LIBELLES_ETAT[statut] };
+    return { libelle: texteImprime(m, statut, confiance), type: LIBELLES_TYPE[m.type], etat: LIBELLES_ETAT[statut] };
   });
   return { blocs: sortie, annexe: { verifieLe: new Date(verifieLe), lignes, autres: nonVerifiees.size } };
 }

@@ -28,6 +28,7 @@ const { sectionsDuModele } = require('./reportSectionsModele');
 const { CLES_SECTIONS } = require('./reportDraftMigration');
 const { estPersonnalise, ouvrirRapport, fermerRapport, sectionsVides } = require('./reportRenduModele');
 const { geometrie } = require('./reportGeometrie');
+const { neutraliserModeleContenu } = require('./reportExportNeutralisation');
 const { dessinerFiligrane, dessinerMarqueApercu } = require('./reportIdentite');
 
 const SEV = {
@@ -94,6 +95,13 @@ function legendeNature(doc, d) {
   const listes = [...Object.values(d.blocs || {}), d.noteBlocs];
   if (!listes.some((b) => Array.isArray(b) && aNature(b))) return;
   para(doc, LEGENDE_NATURE, { color: SUB, size: 8, gap: 8 });
+}
+
+const MENTION_NEUTRALISATION = 'Les adresses IP, domaines, URL et adresses e-mail de ce document sont neutralisés ([.], hxxp), sauf les domaines et plages de la liste de confiance de l’organisation et les exceptions signalées. Les valeurs exactes figurent dans la liste des IOC de l’affaire. Aucun lien de ce document ne pointe vers un indicateur.';
+
+function mentionNeutralisation(doc, d) {
+  if (!d.neutralisation) return;
+  para(doc, MENTION_NEUTRALISATION, { color: SUB, size: 8, gap: 8 });
 }
 
 const MODELE_IA_SUR = /^[A-Za-z0-9._:-]{1,80}$/;
@@ -1088,6 +1096,7 @@ function renderModele(doc, d, A, contenu, passe) {
   legendeNature(doc, d);
   drawSources(doc, d, n, A);
   drawMentions(doc, d, n, A);
+  mentionNeutralisation(doc, d);
 
   finaliserStructure(doc, passe, true, A);
   if (mesure) return { logosIgnores: [], sectionsVides: [] };
@@ -1110,6 +1119,9 @@ function rendreUnePasse(doc, donnees, passe) {
   const d = { ...donnees, budgetPages: { pages: 0, max: donnees.pagesMax || PAGES_MAX, marque: false } };
   const A = (d.accentColor && /^#([0-9a-f]{6})$/i.test(d.accentColor) && d.accentColor.toLowerCase() !== '#00d4ff') ? d.accentColor : '#6E56CF';
   const sec = d.activeSections || new Set();
+  if (d.neutralisation) d.styleBlocs = { ...(d.styleBlocs || STYLE_BLOCS), confiance: d.neutralisation.confiance || { domaines: [], plages: [] } };
+
+  if (d.neutralisation && d.modeleContenu) d.modeleContenu = neutraliserModeleContenu(d.modeleContenu, d.neutralisation.confiance);
 
   configurerStructure(doc, { reglages: passe.reglages, reperes: passe.reperes, mesure });
 
@@ -1151,6 +1163,7 @@ function rendreUnePasse(doc, donnees, passe) {
   legendeNature(doc, d);
   drawSources(doc, d, n, A);
   drawMentions(doc, d, n, A);
+  mentionNeutralisation(doc, d);
 
   finaliserStructure(doc, passe, false, A);
   if (mesure) return { logosIgnores: [], sectionsVides: [] };
