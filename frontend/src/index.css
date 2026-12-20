@@ -2958,3 +2958,19 @@ svg.lucide { stroke-width: 1.6px; }
   .fl-hist-principal { border-right: 0; border-bottom: 1px solid var(--fl-border); }
   .fl-hist-defilant { max-height: 60vh; }
 }
+
+.fl-neutr-liste { padding: 16px 0; border-bottom: 1px solid var(--fl-border2); }
+.fl-neutr-titre { margin: 0; color: var(--fl-text); font-family: var(--f-ui, "Inter", sans-serif); font-weight: 500; }
+.fl-neutr-aide { margin: 3px 0 10px; color: var(--fl-muted); font-family: var(--f-ui, "Inter", sans-serif); }
+.fl-neutr-vide { margin: 0; color: var(--fl-muted); font-family: var(--f-mono, "JetBrains Mono", monospace); }
+.fl-neutr-valeurs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fl-neutr-ligne { display: flex; align-items: center; gap: 12px; }
+.fl-neutr-valeur { font-family: var(--f-mono, "JetBrains Mono", monospace); color: var(--fl-text); }
+.fl-neutr-ajout { display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.fl-neutr-champ { display: flex; flex-direction: column; gap: 4px; color: var(--fl-dim); font-family: var(--f-ui, "Inter", sans-serif); }
+.fl-neutr-erreurs { margin: 8px 0 0; padding: 0; list-style: none; color: var(--fl-danger); font-family: var(--f-mono, "JetBrains Mono", monospace); }
+.fl-neutr-panne { margin-top: 16px; color: var(--fl-danger); font-family: var(--f-ui, "Inter", sans-serif); }
+.fl-neutr-lecture { margin: 8px 0 0; color: var(--fl-muted); font-family: var(--f-ui, "Inter", sans-serif); }
+.fl-neutr-actions { margin-top: 16px; }
+.fl-neutr-ok { color: var(--fl-ok); font-family: var(--f-ui, "Inter", sans-serif); }
+.fl-neutr-ko { color: var(--fl-danger); font-family: var(--f-ui, "Inter", sans-serif); }

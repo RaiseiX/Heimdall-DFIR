@@ -106,7 +106,8 @@
       "account": "Account",
       "workspace": "Workspace",
       "platform": "Platform",
-      "appearance": "Appearance"
+      "appearance": "Appearance",
+      "reports": "Reports"
     },
     "nav": {
       "profile": "Profile",
@@ -123,7 +124,8 @@
       "theme": "Theme",
       "density": "Density",
       "shortcuts": "Keyboard shortcuts",
-      "rules_import": "Rule import"
+      "rules_import": "Rule import",
+      "neutralisation": "Trust list"
     },
     "messages": {
       "saved": "✓ Saved",
@@ -434,6 +436,34 @@
       "sigma_count": "{{total}} rules in library",
       "count_unavailable": "Count unavailable",
       "action": "Import from GitHub"
+    },
+    "neutralisation": {
+      "title": "Platform trust list",
+      "desc": "Domains and IP ranges that report exports do not neutralise. Each template can add its own list.",
+      "lecture_seule": "This list is read only. Only team leads and administrators can change it.",
+      "chargement": "Loading the list",
+      "erreur_chargement": "Could not load the trust list.",
+      "reessayer": "Retry",
+      "ajouter": "Add",
+      "retirer": "Remove",
+      "enregistrer": "Save",
+      "enregistre": "List saved",
+      "refuse": "The list was rejected, fix the values listed below.",
+      "echec": "Saving failed.",
+      "domaines": {
+        "titre": "Trusted domains",
+        "aide": "A domain also covers its subdomains. 200 entries at most, no single-label domain.",
+        "vide": "No trusted domain",
+        "ajouter_libelle": "Add a domain",
+        "retirer_valeur": "Remove domain {{valeur}}"
+      },
+      "plages": {
+        "titre": "Trusted IP ranges",
+        "aide": "CIDR notation. IPv4 from /8, IPv6 from /16.",
+        "vide": "No trusted IP range",
+        "ajouter_libelle": "Add an IP range",
+        "retirer_valeur": "Remove range {{valeur}}"
+      }
     }
   },
   "case": {

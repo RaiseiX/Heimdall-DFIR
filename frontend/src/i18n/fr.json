@@ -106,7 +106,8 @@
       "account": "Compte",
       "workspace": "Espace de travail",
       "platform": "Plateforme",
-      "appearance": "Apparence"
+      "appearance": "Apparence",
+      "reports": "Rapports"
     },
     "nav": {
       "profile": "Profil",
@@ -123,7 +124,8 @@
       "theme": "Thème",
       "density": "Densité",
       "shortcuts": "Raccourcis clavier",
-      "rules_import": "Import de règles"
+      "rules_import": "Import de règles",
+      "neutralisation": "Liste de confiance"
     },
     "messages": {
       "saved": "✓ Enregistré",
@@ -434,6 +436,34 @@
       "sigma_count": "{{total}} règles en bibliothèque",
       "count_unavailable": "Comptage indisponible",
       "action": "Importer depuis GitHub"
+    },
+    "neutralisation": {
+      "title": "Liste de confiance de la plateforme",
+      "desc": "Domaines et plages IP que les exports de rapport ne neutralisent pas. Chaque modèle peut ajouter sa propre liste.",
+      "lecture_seule": "Cette liste est en lecture seule. Seuls les chefs d'équipe et les administrateurs peuvent la modifier.",
+      "chargement": "Chargement de la liste",
+      "erreur_chargement": "Impossible de charger la liste de confiance.",
+      "reessayer": "Réessayer",
+      "ajouter": "Ajouter",
+      "retirer": "Retirer",
+      "enregistrer": "Enregistrer",
+      "enregistre": "Liste enregistrée",
+      "refuse": "La liste est refusée, corrigez les valeurs signalées.",
+      "echec": "L'enregistrement a échoué.",
+      "domaines": {
+        "titre": "Domaines de confiance",
+        "aide": "Un domaine couvre aussi ses sous-domaines. 200 entrées au plus, sans domaine d'un seul label.",
+        "vide": "Aucun domaine de confiance",
+        "ajouter_libelle": "Ajouter un domaine",
+        "retirer_valeur": "Retirer le domaine {{valeur}}"
+      },
+      "plages": {
+        "titre": "Plages IP de confiance",
+        "aide": "Notation CIDR. IPv4 à partir de /8, IPv6 à partir de /16.",
+        "vide": "Aucune plage IP de confiance",
+        "ajouter_libelle": "Ajouter une plage IP",
+        "retirer_valeur": "Retirer la plage {{valeur}}"
+      }
     }
   },
   "case": {

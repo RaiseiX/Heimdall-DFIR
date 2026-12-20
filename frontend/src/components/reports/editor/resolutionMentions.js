@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, NodeSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { mentionValide } from '../collab/mentionRapport';
+import { neutraliserValeur } from '../../../lib/neutralisation';
 
 export const cleResolution = new PluginKey('resolutionMentions');
 
@@ -13,62 +14,8 @@ const ATTENTE_RELANCE_MS = 30 * 1000;
 const ATTENTE_RELANCES_MAX = 40;
 const STATUTS = ['resolue', 'modifiee', 'supprimee', 'introuvable', 'hors_dossier', 'en_attente'];
 
-const SCHEMA_RE = /^([a-z][a-z0-9+.-]*):\/\//i;
-const NOM_NEUTRALISE_RE = /\[\.\][^.]*$/;
-const V6_NEUTRALISE_RE = /\[:\][^:]*$/;
-const CROCHETS_RE = /^\[(.*)\](:\d*)?$/;
-
-function remplacerDernier(texte, car, remplacement) {
-  const i = texte.lastIndexOf(car);
-  return i < 0 ? texte : texte.slice(0, i) + remplacement + texte.slice(i + 1);
-}
-
-function neutraliserNom(nom) {
-  return NOM_NEUTRALISE_RE.test(nom) ? nom : remplacerDernier(nom, '.', '[.]');
-}
-
-function neutraliserV6(adresse) {
-  return V6_NEUTRALISE_RE.test(adresse) ? adresse : remplacerDernier(adresse, ':', '[:]');
-}
-
-function neutraliserHote(hote) {
-  const crochets = CROCHETS_RE.exec(hote);
-  if (crochets) return `[${neutraliserV6(crochets[1])}]${crochets[2] ?? ''}`;
-  const deuxPoints = hote.split(':').length - 1;
-  if (deuxPoints === 0) return neutraliserNom(hote);
-  if (deuxPoints === 1) {
-    const i = hote.indexOf(':');
-    return neutraliserNom(hote.slice(0, i)) + hote.slice(i);
-  }
-  return neutraliserV6(hote);
-}
-
-function neutraliserUrl(valeur) {
-  const m = SCHEMA_RE.exec(valeur);
-  let prefixe = '';
-  let reste = valeur;
-  if (m) {
-    let schema = m[1];
-    const bas = schema.toLowerCase();
-    if (bas === 'http' || bas === 'https') schema = 'hxx' + bas.slice(3);
-    prefixe = `${schema}://`;
-    reste = valeur.slice(m[0].length);
-  }
-  const fin = reste.search(/[/?#]/);
-  const autorite = fin < 0 ? reste : reste.slice(0, fin);
-  const suite = fin < 0 ? '' : reste.slice(fin);
-  const arobase = autorite.lastIndexOf('@');
-  const identite = arobase < 0 ? '' : autorite.slice(0, arobase + 1);
-  const hote = arobase < 0 ? autorite : autorite.slice(arobase + 1);
-  return `${prefixe}${identite}${neutraliserHote(hote)}${suite}`;
-}
-
 export function formePdf(type, valeur) {
-  const v = valeur === undefined || valeur === null ? '' : String(valeur);
-  if (type === 'ip') return neutraliserHote(v);
-  if (type === 'domain') return neutraliserNom(v);
-  if (type === 'url') return neutraliserUrl(v);
-  return v;
+  return neutraliserValeur(type, valeur);
 }
 
 export const clePourMention = (type, id) => `${type}:${id}`;

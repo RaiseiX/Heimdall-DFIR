@@ -25,7 +25,8 @@
       "style": "Style",
       "bandes": "Header and footer",
       "garde": "Cover page",
-      "filigrane": "Watermark"
+      "filigrane": "Watermark",
+      "neutralisation": "Neutralisation"
     },
     "variantes": {
       "garde": "Cover page",
@@ -333,6 +334,27 @@
         "interdit": "Your permissions do not allow creating a template.",
         "echec": "The creation failed. Try again."
       }
+    },
+    "neutralisation": {
+      "ajouter": "Add",
+      "retirer": "Remove",
+      "domaines": {
+        "titre": "Trusted domains",
+        "aide": "A trusted domain also covers its subdomains. It stays readable and clickable in the PDF.",
+        "vide": "No trusted domain",
+        "ajouter_libelle": "Add a domain",
+        "retirer_valeur": "Remove domain {{valeur}}"
+      },
+      "plages": {
+        "titre": "Trusted IP ranges",
+        "aide": "A range in CIDR notation, for example 10.0.0.0/8. Addresses inside it are not neutralised.",
+        "vide": "No trusted IP range",
+        "ajouter_libelle": "Add an IP range",
+        "retirer_valeur": "Remove range {{valeur}}"
+      },
+      "portee_titre": "Scope of this list",
+      "portee": "It adds to the platform trust list for reports that use this template.",
+      "portee_audit": "Every revision keeps the list; additions and removals are written to the audit."
     }
   }
 }

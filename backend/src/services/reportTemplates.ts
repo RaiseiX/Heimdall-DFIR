@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { normaliserConfianceStricte } from './reportConfiance';
 
 export const FORMAT_MODELE = 'heimdall-report-template';
 export const VERSION_MODELE = 1;
@@ -268,6 +269,15 @@ function validerIdentite(c: Validation, v: unknown) {
   }
 }
 
+function validerNeutralisation(c: Validation, v: unknown) {
+  const n = c.objet(v, 'neutralisation', ['confiance']);
+  if (!n || !aCle(n, 'confiance')) return;
+  const conf = c.objet(n.confiance, 'neutralisation.confiance', ['domaines', 'plages']);
+  if (!conf) return;
+  const r = normaliserConfianceStricte(conf);
+  if ('erreurs' in r) for (const e of r.erreurs) c.err(`neutralisation.confiance.${e.chemin}`, e.message);
+}
+
 export function validerContenu(contenu: unknown, options: OptionsValidation): ResultatValidation {
   const c = new Validation();
   if (!estObjet(contenu)) {
@@ -285,7 +295,7 @@ export function validerContenu(contenu: unknown, options: OptionsValidation): Re
     c.err('', `taille maximale de ${TAILLE_MAX_OCTETS} octets depassee`);
     return { ok: false, erreurs: c.erreurs };
   }
-  c.objet(contenu, '', ['format', 'version', 'rendu', 'structure', 'style', 'identite']);
+  c.objet(contenu, '', ['format', 'version', 'rendu', 'structure', 'style', 'identite', 'neutralisation']);
   if (contenu.format !== FORMAT_MODELE) c.err('format', `format ${FORMAT_MODELE} attendu`);
   if (contenu.version !== VERSION_MODELE) c.err('version', `version ${VERSION_MODELE} attendue`);
   if (aCle(contenu, 'rendu') && contenu.rendu !== RENDU_INTEGRE) c.err('rendu', `rendu ${RENDU_INTEGRE} attendu`);
@@ -293,6 +303,7 @@ export function validerContenu(contenu: unknown, options: OptionsValidation): Re
   else validerStructure(c, contenu.structure);
   if (aCle(contenu, 'style')) validerStyle(c, contenu.style);
   if (aCle(contenu, 'identite')) validerIdentite(c, contenu.identite);
+  if (aCle(contenu, 'neutralisation')) validerNeutralisation(c, contenu.neutralisation);
   for (const r of c.refs) {
     if (!options.assets.has(r.asset)) c.err(r.chemin, 'asset inconnu pour ce modele');
   }

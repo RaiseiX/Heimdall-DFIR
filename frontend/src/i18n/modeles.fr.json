@@ -25,7 +25,8 @@
       "style": "Style",
       "bandes": "En-tête et pied",
       "garde": "Page de garde",
-      "filigrane": "Filigrane"
+      "filigrane": "Filigrane",
+      "neutralisation": "Neutralisation"
     },
     "variantes": {
       "garde": "Page de garde",
@@ -333,6 +334,27 @@
         "interdit": "Vos droits ne permettent pas de créer un modèle.",
         "echec": "La création a échoué. Réessayez."
       }
+    },
+    "neutralisation": {
+      "ajouter": "Ajouter",
+      "retirer": "Retirer",
+      "domaines": {
+        "titre": "Domaines de confiance",
+        "aide": "Un domaine de confiance couvre aussi ses sous-domaines. Il reste lisible et cliquable dans le PDF.",
+        "vide": "Aucun domaine de confiance",
+        "ajouter_libelle": "Ajouter un domaine",
+        "retirer_valeur": "Retirer le domaine {{valeur}}"
+      },
+      "plages": {
+        "titre": "Plages IP de confiance",
+        "aide": "Une plage en notation CIDR, par exemple 10.0.0.0/8. Les adresses incluses ne sont pas neutralisées.",
+        "vide": "Aucune plage IP de confiance",
+        "ajouter_libelle": "Ajouter une plage IP",
+        "retirer_valeur": "Retirer la plage {{valeur}}"
+      },
+      "portee_titre": "Portée de cette liste",
+      "portee": "Elle s'ajoute à la liste de confiance de la plateforme pour les rapports qui utilisent ce modèle.",
+      "portee_audit": "Chaque révision garde la liste ; les ajouts et retraits sont inscrits dans l'audit."
     }
   }
 }

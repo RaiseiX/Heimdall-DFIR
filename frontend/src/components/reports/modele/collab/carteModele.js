@@ -1,6 +1,6 @@
 const RE_CLE_SECTION = /^[a-z0-9_]{1,40}$/;
 const CHAMPS_SECTION = ['titre', 'texte_fixe', 'obligatoire'];
-const RACINES = ['structure', 'style', 'identite'];
+const RACINES = ['structure', 'style', 'identite', 'neutralisation'];
 const INTERDITS = new Set(['__proto__', 'prototype', 'constructor']);
 const PREFIXE_SECTION = 'structure.section.';
 const CLE_ORDRE = 'structure.sections';
@@ -10,6 +10,7 @@ const B = '(?:entete|pied)';
 const ATOMIQUES = [
   /^structure\.sections_donnees$/,
   /^style\.palette$/,
+  /^neutralisation\.confiance\.(?:domaines|plages)$/,
   new RegExp(`^identite\\.pages\\.${V}\\.logos$`),
   new RegExp(`^identite\\.pages\\.${V}\\.${B}\\.(?:fond|texte)$`),
   new RegExp(`^identite\\.pages\\.${V}\\.garde\\.fond$`),
@@ -24,6 +25,7 @@ const FEUILLES = [
   /^style\.titres\.h[123]\.(?:taille_pt|couleur|graisse)$/,
   /^style\.palette$/,
   /^style\.accent$/,
+  /^neutralisation\.confiance\.(?:domaines|plages)$/,
   /^identite\.(?:organisation|classification|pied_texte)$/,
   new RegExp(`^identite\\.pages\\.${V}\\.logos$`),
   new RegExp(`^identite\\.pages\\.${V}\\.${B}\\.(?:hauteur_mm|filet_pt|fond|texte)$`),

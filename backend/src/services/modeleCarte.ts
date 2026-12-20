@@ -17,6 +17,7 @@ const VARIANTES = '(?:garde|corps|annexes)';
 const RE_ATOMIQUES = [
   /^structure\.sections_donnees$/,
   /^style\.palette$/,
+  /^neutralisation\.confiance\.(?:domaines|plages)$/,
   new RegExp(`^identite\\.pages\\.${VARIANTES}\\.(?:logos|(?:entete|pied)\\.(?:fond|texte)|garde\\.fond)$`),
 ];
 const RE_SECTION = /^structure\.section\.([a-z0-9_]{1,40})\.(titre|texte_fixe|obligatoire)$/;

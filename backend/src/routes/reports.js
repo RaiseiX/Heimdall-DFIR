@@ -10,6 +10,8 @@ const { caseAccessParam, canAccessCase, ELEVATED } = require('../middleware/case
 const { origineDuNarratif } = require('../services/reportNarrative');
 const { numeroterSources, resoudreSources } = require('../services/reportSources');
 const { resoudreMentionsPourPdf } = require('../services/reportMentionsPdf');
+const { confianceEffective } = require('../services/reportConfiance');
+const { preparerExportNeutralise } = require('../services/reportExportNeutralisation');
 const { resoudreImagesPourPdf, contientImages } = require('../services/reportImages');
 const { latestIntegrityChecks, integrityLabel } = require('../services/reportIntegrity');
 const notebookDocs = require('../services/notebookDocs');
@@ -316,6 +318,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
   let cleApercu = null;
   let versionExport = null;
   let exportTermine = false;
+  let neutralisationAudit = null;
   let reservation = null;
   let reservationImages = null;
   const libererImages = () => {
@@ -726,47 +729,23 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     }
     const numerotes = numeroterSources({ blocs: { ...blocsNarratif, analyst_note: noteBlocsBrutes } });
     const sources = await resoudreSources(pool, caseId, numerotes.sources);
-    const mentionsPdf = await resoudreMentionsPourPdf(pool, caseId, numerotes.blocs);
+    const { confiance, sha256: confianceSha256 } = await confianceEffective(pool, modeleRetenu.contenu);
+    const mentionsPdf = await resoudreMentionsPourPdf(pool, caseId, numerotes.blocs, undefined, { confiance });
     const blocsAvecImages = await resoudreImagesPourPdf(pool, caseId, mentionsPdf.blocs, {
       auditer: (action, details) => auditLog(req.user.id, action, 'case', caseId, details, req.ip),
     });
     const { analyst_note: noteBlocs, ...blocsNumerotes } = blocsAvecImages;
 
-    // margin:0 — the renderer manages all layout/pagination manually. A non-zero
-    // margin makes pdfkit auto-add pages whenever absolute-positioned content
-    // lands below the bottom margin (which exploded the page count and split
-    // save/restore pairs).
-    const { doc, styleBlocs, personnalise } = ouvrirDocument(modeleRetenu.contenu, {
-      Title: `Rapport Forensique - ${caseData.case_number}`,
-      Author: req.user.full_name,
-      Subject: caseData.title,
-      Creator: `Heimdall DFIR v${APP_VERSION}`,
-      ...(versionExport ? { Keywords: `version_id=${versionExport.id}; content_hash=${versionExport.contentHash}; hash_algo=${versionExport.hashAlgo}` } : {}),
-    });
-    const empreintesImages = personnalise ? empreintesLogos(modeleRetenu.contenu) : [];
-    const images = empreintesImages.length && modeleRetenu.templateId
-      ? await lireLogos(pool, modeleRetenu.templateId, empreintesImages)
-      : new Map();
-
-    let stream = null;
-    const morceaux = [];
-    const empreintePdf = crypto.createHash('sha256');
-    if (versionExport) doc.on('data', (morceau) => empreintePdf.update(morceau));
-    if (apercu) {
-      doc.on('data', (morceau) => morceaux.push(morceau));
-      doc.on('error', abandonner);
-    } else {
-      filePath = path.join(process.env.UPLOAD_DIR || '/app/uploads', `report-${caseData.case_number}-${Date.now()}-${crypto.randomUUID()}.pdf`);
-      stream = fs.createWriteStream(filePath, { flags: 'wx' });
-      flux = stream;
-      stream.on('error', abandonner);
-      doc.pipe(stream);
-    }
-
     const evidence   = evidenceResult.rows;
     const highlighted = evidence.filter(e => e.is_highlighted);
 
-    const rendu = renderReport(doc, {
+    const exportNeutralise = preparerExportNeutralise({
+      pdfInfo: {
+        Title: `Rapport Forensique - ${caseData.case_number}`,
+        Author: req.user.full_name,
+        Subject: caseData.title,
+        ...(versionExport ? { Keywords: `version_id=${versionExport.id}; content_hash=${versionExport.contentHash}; hash_algo=${versionExport.hashAlgo}` } : {}),
+      },
       caseData,
       evidence,
       highlighted,
@@ -793,18 +772,59 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       ...(versionExport && versionExport.creeLe ? { maintenant: new Date(versionExport.creeLe) } : {}),
       modeleContenu: modeleRetenu.contenu,
       miseEnPage,
-      fabriqueDoc: () => ouvrirDocument(modeleRetenu.contenu, { Title: 'mesure' }).doc,
-      images,
       iaNonValidee: brouillonRetenu ? brouillonRetenu.iaNonValidee : {},
       narrativeOrigine,
       narrativeModel,
       analystNotes: useDraft ? null : analystNotes,
       sources,
       mentionsAnnexe: mentionsPdf.annexe,
-      styleBlocs: { ...styleBlocs, palette: resoudrePalette(modeleRetenu.contenu) },
       activeSections,
       org, classification, footerText, accentColor,
       generatedBy: req.user.full_name,
+    }, { confiance });
+    const { pdfInfo, ...donneesNeutralisees } = exportNeutralise.donnees;
+    neutralisationAudit = {
+      regle: 'r1',
+      confiance_sha256: confianceSha256,
+      exceptions: exportNeutralise.stats.exceptions,
+      liens_retires: exportNeutralise.stats.liens_retires,
+      indicateurs: exportNeutralise.stats.indicateurs,
+    };
+
+    // margin:0 — the renderer manages all layout/pagination manually. A non-zero
+    // margin makes pdfkit auto-add pages whenever absolute-positioned content
+    // lands below the bottom margin (which exploded the page count and split
+    // save/restore pairs).
+    const { doc, styleBlocs, personnalise } = ouvrirDocument(modeleRetenu.contenu, {
+      ...pdfInfo,
+      Creator: `Heimdall DFIR v${APP_VERSION}`,
+    });
+    const empreintesImages = personnalise ? empreintesLogos(modeleRetenu.contenu) : [];
+    const images = empreintesImages.length && modeleRetenu.templateId
+      ? await lireLogos(pool, modeleRetenu.templateId, empreintesImages)
+      : new Map();
+
+    let stream = null;
+    const morceaux = [];
+    const empreintePdf = crypto.createHash('sha256');
+    if (versionExport) doc.on('data', (morceau) => empreintePdf.update(morceau));
+    if (apercu) {
+      doc.on('data', (morceau) => morceaux.push(morceau));
+      doc.on('error', abandonner);
+    } else {
+      filePath = path.join(process.env.UPLOAD_DIR || '/app/uploads', `report-${caseData.case_number}-${Date.now()}-${crypto.randomUUID()}.pdf`);
+      stream = fs.createWriteStream(filePath, { flags: 'wx' });
+      flux = stream;
+      stream.on('error', abandonner);
+      doc.pipe(stream);
+    }
+
+    const rendu = renderReport(doc, {
+      ...donneesNeutralisees,
+      modeleContenu: modeleRetenu.contenu,
+      fabriqueDoc: () => ouvrirDocument(modeleRetenu.contenu, { Title: 'mesure' }).doc,
+      images,
+      styleBlocs: { ...styleBlocs, palette: resoudrePalette(modeleRetenu.contenu) },
     });
     libererImages();
     if (apercu) {
@@ -859,6 +879,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
             content_hash: versionExport.contentHash,
             hash_algo: versionExport.hashAlgo,
             pdf_sha256: pdfSha256,
+            neutralisation: neutralisationAudit,
             ...(versionExport.quotaDepasse ? { quota_depasse: true } : {}),
             ...(versionExport.reutilisee ? { version_reutilisee: true } : {}),
             ...(versionExport.modificationsExclues ? { modifications_non_enregistrees_exclues: true } : {}),
@@ -881,7 +902,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         [caseId, `Rapport - ${caseData.case_number}`, contenuRapport, req.user.id, filePath]
       );
 
-      await auditLog(req.user.id, 'generate_report', 'report', reportResult.rows[0].id, { case_number: caseData.case_number, template_revision_id: modeleRetenu.revisionId }, req.ip);
+      await auditLog(req.user.id, 'generate_report', 'report', reportResult.rows[0].id, { case_number: caseData.case_number, template_revision_id: modeleRetenu.revisionId, neutralisation: neutralisationAudit }, req.ip);
 
       res.json({
         report: reportResult.rows[0],
