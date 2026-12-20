@@ -330,6 +330,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       decalageTableaux={(decalages[cle] || {}).tableaux || 0}
       decalageNotes={(decalages[cle] || {}).notes || 0}
       titresNumerotes={miseEnPage.reglages.titres_numerotes}
+      confianceModele={styleModele.confiance}
     />
   );
 

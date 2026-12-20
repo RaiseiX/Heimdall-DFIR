@@ -11,6 +11,7 @@ const { genererApercu } = require('../services/reportApercuModele');
 const { POLICES, empreintePolice, empreintesPolice, lirePoliceVerifiee } = require('../services/reportFonts');
 const { geometrie } = require('../services/reportGeometrie');
 const { resoudreStyle, styleVersCss, styleVersPdf, resoudrePalette, paletteVersCss } = require('../services/reportStyle');
+const { lire: lireConfiance } = require('../services/reportConfiance');
 
 const router = express.Router();
 router.use(authenticate);
@@ -132,7 +133,8 @@ router.get('/affaires/:caseId/style', async (req, res) => {
     const modele = { id: resolu.template_id, nom: resolu.nom, numero: resolu.numero, source: resolu.source };
     const palette = resoudrePalette(resolu.contenu);
     const css = { ...styleVersCss(style, geometrie(resolu.contenu)), ...paletteVersCss(palette) };
-    return res.json({ revision_id: resolu.revision_id, css, palette, polices, modele });
+    const neutralisation = { confiance: lireConfiance(resolu.contenu && resolu.contenu.neutralisation ? resolu.contenu.neutralisation.confiance : null) };
+    return res.json({ revision_id: resolu.revision_id, css, palette, polices, modele, neutralisation });
   } catch (err) {
     return repondreErreur(res, 'style', err);
   }
