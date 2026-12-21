@@ -12,6 +12,7 @@ const { POLICES, empreintePolice, empreintesPolice, lirePoliceVerifiee } = requi
 const { geometrie } = require('../services/reportGeometrie');
 const { resoudreStyle, styleVersCss, styleVersPdf, resoudrePalette, paletteVersCss } = require('../services/reportStyle');
 const { lire: lireConfiance } = require('../services/reportConfiance');
+const { verifierCoherenceApprobation } = require('../services/reportRevue');
 
 const router = express.Router();
 router.use(authenticate);
@@ -175,13 +176,23 @@ router.get('/affaires/:caseId/resolu', async (req, res) => {
   }
 });
 
+async function reverifierApprobation(caseId) {
+  try {
+    await verifierCoherenceApprobation(pool, caseId);
+  } catch (err) {
+    logger.error('[report-templates] approval re-check failed:', err && err.message);
+  }
+}
+
 router.put('/affaires/:caseId', ecriture, limiteEcritures, async (req, res) => {
   try {
     const brut = corps(req).template_id;
     if (brut === undefined) return res.status(400).json({ error: 'template_id requis', code: 'template_id_invalide' });
     const id = brut === null ? null : idDansCorps(brut);
     if (brut !== null && id === null) return res.status(400).json({ error: 'template_id invalide', code: 'template_id_invalide' });
-    return res.json(await store.definirModeleAffaire(pool, req.params.caseId, id, acteur(req)));
+    const resultat = await store.definirModeleAffaire(pool, req.params.caseId, id, acteur(req));
+    await reverifierApprobation(req.params.caseId);
+    return res.json(resultat);
   } catch (err) {
     return repondreErreur(res, 'case-template', err);
   }
@@ -193,7 +204,9 @@ router.put('/affaires/:caseId/rapport', ecriture, limiteEcritures, async (req, r
     if (b.revision_id === undefined || (b.revision_id !== null && typeof b.revision_id !== 'string')) {
       return res.status(400).json({ error: 'revision_id requis (identifiant ou null)', code: 'revision_id_invalide' });
     }
-    return res.json(await store.choisirRevisionRapport(pool, req.params.caseId, b.revision_id, acteur(req)));
+    const resultat = await store.choisirRevisionRapport(pool, req.params.caseId, b.revision_id, acteur(req));
+    await reverifierApprobation(req.params.caseId);
+    return res.json(resultat);
   } catch (err) {
     return repondreErreur(res, 'case-report-revision', err);
   }
