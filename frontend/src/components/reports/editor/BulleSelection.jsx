@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bold, Italic, Code, Link } from 'lucide-react';
+import { Bold, Italic, Code, Link, Paperclip } from 'lucide-react';
 import { plagesIa } from './etatSection';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const CTRL = MAC ? 'Meta' : 'Control';
 
-export default function BulleSelection({ editor, rect, onValider, onLien, onFermer }) {
+export default function BulleSelection({ editor, rect, onValider, onLien, onSource, onFermer }) {
   const { t } = useTranslation();
   const k = (cle) => t(`casedetail.redaction.editeur.${cle}`);
   const ref = useRef(null);
@@ -102,6 +102,18 @@ export default function BulleSelection({ editor, rect, onValider, onLien, onFerm
       >
         <Link size={16} aria-hidden="true" />
       </button>
+      {onSource && !actif('code') && (
+        <button
+          type="button"
+          className="fl-redac-outil"
+          aria-label={t('liens.relier')}
+          aria-haspopup="dialog"
+          tabIndex={tab()}
+          onClick={(e) => onSource(e.currentTarget)}
+        >
+          <Paperclip size={16} aria-hidden="true" />
+        </button>
+      )}
       {avecIa && (
         <button type="button" className="fl-redac-outil fl-redac-outil-mot" tabIndex={tab()} onClick={onValider}>{k('ia_valider')}</button>
       )}
