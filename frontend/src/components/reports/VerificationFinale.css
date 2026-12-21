@@ -1,0 +1,15 @@
+.fl-verification { max-width: 560px; }
+.fl-verification-compteurs { margin-top: 4px; }
+.fl-verification-valeur { color: var(--fl-text); font-family: var(--f-mono, 'JetBrains Mono', monospace); text-align: right; }
+.fl-verification-changement { margin: 0; color: var(--fl-warn); }
+.fl-verification-bloquant { margin: 0; color: var(--fl-warn); }
+.fl-verification-confirmation { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; color: var(--fl-text); cursor: pointer; }
+.fl-verification-confirmation input { margin-top: 3px; accent-color: var(--fl-accent); }
+.fl-verification-confirmation input:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+.fl-verification-detail { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.fl-verification-groupe { display: flex; flex-direction: column; gap: 2px; }
+.fl-verification-groupe-titre { margin: 0; font-size: 12px; font-weight: 600; color: var(--fl-dim); }
+.fl-verification-actions { display: flex; justify-content: space-between; align-items: center; }
+.fl-verification-decision { display: flex; gap: 16px; }
+.fl-verification-actions .fl-redac-action:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+.fl-verification-partielle { margin: 0; color: var(--fl-warn); }

@@ -274,6 +274,18 @@ export const reportsAPI = {
     return api.get(`/reports/${caseId}/mentions/recherche`, { params, signal });
   },
   resoudreMentions: (caseId, mentions) => api.post(`/reports/${caseId}/mentions/resolution`, { mentions }),
+  candidatsSource: (caseId, { type, q, limite, signal } = {}) => {
+    const params = { type };
+    if (q) params.q = q;
+    if (limite) params.limite = limite;
+    return api.get(`/reports/${encodeURIComponent(caseId)}/liens/candidats`, { params, signal });
+  },
+  resoudreSources: (caseId, refs) => api.post(`/reports/${encodeURIComponent(caseId)}/liens/resolution`, { refs }),
+  verifierTermes: (caseId, termes, opts = {}) => api.post(`/reports/${encodeURIComponent(caseId)}/coherence/termes`, { termes }, { signal: opts.signal }),
+  couverture: (caseId, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/couverture`, { signal: opts.signal }),
+  ecarterCouverture: (caseId, { type, id, raison }) => api.post(`/reports/${encodeURIComponent(caseId)}/couverture/ecarts`, { type, id, raison }),
+  retirerEcart: (caseId, type, id) => api.delete(`/reports/${encodeURIComponent(caseId)}/couverture/ecarts/${encodeURIComponent(type)}/${encodeURIComponent(id)}`),
+  verificationFinale: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/verification-finale`),
   envoyerImage: (caseId, blob, origine) => api.post(`/reports/${encodeURIComponent(caseId)}/images`, blob, { headers: { 'Content-Type': blob.type, 'X-Image-Origine': origine }, transformRequest: [(corps) => corps] }),
   lireImage: (caseId, sha256, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/images/${encodeURIComponent(sha256)}`, { responseType: 'blob', signal: opts.signal }),
   download: (id) => api.get(`/reports/download/${id}`, { responseType: 'blob' }),
