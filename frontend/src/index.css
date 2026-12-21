@@ -45,6 +45,8 @@
   --fl-papier-fond: #F5F6F8;
   --fl-papier-releve: #EEF0F3;
   --fl-papier-survol: #EEF0F6;
+  --fl-papier-encre: #16181D;
+  --fl-papier-accent: #5B47B8;
   /* ── Backgrounds — 6-tier graphite surface scale ──────── */
   --fl-bg:           #0a0c11;  /* canvas */
   --fl-panel:        #0e1118;  /* panel */
@@ -2690,7 +2692,7 @@ svg.lucide { stroke-width: 1.6px; }
 .fl-redac-modele-alerte { color: var(--fl-text); border-bottom: 1px solid var(--fl-warn); }
 
 .fl-redac-editeur[data-style-modele] .fl-redac-page {
-  --fl-text: var(--rpt-corps-couleur);
+  --fl-text: var(--rpt-corps-couleur, var(--fl-papier-encre));
   --fl-dim: var(--fl-papier-discret);
   --fl-border: var(--fl-papier-trait);
   --fl-border2: var(--fl-papier-trait);
@@ -2698,7 +2700,7 @@ svg.lucide { stroke-width: 1.6px; }
   --fl-card: var(--fl-papier-fond);
   --fl-raised: var(--fl-papier-releve);
   --fl-hover-bg: var(--fl-papier-survol);
-  --fl-accent: var(--rpt-accent);
+  --fl-accent: var(--rpt-accent, var(--fl-papier-accent));
   position: relative;
   box-sizing: border-box;
   width: calc(var(--rpt-largeur-utile) + 80px);
@@ -2706,20 +2708,20 @@ svg.lucide { stroke-width: 1.6px; }
   background: var(--fl-papier);
   border-color: var(--fl-papier);
   border-radius: 0;
-  color: var(--rpt-corps-couleur);
+  color: var(--rpt-corps-couleur, var(--fl-papier-encre));
   color-scheme: light;
 }
-.fl-redac-editeur[data-style-modele] .fl-redac-section-titre { font-family: var(--rpt-police-titres); color: var(--rpt-h1-couleur); }
+.fl-redac-editeur[data-style-modele] .fl-redac-section-titre { font-family: var(--rpt-police-titres); color: var(--rpt-h1-couleur, var(--fl-papier-encre)); }
 .fl-redac-editeur[data-style-modele] .ProseMirror {
   font-family: var(--rpt-police-corps);
   font-size: var(--rpt-corps-taille);
   line-height: var(--rpt-corps-interligne);
-  color: var(--rpt-corps-couleur);
+  color: var(--rpt-corps-couleur, var(--fl-papier-encre));
 }
 .fl-redac-editeur[data-style-modele] .ProseMirror > :not(table):not(pre) { max-width: none; }
-.fl-redac-editeur[data-style-modele] .ProseMirror h4 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h1-taille); font-weight: var(--rpt-h1-graisse); color: var(--rpt-h1-couleur); }
-.fl-redac-editeur[data-style-modele] .ProseMirror h5 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h2-taille); font-weight: var(--rpt-h2-graisse); color: var(--rpt-h2-couleur); }
-.fl-redac-editeur[data-style-modele] .ProseMirror h6 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h3-taille); font-weight: var(--rpt-h3-graisse); color: var(--rpt-h3-couleur); }
+.fl-redac-editeur[data-style-modele] .ProseMirror h4 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h1-taille); font-weight: var(--rpt-h1-graisse); color: var(--rpt-h1-couleur, var(--fl-papier-encre)); }
+.fl-redac-editeur[data-style-modele] .ProseMirror h5 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h2-taille); font-weight: var(--rpt-h2-graisse); color: var(--rpt-h2-couleur, var(--fl-papier-encre)); }
+.fl-redac-editeur[data-style-modele] .ProseMirror h6 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h3-taille); font-weight: var(--rpt-h3-graisse); color: var(--rpt-h3-couleur, var(--fl-papier-encre)); }
 .fl-redac-editeur[data-style-modele] .ProseMirror code,
 .fl-redac-editeur[data-style-modele] .ProseMirror pre { font-family: var(--rpt-police-mono); }
 .fl-redac-fin-page {
