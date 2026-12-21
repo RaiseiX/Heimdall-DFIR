@@ -815,12 +815,12 @@ export default function CaseDetailPage({ user }) {
     return libelleurDuModele(rAPI, c.id, libelleDefaut);
   };
 
-  const ouvrirVerificationFinale = async (rAPI, resume, { changement, outrepasser }) => {
+  const ouvrirVerificationFinale = async (rAPI, resume, { changement }) => {
     const libelle = await libelleurFinale(rAPI);
-    setVerificationFinale({ resume, changement, outrepasser, libelle });
+    setVerificationFinale({ resume, changement, libelle });
   };
 
-  const generateReport = async (outrepasser = false, confirmation = null) => {
+  const generateReport = async (confirmation = null) => {
     setGenerating(true);
     setReportError('');
     setReportRefus('');
@@ -829,13 +829,13 @@ export default function CaseDetailPage({ user }) {
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { optionsDeGeneration } = await chargerEcritureRapport();
-      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport()), { diffusion: reportDiffusion, outrepasser: outrepasser === true && user?.role === 'admin', confirmation });
+      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport()), { diffusion: reportDiffusion, confirmation });
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await lancerGeneration(avecErreursTraduites(rAPI, t), c.id, opts, t('casedetail.report_generation_failed'));
       if (res.code === 'verification_non_confirmee') {
         const reouverte = resumeDepuisDetails(res.verification);
         if (reouverte) {
-          await ouvrirVerificationFinale(rAPI, reouverte, { changement: true, outrepasser: outrepasser === true });
+          await ouvrirVerificationFinale(rAPI, reouverte, { changement: true });
           setGenerating(false);
           return;
         }
@@ -876,7 +876,7 @@ export default function CaseDetailPage({ user }) {
     try {
       ({ reportsAPI: rAPI } = await import('../utils/api'));
       verification = await preparerFinale(rAPI, c.id);
-      if (verification.fenetre) await ouvrirVerificationFinale(rAPI, verification.resume, { changement: false, outrepasser: false });
+      if (verification.fenetre) await ouvrirVerificationFinale(rAPI, verification.resume, { changement: false });
     } catch {
       verification = { fenetre: false, erreur: true, resume: null };
     }
@@ -898,7 +898,7 @@ export default function CaseDetailPage({ user }) {
     if (!ouverte) return;
     setVerificationFinale(null);
     const confirmation = ouverte.resume.empreinte && ouverte.resume.condense ? confirmationDe(ouverte.resume, remarquesDeclarables()) : null;
-    generateReport(ouverte.outrepasser === true, confirmation);
+    generateReport(confirmation);
   };
 
   const downloadReport = async () => {
@@ -2004,6 +2004,8 @@ export default function CaseDetailPage({ user }) {
                       live={reportLive}
                       onRemarques={setRemarquesRelecture}
                       ouvrirRelecture={ouvrirRelecture}
+                      socket={socket}
+                      userId={user?.id}
                     />
                     </Suspense>
                     {aiDraftModel !== undefined && (
@@ -2053,12 +2055,6 @@ export default function CaseDetailPage({ user }) {
                 )}
                 {reportDiffusion === 'finale' && <p className="fl-redac-aide-generation">{t('casedetail.report_diffusion.finale_aide')}</p>}
                 {reportError && <Alert message={reportError} style={{ marginTop: 10 }} />}
-                {reportRefus === 'sections_obligatoires_vides' && reportDiffusion === 'finale' && user?.role === 'admin' && (
-                  <p className="fl-redac-aide-generation">
-                    <button type="button" className="fl-redac-action" disabled={generating} onClick={() => generateReport(true)}>{t('casedetail.report_diffusion.exporter_quand_meme')}</button>
-                    {' '}{t('casedetail.report_diffusion.exporter_quand_meme_aide')}
-                  </p>
-                )}
                 {reportAiWarning && <Alert variant="warn" message={reportAiWarning} style={{ marginTop: 10 }} />}
                 {reportDone && (
                   <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 3, background: 'color-mix(in srgb, var(--fl-ok) 3%, transparent)', border: '1px solid color-mix(in srgb, var(--fl-ok) 15%, transparent)', fontSize: FS_TEXTE, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-ok)', display: 'flex', alignItems: 'center', gap: 6 }}>
