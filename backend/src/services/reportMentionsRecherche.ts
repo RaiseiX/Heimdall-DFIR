@@ -262,7 +262,7 @@ async function chargerValeurs(pool: any, caseId: string, type: 'hote' | 'compte'
   return { valeurs, partiel };
 }
 
-function valeursDuDossier(pool: any, caseId: string, type: 'hote' | 'compte'): Promise<Liste> {
+export function valeursDuDossier(pool: any, caseId: string, type: 'hote' | 'compte'): Promise<Liste> {
   const maintenant = Date.now();
   let entree = cache.get(caseId);
   if (entree && entree.expire <= maintenant) {

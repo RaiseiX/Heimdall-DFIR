@@ -168,14 +168,17 @@ function enregistrerNote(doc, span, numero, style) {
   for (;;) {
     let entree = e.notes.get(cible);
     if (!entree) {
-      entree = { liste: [], hauteur: 0, vus: new Set() };
+      entree = { liste: [], hauteur: 0, vus: new Set(), cles: new Set() };
       e.notes.set(cible, entree);
     }
     if (entree.vus.has(span)) break;
+    const cle = typeof span.appel === 'string' && span.appel ? `${span.appel}\u0000${span.note}` : null;
+    if (cle !== null && entree.cles.has(cle)) break;
     if (entree.liste.length === 0 || FILET_NOTE + entree.hauteur + h <= plafond) {
       entree.liste.push({ numero, texte, h });
       entree.hauteur += h;
       entree.vus.add(span);
+      if (cle !== null) entree.cles.add(cle);
       break;
     }
     cible += 1;
@@ -198,8 +201,12 @@ function dessinerNotes(doc) {
     for (const note of entree.liste) {
       doc.save();
       const polices = policesNote(e);
-      doc.font(polices.gras).fontSize(TAILLE_NOTE).fillColor(SUB).text(String(note.numero), g.ML, y, { width: g.CW, continued: true, lineBreak: true });
-      doc.font(polices.normal).fontSize(TAILLE_NOTE).fillColor(SUB).text(`  ${note.texte}`, { width: g.CW });
+      if (note.numero === null) {
+        doc.font(polices.normal).fontSize(TAILLE_NOTE).fillColor(SUB).text(note.texte, g.ML, y, { width: g.CW });
+      } else {
+        doc.font(polices.gras).fontSize(TAILLE_NOTE).fillColor(SUB).text(String(note.numero), g.ML, y, { width: g.CW, continued: true, lineBreak: true });
+        doc.font(polices.normal).fontSize(TAILLE_NOTE).fillColor(SUB).text(`  ${note.texte}`, { width: g.CW });
+      }
       doc.restore();
       y += note.h;
     }
@@ -320,6 +327,7 @@ function appelsDeNotes(doc, spans) {
   if (!notesDe(spans).length) return spans;
   return spans.map((s) => {
     if (!s || typeof s.note !== 'string' || !s.note) return s;
+    if (typeof s.appel === 'string' && s.appel) return { text: s.appel, appelDe: s, sansNumero: true };
     return { text: String(numeroNote(doc, s)), superscript: true, appelDe: s };
   });
 }
@@ -366,7 +374,7 @@ function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
       if (i === 0) doc.text(propre(s.text, style), x, y, opts);
       else doc.text(propre(s.text, style), opts);
       etatSurlignage.courant = null;
-      if (s.appelDe) enregistrerNote(doc, s.appelDe, Number(s.text), style);
+      if (s.appelDe) enregistrerNote(doc, s.appelDe, s.sansNumero ? null : Number(s.text), style);
     });
   } finally {
     if (retirer) retirer();
@@ -375,7 +383,7 @@ function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
 }
 
 function texteBrut(spans, style) {
-  return (spans || []).map((s) => (s && typeof s.note === 'string' && s.note ? PLACEHOLDER_APPEL : propre(s && s.text, style))).join('');
+  return (spans || []).map((s) => (s && typeof s.note === 'string' && s.note ? (typeof s.appel === 'string' && s.appel ? s.appel : PLACEHOLDER_APPEL) : propre(s && s.text, style))).join('');
 }
 
 function hauteurSpans(doc, spans, largeur, style, ctx = {}) {

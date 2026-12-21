@@ -6,11 +6,16 @@ import ApercuPdf from './editor/ApercuPdf';
 import { libelleSection } from './editor/sections';
 import PanneauRelecture from './relecture/PanneauRelecture';
 import useRelecture from './relecture/useRelecture';
+import PanneauCouverture from './couverture/PanneauCouverture';
+import useCouverture from './couverture/useCouverture';
+import { reportsAPI } from '../../utils/api';
 
 const ReportSectionsEditor = lazy(() => import('./ReportSectionsEditor'));
 const ModeHistorique = lazy(() => import('./historique/ModeHistorique'));
 
 const LIVE_VIDE = { historique: 0, version: 0 };
+
+const verifierTermesServeur = (caseId, termes, opts) => reportsAPI.verifierTermes(caseId, termes, opts);
 
 export default function ReportWritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
@@ -31,8 +36,12 @@ export default function ReportWritingPane({
   const horsRedaction = apercu || historique;
   const relectureActive = synchro && !obsolete && !blocage;
   const aller = useCallback((cle) => (apiEditeur.current ? apiEditeur.current.aller(cle) : null), []);
+  const verifierTermes = reportsAPI && typeof reportsAPI.verifierTermes === 'function' ? verifierTermesServeur : undefined;
   const relecture = useRelecture({
-    doc, editeurs, actif: relectureActive, visible: onglet === 'relecture' && carnetOuvert && !horsRedaction, aller,
+    doc, editeurs, actif: relectureActive, visible: onglet === 'relecture' && carnetOuvert && !horsRedaction, aller, caseId, verifierTermes,
+  });
+  const couverture = useCouverture({
+    caseId, actif: relectureActive && onglet === 'relecture' && carnetOuvert && !horsRedaction, editeurs, aller,
   });
   const surRemarques = useRef(onRemarques);
   surRemarques.current = onRemarques;
@@ -151,6 +160,22 @@ export default function ReportWritingPane({
               onVoir={relecture.selectionner}
               onIgnorer={relecture.ignorer}
               onReactiver={relecture.reactiver}
+              onRemplacer={relecture.remplacer}
+            />
+          </div>
+          <div className="fl-relecture-couverture" hidden={onglet !== 'relecture'}>
+            <PanneauCouverture
+              actif={relectureActive}
+              statut={couverture.statut}
+              elements={couverture.elements}
+              ecartes={couverture.ecartes}
+              tronque={couverture.tronque}
+              delai={couverture.delai}
+              onRecharger={couverture.recharger}
+              onInserer={couverture.inserer}
+              onRelier={couverture.relier}
+              onEcarter={couverture.ecarter}
+              onRetirer={couverture.retirer}
             />
           </div>
         </div>

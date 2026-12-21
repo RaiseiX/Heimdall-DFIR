@@ -19,6 +19,11 @@ import { CommandeSlash } from './commandeSlash';
 import MenuMention, { idOptionMention } from './MenuMention';
 import FicheMention from './FicheMention';
 import FicheIndicateur from './FicheIndicateur';
+import FicheLien from './FicheLien';
+import SelecteurSource from './SelecteurSource';
+import { ResolutionLiens } from './resolutionLiens';
+import { poserSource, ajouterRefs, retirerRef, retirerSource, marquerVerifie, liensSur, cleRefs, REFS_MAX } from '../collab/lienSource';
+import './source.css';
 import { ExtensionIndicateurs, rafraichirIndicateurs } from './extensionIndicateurs';
 import { useConfianceNeutralisation } from './useConfianceNeutralisation';
 import { poserException, retirerException } from '../collab/exceptionNeutralisation';
@@ -125,6 +130,9 @@ export default function SectionEditeur({
   const [filtreMention, setFiltreMention] = useState('tous');
   const [fiche, setFiche] = useState(null);
   const [ficheInd, setFicheInd] = useState(null);
+  const [ficheLien, setFicheLien] = useState(null);
+  const [selecteur, setSelecteur] = useState(null);
+  const [etatLiens, setEtatLiens] = useState({ erreur: null, chargement: false, n: 0 });
   const [tableEl, setTableEl] = useState(null);
   const [imageEl, setImageEl] = useState(null);
   const [depot, setDepot] = useState(false);
@@ -147,6 +155,7 @@ export default function SectionEditeur({
   rappels.current = {
     onFocusSection, onLien, onCarnet, onNote, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
     itemsMention, suite: recherche.suite, caseId, onMessage, confiance, etiquetteException: km('ind_etiquette_exception'),
+    etiquettesLiens: { rev: t('liens.statut_a_reverifier'), inconnue: t('liens.statut_inconnu'), sources: (n) => t('liens.appel_sources', { count: n }) },
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
   };
   bulleVisible.current = Boolean(bulle);
@@ -213,6 +222,18 @@ export default function SectionEditeur({
         setFiche(info);
       },
     }));
+    if (caseId) {
+      liste.push(ResolutionLiens.configure({
+        caseId: () => rappels.current.caseId,
+        resoudre: async (refs) => {
+          const reponse = await reportsAPI.resoudreSources(rappels.current.caseId, refs);
+          return reponse.data;
+        },
+        etiquettes: () => rappels.current.etiquettesLiens,
+        surEtat: (e) => setEtatLiens(e),
+        onClic: (info) => { setFicheInd(null); setFiche(null); setFicheLien(info); },
+      }));
+    }
     return liste;
   }, [cle, doc, awareness, consigne, caseId]);
 
@@ -250,6 +271,24 @@ export default function SectionEditeur({
       if (surFocus) surFocus(cle);
     },
   }, [extensions]);
+
+  useEffect(() => {
+    if (!editor || !ficheLien) return undefined;
+    const pos = ficheLien.pos;
+    const synchroniser = () => {
+      if (editor.isDestroyed) return;
+      const plage = liensSur(editor.state, pos);
+      if (!plage) {
+        setFicheLien(null);
+        return;
+      }
+      setFicheLien((courante) => (courante && cleRefs(courante.refs) === cleRefs(plage.refs) && courante.from === plage.from && courante.to === plage.to
+        ? courante
+        : { ...courante, refs: plage.refs, from: plage.from, to: plage.to }));
+    };
+    editor.on('transaction', synchroniser);
+    return () => { editor.off('transaction', synchroniser); };
+  }, [editor, ficheLien === null, ficheLien && ficheLien.pos]);
 
   useEffect(() => {
     rafraichirIndicateurs(editor);
@@ -385,6 +424,7 @@ export default function SectionEditeur({
       setImageEl(null);
       setSlash(null);
       setMention(null);
+      setSelecteur(null);
     }
   }, [editable]);
 
@@ -473,6 +513,72 @@ export default function SectionEditeur({
 
   const fermerFiche = useCallback(() => { setFiche(null); }, []);
   const fermerFicheInd = useCallback(() => { setFicheInd(null); }, []);
+  const fermerFicheLien = useCallback(() => { setFicheLien(null); }, []);
+  const fermerSelecteur = useCallback(() => { setSelecteur(null); }, []);
+
+  const lireLien = useCallback((r) => {
+    const stockage = editor && !editor.isDestroyed ? editor.storage.resolutionLiens : null;
+    return stockage ? stockage.lire(r) : null;
+  }, [editor]);
+
+  const plageFiche = () => (ficheLien ? liensSur(editor.state, ficheLien.pos) : null);
+
+  const verifierLien = (r, courante) => {
+    const ok = marquerVerifie(editor, plageFiche(), r, courante);
+    onMessage({ texte: ok ? t('liens.msg_verifie') : t('liens.msg_refuse') });
+  };
+
+  const retirerRefLien = (r) => {
+    const ok = retirerRef(editor, plageFiche(), r);
+    onMessage({ texte: ok ? t('liens.msg_source_retiree') : t('liens.msg_refuse') });
+  };
+
+  const retirerLien = () => {
+    const ok = retirerSource(editor, plageFiche());
+    setFicheLien(null);
+    onMessage({ texte: ok ? t('liens.msg_retiree') : t('liens.msg_refuse') });
+  };
+
+  const ajouterLien = () => {
+    const plage = plageFiche();
+    if (!plage) return;
+    setSelecteur({ mode: 'ajouter', from: plage.from, to: plage.to, texte: null, existantes: plage.refs, rect: ficheLien.rect });
+    setFicheLien(null);
+  };
+
+  const ouvrirSelecteur = () => {
+    const { from, to } = editor.state.selection;
+    if (!(from < to)) return;
+    const plage = liensSur(editor.state, from);
+    const dedans = plage && plage.from <= from && to <= plage.to;
+    setBulle(null);
+    setFicheLien(null);
+    setSelecteur({
+      mode: dedans ? 'ajouter' : 'poser',
+      from: dedans ? plage.from : from,
+      to: dedans ? plage.to : to,
+      texte: editor.state.doc.textBetween(from, to, '\n', '\n'),
+      existantes: dedans ? plage.refs : [],
+      rect: rectDe(editor, from, to),
+    });
+  };
+
+  const relierSelecteur = (refs) => {
+    const courant = selecteur;
+    setSelecteur(null);
+    if (!courant || editor.isDestroyed) return;
+    let ok = false;
+    let limite = false;
+    if (courant.mode === 'poser') {
+      ok = editor.state.doc.textBetween(courant.from, courant.to, '\n', '\n') === courant.texte && poserSource(editor, courant.from, courant.to, refs);
+    } else {
+      const plage = liensSur(editor.state, courant.from + 1);
+      ok = Boolean(plage) && ajouterRefs(editor, plage, refs);
+      if (!ok && plage && new Set([...plage.refs, ...refs].map((r) => `${r.t}\u0000${r.id}`)).size > REFS_MAX) limite = true;
+    }
+    editor.view.focus();
+    onMessage({ texte: ok ? t('liens.msg_ajoutee') : t(limite ? 'liens.msg_max' : 'liens.msg_refuse') });
+  };
 
   const poserExceptionFiche = (valeur, raison) => {
     if (!ficheInd) return false;
@@ -563,7 +669,7 @@ export default function SectionEditeur({
         )}
         {bulle && editable && editor && (
           <div ref={zoneBulle} onBlur={sortieFocusBulle}>
-            <BulleSelection editor={editor} rect={bulle.rect} onValider={validerSelection} onLien={onLien} onFermer={fermerBulle} />
+            <BulleSelection editor={editor} rect={bulle.rect} onValider={validerSelection} onLien={onLien} onSource={caseId ? ouvrirSelecteur : undefined} onFermer={fermerBulle} />
           </div>
         )}
         {tableEl && editable && editor && (
@@ -605,6 +711,29 @@ export default function SectionEditeur({
             onPoser={poserExceptionFiche}
             onRetirer={retirerExceptionFiche}
             onMessage={onMessage}
+          />
+        )}
+        {ficheLien && editor && (
+          <FicheLien
+            fiche={ficheLien}
+            caseId={caseId}
+            editable={Boolean(editable)}
+            lire={lireLien}
+            etat={etatLiens}
+            onFermer={fermerFicheLien}
+            onMarquerVerifie={verifierLien}
+            onAjouter={ajouterLien}
+            onRetirerLien={retirerLien}
+            onRetirerRef={retirerRefLien}
+          />
+        )}
+        {selecteur && editable && editor && caseId && (
+          <SelecteurSource
+            caseId={caseId}
+            rect={selecteur.rect}
+            existantes={selecteur.existantes}
+            onRelier={relierSelecteur}
+            onFermer={fermerSelecteur}
           />
         )}
         {fiche && (

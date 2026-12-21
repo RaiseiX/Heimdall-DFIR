@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useToast } from '../components/ui/Toast';
 import { controlStyle, controlHover } from '../components/ui/controlIdiom';
 import { useParams, useSearchParams, useOutletContext } from 'react-router-dom';
 import { QUERY_KEYS } from '../components/supertimeline/utils/timelineFilterKeys';
@@ -17,6 +18,13 @@ import TipsTab     from '../components/supertimeline/ExplorerPanel/TipsTab';
 import TimelineDiff from '../components/supertimeline/TimelineDiff/TimelineDiff';
 import TimelineNotices from '../components/supertimeline/TimelineNotices';
 
+const ID_FOCUS = /^[1-9]\d{0,18}$/;
+
+export function ligneFocus(records, focus) {
+  if (typeof focus !== 'string' || !ID_FOCUS.test(focus) || !Array.isArray(records)) return null;
+  return records.find((r) => r && String(r.id) === focus) || null;
+}
+
 const SEGMENT_ROW = { display: 'flex', alignItems: 'center', gap: 16 };
 
 export default function SuperTimelinePage() {
@@ -25,7 +33,12 @@ export default function SuperTimelinePage() {
   const shellCtx = useOutletContext() || {};
   const routeCaseId = shellCtx.caseId || routeId || routeCaseId_;
   const { setCaseId, setFilter, setColorRules, loadTimeline, loadHostTime,
-          artifactTypes, startTime, endTime } = useTimelineStore();
+          artifactTypes, startTime, endTime, records, openDetail, loading,
+          caseId: dossierStore, evidenceId: pieceStore } = useTimelineStore();
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const focusTraite = useRef(null);
+  const chargementDebute = useRef(null);
   const [showDiff, setShowDiff] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(false);
 
@@ -53,6 +66,31 @@ export default function SuperTimelinePage() {
       .finally(() => { loadTimeline(); loadHostTime(); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeCaseId, routeEvidenceId]);
+
+  const focus = searchParams.get('focus');
+  const dossierCible = routeCaseId || searchParams.get('caseId');
+  const cleFocus = focus && dossierCible ? `${dossierCible}|${routeEvidenceId || ''}|${focus}` : null;
+  const surCeDossier = Boolean(dossierCible) && dossierStore === dossierCible && (pieceStore || null) === (routeEvidenceId || null);
+
+  useEffect(() => {
+    if (!cleFocus || focusTraite.current === cleFocus || !surCeDossier) return;
+    const ligne = ligneFocus(records, focus);
+    if (!ligne) return;
+    focusTraite.current = cleFocus;
+    openDetail(ligne.id);
+  }, [cleFocus, focus, surCeDossier, records, openDetail]);
+
+  useEffect(() => {
+    if (!cleFocus || !surCeDossier) return;
+    if (loading) {
+      chargementDebute.current = cleFocus;
+      return;
+    }
+    if (chargementDebute.current !== cleFocus || focusTraite.current === cleFocus) return;
+    if (ligneFocus(records, focus)) return;
+    focusTraite.current = cleFocus;
+    toast.info(t('liens.focus_introuvable'));
+  }, [cleFocus, focus, surCeDossier, loading, records, toast, t]);
 
   return (
     <div style={{ height: '100%', background: 'var(--fl-bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>

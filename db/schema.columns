@@ -524,6 +524,16 @@ report_client_bindings.modele
 report_client_bindings.origine
 report_client_bindings.user_id
 report_client_bindings.version_source
+report_couverture_ecarts.case_id
+report_couverture_ecarts.cree_le
+report_couverture_ecarts.cree_par
+report_couverture_ecarts.element_id
+report_couverture_ecarts.element_type
+report_couverture_ecarts.id
+report_couverture_ecarts.raison
+report_couverture_ecarts.retire_le
+report_couverture_ecarts.retire_par
+report_couverture_ecarts.valeurs_sha256
 report_drafts.case_id
 report_drafts.template_revision_id
 report_drafts.text_snapshot
@@ -541,6 +551,10 @@ report_images.octets
 report_images.origine
 report_images.sha256
 report_images.taille
+report_pieces.attribue_le
+report_pieces.case_id
+report_pieces.evidence_id
+report_pieces.numero
 report_template_assets.cree_le
 report_template_assets.cree_par
 report_template_assets.id

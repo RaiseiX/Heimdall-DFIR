@@ -20,6 +20,16 @@ import SchemaTab  from './tabs/SchemaTab';
 import { controlStyle, controlHover } from '../../ui/controlIdiom';
 import { entreeEvenement } from '../../../utils/notebookEntry';
 import { notebookAPI } from '../../../utils/api';
+import '../../reports/editor/source.css';
+
+const ID_REFERENCE = /^[1-9]\d{0,18}$/;
+
+function identifiantReference(valeur) {
+  if (typeof valeur === 'number' && !Number.isSafeInteger(valeur)) return null;
+  if (typeof valeur !== 'string' && typeof valeur !== 'number') return null;
+  const texte = String(valeur);
+  return ID_REFERENCE.test(texte) ? texte : null;
+}
 
 const FORENSIC_TAG_MAP = Object.fromEntries(FORENSIC_TAGS.map(t => [t.key, t]));
 
@@ -51,6 +61,17 @@ export default function DetailPanel() {
     notebookAPI.append(caseId, entreeEvenement(record, { source: 'Super Timeline', caseId }))
       .then(() => { setCarnet('ok'); toast.success(t('timeline.feedback.notebook_sent')); })
       .catch(() => { setCarnet('echec'); toast.error(t('timeline.feedback.notebook_failed')); });
+  };
+  const copierReference = () => {
+    const identifiant = record ? identifiantReference(record.id) : null;
+    if (!identifiant) {
+      toast.error(t('liens.reference_invalide'));
+      return;
+    }
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(`evt:${identifiant}`))
+      .then(() => toast.success(t('liens.reference_copiee')))
+      .catch(() => toast.error(t('liens.reference_echec')));
   };
   const acol   = record ? artifactColor(record.artifact_type) : 'var(--fl-accent)';
   const td     = record ? (tagData.get(record.id) || {}) : {};
@@ -179,6 +200,8 @@ export default function DetailPanel() {
           display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
           {desc}
         </div>
+
+        <button type="button" className="fl-source-fiche-action fl-detail-reference" onClick={copierReference}>{t('liens.copier_reference')}</button>
 
         {(lvl || detSev || td.tags?.length > 0 || mitreTags.length > 0) && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>

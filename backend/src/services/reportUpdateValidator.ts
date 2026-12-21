@@ -3,10 +3,12 @@ import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT, INVISIBLES_RE, exceptionValide } from './reportRichText';
 import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, CHEMIN_OCTETS_MAX as MENTION_LONGUEUR_MAX, copieMention } from './reportMentionsModele';
 import type { Mention } from './reportMentionsModele';
+import { liensValides, refsDe, FORMATS_SOURCE_PAR_UPDATE_MAX, REFS_DOC_MAX, NOUVEAUX_PAR_UPDATE_MAX } from './reportLiensModele';
+import type { Ref } from './reportLiensModele';
 
 export type OperationException = { section: string; op: 'pose' | 'retrait'; valeur: string; raison?: string };
 
-export type ResultatValidation = { ok: true; mentions?: Mention[]; images?: string[]; exceptions?: OperationException[] } | { ok: false; raison: string };
+export type ResultatValidation = { ok: true; mentions?: Mention[]; images?: string[]; exceptions?: OperationException[]; liens?: Ref[]; poses?: number } | { ok: false; raison: string };
 
 const MENTIONS_MAX = 200;
 const IMAGES_MAX = 50;
@@ -148,6 +150,7 @@ function valeurMarqueValide(cle: string, valeur: unknown): boolean {
     return modele === null || (typeof modele === 'string' && modele.length <= MODELE_MAX);
   }
   if (cle === 'neutralisation') return exceptionValide(valeur);
+  if (cle === 'source') return liensValides(valeur);
   return false;
 }
 
@@ -223,7 +226,10 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
   const exceptionsTouchees = new Map<string, { client: number; clock: number }>();
   const codesCandidats = new Map<string, { client: number; clock: number }>();
   const neutralisationsDansUpdate = new Set<string>();
+  const liensTouchees = new Map<string, { client: number; clock: number }>();
+  const sourcesDansUpdate = new Set<string>();
   let formatsException = 0;
+  let formatsSource = 0;
   const mentionsTouchees = new Map<string, { client: number; clock: number }>();
   const attributsVus = new Set<string>();
   const cleId = (id: { client: number; clock: number }): string => `${id.client}:${id.clock}`;
@@ -346,13 +352,20 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
       if (contenu instanceof Y.ContentFormat) {
         const cle = (contenu as any).key;
         const valeur = (contenu as any).value;
-        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia' || cle === 'highlight' || cle === 'neutralisation';
+        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia' || cle === 'highlight' || cle === 'neutralisation' || cle === 'source';
         if (!connue || !valeurMarqueValide(cle, valeur)) return { ok: false, raison: 'marque' };
         if (cle === 'neutralisation') {
           formatsException += 1;
           if (formatsException > EXCEPTIONS_UPDATE_MAX) return { ok: false, raison: 'exceptions' };
           toucherException(info.pere);
           neutralisationsDansUpdate.add(cleId(info.pere.id));
+        } else if (cle === 'source') {
+          if (valeur !== null) {
+            formatsSource += 1;
+            if (formatsSource > FORMATS_SOURCE_PAR_UPDATE_MAX) return { ok: false, raison: 'liens' };
+            sourcesDansUpdate.add(cleId(info.pere.id));
+            liensTouchees.set(cleId(info.pere.id), { client: info.pere.id.client, clock: info.pere.id.clock });
+          }
         } else if (cle === 'code') {
           codesCandidats.set(cleId(info.pere.id), { client: info.pere.id.client, clock: info.pere.id.clock });
         }
@@ -419,6 +432,14 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
   }
 
   for (const [cle, id] of codesCandidats) {
+    if (!liensTouchees.has(cle)) {
+      if (sourcesDansUpdate.has(cle)) {
+        liensTouchees.set(cle, id);
+      } else if (dejaDansDoc(id)) {
+        const t = texteDe(doc, id);
+        if (t && porteUneSource(t)) liensTouchees.set(cle, id);
+      }
+    }
     if (exceptionsTouchees.has(cle)) continue;
     if (neutralisationsDansUpdate.has(cle)) {
       exceptionsTouchees.set(cle, id);
@@ -439,6 +460,9 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
           if (item instanceof Y.Item && item.content instanceof Y.ContentFormat && parent instanceof Y.XmlText && parent._item) {
             const cleFormat = (item.content as any).key;
             if (cleFormat === 'neutralisation' || (cleFormat === 'code' && porteUneMarque(parent))) toucherException(parent._item);
+            if ((cleFormat === 'code' || cleFormat === 'source') && porteUneSource(parent) && (cleFormat === 'code' || porteUnCode(parent))) {
+              liensTouchees.set(cleId(parent._item.id), { client: parent._item.id.client, clock: parent._item.id.clock });
+            }
           }
           if (item instanceof Y.Item && item.parentSub !== null && parent instanceof Y.XmlElement && parent._item) {
             if (parent.nodeName === 'mention') toucher(parent._item);
@@ -450,7 +474,7 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     }
   }
 
-  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0) return { ok: true };
+  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0) return { ok: true };
   let resultat: ResultatValidation = mentionsTouchees.size === 0
     ? { ok: true }
     : verifierMentionsSurClone(doc, octets, mentionsTouchees, dejaDansDoc);
@@ -465,6 +489,12 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     if (!exceptions.ok) return exceptions;
     if (exceptions.exceptions) resultat = { ...resultat, exceptions: exceptions.exceptions };
   }
+  if (liensTouchees.size > 0) {
+    const liens = verifierLiensSurClone(doc, octets, liensTouchees);
+    if (!liens.ok) return liens;
+    if (liens.liens) resultat = { ...resultat, liens: liens.liens };
+  }
+  if (formatsSource > 0) resultat = { ...resultat, poses: formatsSource };
   return resultat;
 }
 
@@ -624,6 +654,99 @@ function verifierExceptionsSurClone(
     clone.destroy();
   }
   return operations.length === 0 ? { ok: true } : { ok: true, exceptions: operations };
+}
+
+function porteUnCode(type: Y.XmlText): boolean {
+  for (const op of type.toDelta() as { attributes?: Record<string, any> }[]) {
+    const marque = op.attributes ? op.attributes.code : undefined;
+    if (marque !== undefined && marque !== null) return true;
+  }
+  return false;
+}
+
+function porteUneSource(type: Y.XmlText): boolean {
+  for (const op of type.toDelta() as { attributes?: Record<string, any> }[]) {
+    const marque = op.attributes ? op.attributes.source : undefined;
+    if (marque !== undefined && marque !== null) return true;
+  }
+  return false;
+}
+
+type PlageLiens = { refs: Ref[]; code: boolean };
+
+function plagesLiens(type: Y.XmlText): PlageLiens[] {
+  const plages: PlageLiens[] = [];
+  if (!typeVivant(type)) return plages;
+  for (const op of type.toDelta() as { attributes?: Record<string, any> }[]) {
+    const marque = op.attributes ? op.attributes.source : undefined;
+    if (marque === undefined || marque === null) continue;
+    plages.push({ refs: refsDe(marque), code: op.attributes!.code !== undefined && op.attributes!.code !== null });
+  }
+  return plages;
+}
+
+const cleTriplet = (r: Ref): string => `${r.t}\u0000${r.id}\u0000${r.v}\u0000${r.d ?? ''}\u0000${r.h ?? ''}`;
+
+function compterLiensDocument(doc: Y.Doc): { triplets: Set<string> } {
+  const triplets = new Set<string>();
+  const parcourir = (type: any, profondeur: number): void => {
+    if (profondeur > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const enfant: any = item.content.type;
+      if (enfant instanceof Y.XmlText) {
+        for (const plage of plagesLiens(enfant)) {
+          for (const r of plage.refs) triplets.add(cleTriplet(r));
+        }
+      } else {
+        parcourir(enfant, profondeur + 1);
+      }
+    }
+  };
+  for (const racine of RACINES) {
+    const type: any = doc.share.get(racine);
+    if (type) parcourir(type, 0);
+  }
+  return { triplets };
+}
+
+function verifierLiensSurClone(
+  doc: Y.Doc,
+  octets: Uint8Array,
+  touchees: Map<string, { client: number; clock: number }>,
+): ResultatValidation {
+  const avant = compterLiensDocument(doc);
+  const clone = new Y.Doc({ gc: false });
+  const nouveaux = new Map<string, Ref>();
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
+      return { ok: false, raison: 'liens' };
+    }
+    for (const id of touchees.values()) {
+      const t = texteDe(clone, id);
+      if (!t) continue;
+      const plages = plagesLiens(t);
+      if (plages.length === 0) continue;
+      const situation = racineEtCode(t);
+      if (situation.dansCode || plages.some((p) => p.code)) return { ok: false, raison: 'source' };
+      for (const plage of plages) {
+        for (const r of plage.refs) {
+          const k = cleTriplet(r);
+          if (!avant.triplets.has(k) && !nouveaux.has(k)) nouveaux.set(k, r);
+        }
+      }
+      if (nouveaux.size > NOUVEAUX_PAR_UPDATE_MAX) return { ok: false, raison: 'liens' };
+    }
+    if (nouveaux.size > 0 && compterLiensDocument(clone).triplets.size > REFS_DOC_MAX) return { ok: false, raison: 'liens' };
+  } catch {
+    return { ok: false, raison: 'liens' };
+  } finally {
+    clone.destroy();
+  }
+  return nouveaux.size === 0 ? { ok: true } : { ok: true, liens: Array.from(nouveaux.values()) };
 }
 
 function compterNotes(doc: Y.Doc): number {

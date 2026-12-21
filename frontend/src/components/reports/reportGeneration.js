@@ -1,7 +1,7 @@
 import { planDuModele, titresDuPlan } from './style/planModele';
 import { SECTIONS_EDITEUR } from './editor/sections';
 
-const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'outrepasser_reserve_admin'];
+const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'outrepasser_reserve_admin', 'verification_delai'];
 
 const listeDeCles = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
@@ -31,6 +31,7 @@ export async function lancerGeneration(api, caseId, opts, messageDefaut) {
       sections: listeDeCles(corps?.details?.sections),
       obligatoiresVides: [],
       diffusion: null,
+      ...(corps?.code === 'verification_non_confirmee' && corps.details && typeof corps.details === 'object' ? { verification: corps.details } : {}),
     };
   }
 }
@@ -45,11 +46,83 @@ export function messageDiffusion(t, code, sections, libelle) {
   return t(cle, { sections: (sections || []).map(libelle).join(', ') });
 }
 
-export function optionsDiffusion(opts, { diffusion, outrepasser } = {}) {
+export function optionsDiffusion(opts, { diffusion, outrepasser, confirmation } = {}) {
   const choix = diffusion === 'finale' ? 'finale' : 'brouillon';
   const sortie = { ...opts, diffusion: choix };
   if (choix === 'finale' && outrepasser === true) sortie.outrepasser_obligatoires = true;
+  if (choix === 'finale' && confirmation) sortie.confirmation_verification = confirmation;
   return sortie;
+}
+
+const compte = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+const objets = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : []);
+const EMPREINTE_SERVEUR = /^[0-9a-f]{64}$/;
+export const CONFIRMATION_COHERENCE_MAX = 200;
+
+export function resumeVerification(data) {
+  const d = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const liens = d.liens && typeof d.liens === 'object' ? d.liens : {};
+  const nonSources = d.non_sources && typeof d.non_sources === 'object' ? d.non_sources : {};
+  const couverture = d.couverture && typeof d.couverture === 'object' ? d.couverture : {};
+  return {
+    empreinte: typeof d.empreinte === 'string' && EMPREINTE_SERVEUR.test(d.empreinte) ? d.empreinte : null,
+    condense: typeof d.condenseCompteurs === 'string' && EMPREINTE_SERVEUR.test(d.condenseCompteurs) ? d.condenseCompteurs : null,
+    liens: {
+      a_reverifier: compte(liens.a_reverifier),
+      introuvables: compte(liens.introuvables),
+      supprimees: compte(liens.supprimees),
+      items: objets(liens.items),
+    },
+    non_sources: { n: compte(nonSources.n), items: objets(nonSources.items) },
+    couverture: { non_couverts: compte(couverture.non_couverts), ecartes: compte(couverture.ecartes), tronque: couverture.tronque === true, items: objets(couverture.items) },
+    pieces_non_numerotees: compte(d.pieces_non_numerotees),
+    ia_non_validee: listeDeCles(d.ia_non_validee),
+  };
+}
+
+export function nombrePoints(resume) {
+  return resume.liens.a_reverifier + resume.liens.introuvables + resume.liens.supprimees
+    + resume.non_sources.n + resume.couverture.non_couverts + resume.pieces_non_numerotees
+    + (resume.couverture.tronque ? 1 : 0) + resume.ia_non_validee.length;
+}
+
+export function resumeDepuisDetails(details, iaNonValidee = []) {
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return null;
+  if (typeof details.empreinte !== 'string' || !EMPREINTE_SERVEUR.test(details.empreinte)) return null;
+  if (typeof details.condenseCompteurs !== 'string' || !EMPREINTE_SERVEUR.test(details.condenseCompteurs)) return null;
+  return {
+    empreinte: details.empreinte,
+    condense: details.condenseCompteurs,
+    liens: { a_reverifier: compte(details.liens_a_reverifier), introuvables: compte(details.liens_introuvables), supprimees: compte(details.liens_supprimes), items: [] },
+    non_sources: { n: compte(details.non_sources), items: [] },
+    couverture: { non_couverts: compte(details.non_couverts), ecartes: compte(details.ecartes), tronque: details.couverture_tronquee === true, items: [] },
+    pieces_non_numerotees: compte(details.pieces_non_numerotees),
+    ia_non_validee: listeDeCles(iaNonValidee),
+  };
+}
+
+export async function preparerFinale(api, caseId) {
+  const echec = { fenetre: false, erreur: true, delai: false, resume: null };
+  if (!api || typeof api.verificationFinale !== 'function') return echec;
+  try {
+    const { data } = await api.verificationFinale(caseId);
+    const resume = resumeVerification(data);
+    const points = nombrePoints(resume);
+    if (points > 0 && (!resume.empreinte || !resume.condense)) return echec;
+    return { fenetre: points > 0, erreur: false, delai: false, resume };
+  } catch (e) {
+    return { ...echec, delai: e?.response?.status === 503 };
+  }
+}
+
+export function confirmationDe(resume, remarques = []) {
+  const vues = new Set();
+  (Array.isArray(remarques) ? remarques : []).forEach((r) => {
+    const brut = r && typeof r.empreinte === 'string' ? r.empreinte : '';
+    const hex = brut.slice(brut.indexOf(':') + 1);
+    if (/^[0-9a-f]{1,32}$/.test(hex)) vues.add(hex);
+  });
+  return { empreinte: resume.empreinte, condense: resume.condense, coherence: [...vues].slice(0, CONFIRMATION_COHERENCE_MAX) };
 }
 
 export function cleAvertissementIa(statut) {

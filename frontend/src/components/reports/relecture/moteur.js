@@ -1,5 +1,6 @@
 import { phraseContenant } from './outils';
 import { natureValide, confianceValide } from '../collab/natureParagraphe';
+import { plagesSource } from '../collab/lienSource';
 
 const SUBSTITUT = '';
 const ABREVIATIONS = new Set(['ex', 'cf', 'env', 'vs', 'fig', 'nb', 'no', 'dr', 'mr', 'mme', 'st']);
@@ -57,8 +58,29 @@ function decouperPhrases(texte) {
   return phrases;
 }
 
-function construire({ section, langue, texte, pos, avant, paragraphes }) {
-  return { section, langue, texte, pos, avant: avant || '', phrases: decouperPhrases(texte), paragraphes: paragraphes || [] };
+function construire({ section, langue, texte, pos, avant, paragraphes, liens }) {
+  return { section, langue, texte, pos, avant: avant || '', phrases: decouperPhrases(texte), paragraphes: paragraphes || [], liens: liens || [] };
+}
+
+function premierIndexAu(pos, position) {
+  let bas = 0;
+  let haut = pos.length;
+  while (bas < haut) {
+    const milieu = (bas + haut) >> 1;
+    if (pos[milieu] < position) bas = milieu + 1;
+    else haut = milieu;
+  }
+  return bas;
+}
+
+function liensDepuisDoc(doc, pos) {
+  const liens = [];
+  plagesSource(doc).forEach((plage) => {
+    const debut = premierIndexAu(pos, plage.from);
+    const fin = premierIndexAu(pos, plage.to);
+    if (fin > debut) liens.push({ debut, fin, refs: plage.refs });
+  });
+  return liens;
 }
 
 export function contexteDepuisTexte({ section, langue, texte, avant = '' }) {
@@ -95,7 +117,7 @@ export function contexteDepuisDoc(doc, { section, langue, avant = '' }) {
     return false;
   });
   pos.push(pos.length ? pos[pos.length - 1] + 1 : 0);
-  return construire({ section, langue, texte, pos, avant, paragraphes });
+  return construire({ section, langue, texte, pos, avant, paragraphes, liens: liensDepuisDoc(doc, pos) });
 }
 
 function versContexte(entree, avant) {
@@ -111,7 +133,7 @@ function convertir(regle, contexte, brute, vues) {
   const id = empreinte(regle.id, contexte.section, passage);
   if (vues.has(id)) return null;
   vues.add(id);
-  return {
+  const remarque = {
     regle: regle.id,
     section: contexte.section,
     de: contexte.pos[brute.debut],
@@ -120,12 +142,14 @@ function convertir(regle, contexte, brute, vues) {
     message: brute.message,
     empreinte: id,
   };
+  if (typeof brute.suggestion === 'string') remarque.suggestion = brute.suggestion;
+  return remarque;
 }
 
 const parLangue = (regles, langue) => regles.filter((r) => r.langues.includes(langue));
 const estRapport = (regle) => regle.portee === 'rapport' && typeof regle.verifierRapport === 'function';
 
-export function analyser(regles, entrees) {
+export function analyser(regles, entrees, donnees) {
   const contextes = [];
   let cumul = '';
   entrees.forEach((entree) => {
@@ -137,7 +161,7 @@ export function analyser(regles, entrees) {
   const listes = contextes.map((contexte, i) => {
     const liste = [];
     parLangue(regles.filter((r) => !estRapport(r)), contexte.langue).forEach((regle) => {
-      regle.verifier(contexte).forEach((brute) => {
+      regle.verifier(contexte, donnees).forEach((brute) => {
         const remarque = convertir(regle, contexte, brute, vues[i]);
         if (remarque) liste.push(remarque);
       });
@@ -147,7 +171,7 @@ export function analyser(regles, entrees) {
   regles.filter(estRapport).forEach((regle) => {
     const concernes = contextes.filter((c) => regle.langues.includes(c.langue));
     if (!concernes.length) return;
-    regle.verifierRapport(concernes).forEach((brute) => {
+    regle.verifierRapport(concernes, donnees).forEach((brute) => {
       const i = contextes.findIndex((c) => c.section === brute.section && regle.langues.includes(c.langue));
       if (i < 0) return;
       const remarque = convertir(regle, contextes[i], brute, vues[i]);
@@ -157,6 +181,6 @@ export function analyser(regles, entrees) {
   return listes.flatMap((liste) => liste.sort((x, y) => x.de - y.de));
 }
 
-export function analyserTexte(regles, entree) {
-  return analyser(regles, [entree]);
+export function analyserTexte(regles, entree, donnees) {
+  return analyser(regles, [entree], donnees);
 }

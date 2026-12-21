@@ -10,6 +10,8 @@ const { caseAccessParam, canAccessCase, ELEVATED } = require('../middleware/case
 const { origineDuNarratif } = require('../services/reportNarrative');
 const { numeroterSources, resoudreSources } = require('../services/reportSources');
 const { resoudreMentionsPourPdf } = require('../services/reportMentionsPdf');
+const { resoudreLiensPourPdf, preuvesCitees } = require('../services/reportLiensPdf');
+const { attribuerNumeros } = require('../services/reportPieces');
 const { confianceEffective } = require('../services/reportConfiance');
 const { preparerExportNeutralise } = require('../services/reportExportNeutralisation');
 const { resoudreImagesPourPdf, contientImages } = require('../services/reportImages');
@@ -24,6 +26,7 @@ const { reglagesMiseEnPage } = require('../services/reportCanonique');
 const { creerVersion, hashDepuisYdoc, verrouillerVersions } = require('../services/reportHistoryStore');
 const { HASH_ALGO } = require('../services/reportCanonique');
 const { reserverVersionLourde, reserverRenduImages, repondreLimite } = require('../services/reportRateLimite');
+const { resumerBorne, reste, compteurs, lireConfirmation } = require('../services/reportVerificationFinale');
 const { reconcilierParDossier } = require('../services/reportExportOrphelins');
 const { produireNarratif, ErreurNarratif } = require('../services/reportAiDraft');
 const templatesStore = require('../services/reportTemplatesStore');
@@ -254,6 +257,8 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
   const modificationsExclues = gele.modificationsExclues === true;
   let obligatoiresVides = [];
   let forcage = null;
+  let verification = null;
+  let coherenceDeclaree = null;
   if (diffusion) {
     const etat = brouillonDepuisEtat(gele.ydoc);
     verifierDiffusion(diffusion, etat.iaNonValidee);
@@ -266,10 +271,47 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
     }
   }
   const empreinte = hashDepuisYdoc(gele.ydoc);
+  const tracerConfirmationVerification = async (client, version) => {
+    if (coherenceDeclaree === null || verification === null) return;
+    const { confirmee: _confirmee, ...compte } = verification;
+    await auditCritical(client, userId, 'report_verification_finale_confirmee', 'report_version', version.id, {
+      case_id: caseId,
+      version_id: version.id,
+      content_hash: version.content_hash,
+      ...compte,
+      coherence_declarees_client: coherenceDeclaree,
+    }, ip);
+  };
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await verrouillerVersions(client, caseId);
+    if (diffusion === 'finale') {
+      let resume;
+      try {
+        resume = await resumerBorne(client, caseId, gele.ydoc);
+      } catch (err) {
+        if (err && err.code === '57014') {
+          throw new templatesStore.ErreurModeleStore(503, 'verification_delai', 'La vérification finale a dépassé le délai imparti');
+        }
+        throw err;
+      }
+      const compte = compteurs(resume);
+      const aSignaler = reste(resume);
+      const confirmation = options.confirmation;
+      if (aSignaler && (confirmation?.empreinte !== resume.empreinte || confirmation?.condense !== resume.condenseCompteurs)) {
+        throw new templatesStore.ErreurModeleStore(409, 'verification_non_confirmee', 'La vérification finale doit être confirmée', {
+          ...compte, empreinte: resume.empreinte, condenseCompteurs: resume.condenseCompteurs,
+        });
+      }
+      verification = { ...compte, ...(aSignaler ? { confirmee: true } : {}) };
+      coherenceDeclaree = aSignaler ? (confirmation?.coherence ?? []) : null;
+    }
+    const brutExport = brouillonDepuisEtat(gele.ydoc);
+    const blocsExport = {};
+    for (const cle of [...SECTIONS_NARRATIF, 'analyst_note']) blocsExport[cle] = brutExport.blocs[cle] || [];
+    const piecesCitees = await preuvesCitees(client, caseId, blocsExport);
+    if (piecesCitees.length > 0) await attribuerNumeros(client, caseId, piecesCitees);
     const derniere = await client.query(
       `SELECT id, case_id, numero, nature, libelle, created_by, log_seq, content_hash, hash_algo, restaure_depuis, template_revision_id, diffusion, created_at
          FROM report_versions WHERE case_id = $1 AND nature = 'export' ORDER BY created_at DESC, id DESC LIMIT 1`,
@@ -279,15 +321,17 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
     if (existante && existante.content_hash === empreinte && existante.hash_algo === HASH_ALGO
       && (existante.template_revision_id ?? null) === (templateRevisionId ?? null)
       && existante.diffusion !== null && existante.diffusion === diffusion) {
+      await tracerConfirmationVerification(client, existante);
       await client.query('COMMIT');
-      return { version: existante, ydoc: gele.ydoc, reutilisee: true, modificationsExclues, obligatoiresVides, forcage };
+      return { version: existante, ydoc: gele.ydoc, reutilisee: true, modificationsExclues, obligatoiresVides, forcage, verification };
     }
     const version = await creerVersion(client, caseId, {
       nature: 'export', createdBy: userId, logSeq: gele.logSeq, ydoc: gele.ydoc, ip, sansQuota: true, modificationsExclues, templateRevisionId, diffusion,
       ...(forcage ? { sectionsObligatoiresVides: forcage } : {}),
     });
+    await tracerConfirmationVerification(client, version);
     await client.query('COMMIT');
-    return { version, ydoc: gele.ydoc, reutilisee: false, modificationsExclues, obligatoiresVides, forcage };
+    return { version, ydoc: gele.ydoc, reutilisee: false, modificationsExclues, obligatoiresVides, forcage, verification };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -359,13 +403,14 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
   };
   const tracerRefusExport = async (err, caseId, diffusion) => {
     if (!(err instanceof templatesStore.ErreurModeleStore)) return;
-    if (err.code !== 'passages_ia_non_valides' && err.code !== 'sections_obligatoires_vides') return;
+    if (err.code !== 'passages_ia_non_valides' && err.code !== 'sections_obligatoires_vides' && err.code !== 'verification_non_confirmee') return;
     try {
       await auditCritical(pool, req.user.id, 'report_export_refused', 'case', caseId, {
         case_id: caseId,
         diffusion,
         code: err.code,
         sections: (err.details && err.details.sections) || [],
+        ...(err.code === 'verification_non_confirmee' ? { verification: err.details } : {}),
       }, req.ip);
     } catch (auditErr) {
       logger.error('Report export refusal audit failed:', auditErr && auditErr.message);
@@ -411,6 +456,10 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     }
     if (req.body?.outrepasser_obligatoires === true && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Réservé aux administrateurs', code: 'outrepasser_reserve_admin' });
+    }
+    const confirmationVerification = lireConfirmation(req.body?.confirmation_verification);
+    if (confirmationVerification === undefined) {
+      return res.status(400).json({ error: 'Confirmation de vérification invalide', code: 'confirmation_invalide' });
     }
     const diffusion = req.body?.use_draft === true && !apercu ? (diffusionDemandee || 'brouillon') : null;
     const outrepasserObligatoires = req.body?.outrepasser_obligatoires === true;
@@ -674,7 +723,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       let fige;
       try {
         fige = await figerVersionExport(caseId, req.user.id, req.ip, modeleRetenu.revisionId, {
-          diffusion, contenu: modeleRetenu.contenu, outrepasser: outrepasserObligatoires,
+          diffusion, contenu: modeleRetenu.contenu, outrepasser: outrepasserObligatoires, confirmation: confirmationVerification,
         });
       } catch (refus) {
         await tracerRefusExport(refus, caseId, diffusion);
@@ -689,6 +738,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         diffusion: fige.version.diffusion ?? diffusion,
         obligatoiresVides: fige.obligatoiresVides,
         forcage: fige.forcage,
+        verification: fige.verification,
         creeLe: fige.version.created_at,
         modificationsExclues: fige.modificationsExclues === true,
       };
@@ -731,7 +781,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const sources = await resoudreSources(pool, caseId, numerotes.sources);
     const { confiance, sha256: confianceSha256 } = await confianceEffective(pool, modeleRetenu.contenu);
     const mentionsPdf = await resoudreMentionsPourPdf(pool, caseId, numerotes.blocs, undefined, { confiance });
-    const blocsAvecImages = await resoudreImagesPourPdf(pool, caseId, mentionsPdf.blocs, {
+    const blocsAvecLiens = await resoudreLiensPourPdf(pool, caseId, mentionsPdf.blocs);
+    const blocsAvecImages = await resoudreImagesPourPdf(pool, caseId, blocsAvecLiens, {
       auditer: (action, details) => auditLog(req.user.id, action, 'case', caseId, details, req.ip),
     });
     const { analyst_note: noteBlocs, ...blocsNumerotes } = blocsAvecImages;
@@ -876,6 +927,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
             diffusion: versionExport.diffusion,
             ...(rendu && rendu.logosIgnores && rendu.logosIgnores.length ? { logos_ignores: rendu.logosIgnores } : {}),
             ...(versionExport.forcage ? { outrepasser_obligatoires: true, sections_obligatoires_vides: versionExport.forcage } : {}),
+            ...(versionExport.verification ? { verification: versionExport.verification } : {}),
             content_hash: versionExport.contentHash,
             hash_algo: versionExport.hashAlgo,
             pdf_sha256: pdfSha256,

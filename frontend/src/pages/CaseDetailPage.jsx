@@ -3,9 +3,10 @@ import * as Y from 'yjs';
 import { useTranslation } from 'react-i18next';
 import { controlStyle, controlHover, separatorStyle } from '../components/ui/controlIdiom';
 import { useTheme } from '../utils/theme';
-import { useParams, useNavigate, useOutletContext } from 'react-router-dom';
+import { useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { Activity, AlertTriangle, BookOpen, Bot, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Crosshair, Download, FileDown, FileJson, FolderOpen, Globe, Info, Loader2, Lock, MessageCircle, Paperclip, Pencil, Plus, RefreshCw, Shield, Star, Trash2, X } from 'lucide-react';
 import api, { casesAPI, evidenceAPI, iocsAPI, collectionAPI, parsersAPI, pcapAPI, legalHoldAPI } from '../utils/api';
+import '../components/reports/editor/source.css';
 import AiCopilotModal from '../components/ai/AiCopilotModal';
 import CaseAiSettingsModal from '../components/cases/CaseAiSettingsModal';
 import { Button, Modal, Spinner, Alert } from '../components/ui';
@@ -30,7 +31,8 @@ import { makeEvidenceReadyHandler } from './evidenceReadyHandler';
 import MemoryUploadPanel from '../components/upload/MemoryUploadPanel';
 import ReportTemplateModal from '../components/reports/ReportTemplateModal';
 import ExportRelecture from '../components/reports/relecture/ExportRelecture';
-import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele } from '../components/reports/reportGeneration';
+import VerificationFinale from '../components/reports/VerificationFinale';
+import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele, preparerFinale, confirmationDe, resumeDepuisDetails } from '../components/reports/reportGeneration';
 import DiffusionRapport from '../components/reports/DiffusionRapport';
 import { libelleSection } from '../components/reports/editor/sections';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
@@ -205,6 +207,12 @@ function TabCount({ children, color = 'var(--fl-muted)' }) {
   );
 }
 
+const UUID_LIEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function elementEnEvidence(valeur) {
+  return typeof valeur === 'string' && UUID_LIEN.test(valeur) ? valeur.toLowerCase() : null;
+}
+
 export default function CaseDetailPage({ user }) {
   const { t, i18n } = useTranslation();
   const T = useTheme();
@@ -229,6 +237,9 @@ export default function CaseDetailPage({ user }) {
 
   const { tab: urlTab } = useParams();
   const tab = urlTab || 'evidence';
+  const [parametresUrl] = useSearchParams();
+  const pieceFocus = tab === 'evidence' ? elementEnEvidence(parametresUrl.get('piece')) : null;
+  const iocFocus = tab === 'iocs' ? elementEnEvidence(parametresUrl.get('ioc')) : null;
   const base = collectionId ? `/cases/${id}/collections/${collectionId}` : `/cases/${id}`;
   const [loading, setLoading] = useState(true);
   const [caseData, setCaseData] = useState(null);
@@ -243,6 +254,12 @@ export default function CaseDetailPage({ user }) {
   const [selectedTemplate, setSelectedTemplate]   = useState(null);
 
   const [caseIOCs, setCaseIOCs] = useState([]);
+
+  useEffect(() => {
+    if (!pieceFocus && !iocFocus) return;
+    const cible = document.querySelector('[data-lien-focus="true"]');
+    if (cible && typeof cible.scrollIntoView === 'function') cible.scrollIntoView({ block: 'center' });
+  }, [pieceFocus, iocFocus, evidence, caseIOCs]);
   const [showAddIoc, setShowAddIoc] = useState(false);
   const [addingIoc, setAddingIoc]   = useState(false);
   const [newIoc, setNewIoc] = useState({ ioc_type: 'ip', value: '', severity: 5, is_malicious: false, description: '' });
@@ -358,6 +375,7 @@ export default function CaseDetailPage({ user }) {
   const [remarquesRelecture, setRemarquesRelecture] = useState([]);
   const [ouvrirRelecture, setOuvrirRelecture] = useState(0);
   const [exportRelecture, setExportRelecture] = useState(false);
+  const [verificationFinale, setVerificationFinale] = useState(null);
   useEffect(() => {
     if (!socket || !id) return;
     const doc = new Y.Doc();
@@ -792,7 +810,17 @@ export default function CaseDetailPage({ user }) {
     sections: ['summary', ...[...reportGroups].flatMap(g => GROUP_SECTIONS[g] || [])],
   });
 
-  const generateReport = async (outrepasser = false) => {
+  const libelleurFinale = async (rAPI) => {
+    const libelleDefaut = (cle) => libelleSection((c) => t(`casedetail.redaction.${c}`), cle);
+    return libelleurDuModele(rAPI, c.id, libelleDefaut);
+  };
+
+  const ouvrirVerificationFinale = async (rAPI, resume, { changement, outrepasser }) => {
+    const libelle = await libelleurFinale(rAPI);
+    setVerificationFinale({ resume, changement, outrepasser, libelle });
+  };
+
+  const generateReport = async (outrepasser = false, confirmation = null) => {
     setGenerating(true);
     setReportError('');
     setReportRefus('');
@@ -801,9 +829,17 @@ export default function CaseDetailPage({ user }) {
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { optionsDeGeneration } = await chargerEcritureRapport();
-      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport()), { diffusion: reportDiffusion, outrepasser: outrepasser === true && user?.role === 'admin' });
+      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport()), { diffusion: reportDiffusion, outrepasser: outrepasser === true && user?.role === 'admin', confirmation });
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await lancerGeneration(avecErreursTraduites(rAPI, t), c.id, opts, t('casedetail.report_generation_failed'));
+      if (res.code === 'verification_non_confirmee') {
+        const reouverte = resumeDepuisDetails(res.verification);
+        if (reouverte) {
+          await ouvrirVerificationFinale(rAPI, reouverte, { changement: true, outrepasser: outrepasser === true });
+          setGenerating(false);
+          return;
+        }
+      }
       if (res.erreur) setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportId(res.reportId);
       setReportDone(res.termine);
@@ -825,12 +861,44 @@ export default function CaseDetailPage({ user }) {
     setGenerating(false);
   };
 
-  const demanderGeneration = () => {
-    if (reportDiffusion === 'finale' && showComposer && !selectedTemplate && remarquesRelecture.length > 0) {
+  const remarquesDeclarables = () => (showComposer && !selectedTemplate ? remarquesRelecture : []);
+
+  const demanderGeneration = async () => {
+    if (reportDiffusion !== 'finale') {
+      generateReport();
+      return;
+    }
+    setGenerating(true);
+    setReportError('');
+    setReportRefus('');
+    let verification;
+    let rAPI;
+    try {
+      ({ reportsAPI: rAPI } = await import('../utils/api'));
+      verification = await preparerFinale(rAPI, c.id);
+      if (verification.fenetre) await ouvrirVerificationFinale(rAPI, verification.resume, { changement: false, outrepasser: false });
+    } catch {
+      verification = { fenetre: false, erreur: true, resume: null };
+    }
+    setGenerating(false);
+    if (verification.erreur) {
+      setReportError(t(verification.delai ? 'casedetail.redaction.verification.delai' : 'casedetail.redaction.verification.erreur'));
+      return;
+    }
+    if (verification.fenetre) return;
+    if (remarquesDeclarables().length > 0) {
       setExportRelecture(true);
       return;
     }
     generateReport();
+  };
+
+  const exporterVersionFinale = () => {
+    const ouverte = verificationFinale;
+    if (!ouverte) return;
+    setVerificationFinale(null);
+    const confirmation = ouverte.resume.empreinte && ouverte.resume.condense ? confirmationDe(ouverte.resume, remarquesDeclarables()) : null;
+    generateReport(ouverte.outrepasser === true, confirmation);
   };
 
   const downloadReport = async () => {
@@ -1254,7 +1322,7 @@ export default function CaseDetailPage({ user }) {
                       const sevColor = SEV_COLOR(sev);
                       const isEnriching = iocEnriching[ioc.id];
                       return (
-                        <tr key={ioc.id}>
+                        <tr key={ioc.id} data-lien-focus={iocFocus && String(ioc.id).toLowerCase() === iocFocus ? 'true' : undefined}>
                           <td>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 36 }}>
                               <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 28, borderRadius: 3, fontFamily: 'var(--f-mono, monospace)', fontSize: FS_TEXTE, fontWeight: 700, fontFeatureSettings: '"tnum"', background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, color: sevColor, border: `1px solid color-mix(in srgb, ${sevColor} 28%, transparent)` }}>
@@ -1571,7 +1639,7 @@ export default function CaseDetailPage({ user }) {
               const isMemory = ev.evidence_type === 'memory' || /\.(raw|mem|vmem|lime|dmp)$/i.test(ev.original_filename || ev.name || '');
 
               return (
-                <div key={ev.id} style={{
+                <div key={ev.id} data-lien-focus={pieceFocus && String(ev.id).toLowerCase() === pieceFocus ? 'true' : undefined} style={{
                   borderRadius: 3, overflow: 'hidden',
                   border: `1px solid ${isExpanded ? 'color-mix(in srgb, var(--fl-accent) 25%, transparent)' : 'var(--fl-border)'}`,
                   background: 'var(--fl-panel)',
@@ -2029,6 +2097,17 @@ export default function CaseDetailPage({ user }) {
           onRevenir={() => { setExportRelecture(false); setOuvrirRelecture((n) => n + 1); }}
           onAnnuler={() => setExportRelecture(false)}
           onExporter={() => { setExportRelecture(false); generateReport(); }}
+        />
+      )}
+
+      {verificationFinale && (
+        <VerificationFinale
+          resume={verificationFinale.resume}
+          remarques={remarquesDeclarables()}
+          changement={verificationFinale.changement}
+          libelleSection={verificationFinale.libelle}
+          onAnnuler={() => setVerificationFinale(null)}
+          onExporter={exporterVersionFinale}
         />
       )}
 
