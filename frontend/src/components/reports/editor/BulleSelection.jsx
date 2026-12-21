@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bold, Italic, Code, Link, Paperclip } from 'lucide-react';
 import { plagesIa } from './etatSection';
+import { ContexteCommentaires } from '../revue/contexteCommentaires';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const CTRL = MAC ? 'Meta' : 'Control';
@@ -10,6 +11,7 @@ export default function BulleSelection({ editor, rect, onValider, onLien, onSour
   const { t } = useTranslation();
   const k = (cle) => t(`casedetail.redaction.editeur.${cle}`);
   const ref = useRef(null);
+  const commentaires = useContext(ContexteCommentaires);
   const [courant, setCourant] = useState(0);
   const [, maj] = useReducer((n) => n + 1, 0);
 
@@ -113,6 +115,9 @@ export default function BulleSelection({ editor, rect, onValider, onLien, onSour
         >
           <Paperclip size={16} aria-hidden="true" />
         </button>
+      )}
+      {commentaires && from !== to && (
+        <button type="button" className="fl-redac-outil fl-redac-outil-mot" tabIndex={tab()} onClick={() => commentaires.commenter(editor)}>{k('commenter')}</button>
       )}
       {avecIa && (
         <button type="button" className="fl-redac-outil fl-redac-outil-mot" tabIndex={tab()} onClick={onValider}>{k('ia_valider')}</button>

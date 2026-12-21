@@ -12,6 +12,7 @@ import { NatureParagraphe } from './natureParagraphe.js';
 import { Mention } from './mentionRapport.js';
 import { ExceptionNeutralisation } from './exceptionNeutralisation.js';
 import { ExtensionSource } from './lienSource.js';
+import { SuggestionRapport } from './suggestionRapport.js';
 import { AlignementTexte } from './alignementTexte.js';
 import { Exposant, Indice, Surlignage } from './marquesTexte.js';
 import { SautPage } from './sautPage.js';
@@ -93,6 +94,7 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     Surlignage,
     ExceptionNeutralisation,
     ExtensionSource,
+    SuggestionRapport,
     SautPage.configure({ libelle: libelleSautPage || '' }),
     Table.configure({ resizable: true, cellMinWidth: 40 }),
     TableauxRapport.configure({ libelle: libelleTableau || '', decalage: decalageTableaux || null }),
