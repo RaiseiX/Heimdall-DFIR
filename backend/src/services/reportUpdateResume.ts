@@ -17,6 +17,7 @@ export type ResumeUpdate = {
   sections: string[];
   carAjoutes: number;
   carSupprimes: number;
+  carSuggeres?: number;
   clientIds: number[];
   validations: Record<string, number>;
 };
@@ -28,6 +29,7 @@ const META_RELECTURE = 'relecture_langue';
 interface Run { client: number; clock: number; len: number; ia: string; autres: string; }
 
 const EXAMEN_MAX = 20000;
+const MARQUE_PORTEE_MAX = 5000;
 
 function collecterRuns(noeud: any, sortie: Run[]): void {
   if (noeud instanceof Y.XmlText) {
@@ -53,6 +55,23 @@ function collecterRuns(noeud: any, sortie: Run[]): void {
   } else if (noeud instanceof Y.XmlElement || noeud instanceof Y.XmlFragment) {
     for (const enfant of noeud.toArray()) collecterRuns(enfant, sortie);
   }
+}
+
+function marqueSuggestionDe(item: any): any {
+  let pas = 0;
+  for (let courant = item.left; courant && pas < MARQUE_PORTEE_MAX; courant = courant.left, pas += 1) {
+    if (courant.deleted) continue;
+    const contenu = courant.content;
+    if (contenu instanceof Y.ContentFormat && (contenu as any).key === 'suggestion') return (contenu as any).value;
+  }
+  return null;
+}
+
+function ajoutDe(item: any, auteur: string): boolean {
+  if (auteur === '') return false;
+  const marque = marqueSuggestionDe(item);
+  return marque !== null && typeof marque === 'object' && marque.t === 'ajout'
+    && typeof marque.auteur === 'string' && marque.auteur.toLowerCase() === auteur;
 }
 
 function signature(doc: Y.Doc, cles: Iterable<string> = CLES_SECTIONS): Map<string, Run[]> {
@@ -273,18 +292,19 @@ function dansNouveauBloc(item: any, avant: Map<number, number>): boolean {
   return false;
 }
 
-export function resumerUpdate(docAvant: Y.Doc, update: Uint8Array): ResumeUpdate {
+export function resumerUpdate(docAvant: Y.Doc, update: Uint8Array, auteur: string | null = null): ResumeUpdate {
   const clone = new Y.Doc({ gc: false });
   Y.applyUpdate(clone, Y.encodeStateAsUpdate(docAvant));
   try {
-    return appliquerEtResumer(clone, update, 'remote');
+    return appliquerEtResumer(clone, update, 'remote', auteur);
   } finally {
     clone.destroy();
   }
 }
 
-export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unknown): ResumeUpdate {
+export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unknown, auteurBrut: string | null = null): ResumeUpdate {
   const clone = doc;
+  const auteur = typeof auteurBrut === 'string' ? auteurBrut.toLowerCase() : '';
   const enAttente = doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
   const analyserFormat = enAttente || contientFormat(doc, update);
   const candidates = analyserFormat && !enAttente ? sectionsCandidates(doc, update) : null;
@@ -296,6 +316,7 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
   const clients = new Set<number>();
   let carAjoutes = 0;
   let carSupprimes = 0;
+  let carSuggeres = 0;
   let nouveauBlocTexte = false;
   let elementsInseres = false;
   let elementsSupprimes = false;
@@ -333,9 +354,14 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
         const contenu = item.content;
         if (contenu instanceof Y.ContentString) {
           if (item.deleted) continue;
-          carAjoutes += contenu.str.length;
-          marquer(item, true, false);
-          if (dansNouveauBloc(item, debut)) nouveauBlocTexte = true;
+          if (ajoutDe(item, auteur)) {
+            carSuggeres += contenu.str.length;
+            marquer(item, true, false);
+          } else {
+            carAjoutes += contenu.str.length;
+            marquer(item, true, false);
+            if (dansNouveauBloc(item, debut)) nouveauBlocTexte = true;
+          }
         } else if (contenu instanceof Y.ContentFormat) {
           marquer(item, false, true);
         } else if (contenu instanceof Y.ContentType) {
@@ -422,6 +448,7 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
     sections: ordre,
     carAjoutes,
     carSupprimes,
+    ...(carSuggeres > 0 ? { carSuggeres } : {}),
     clientIds: [...clients].sort((x, y) => x - y),
     validations: validationsRetenues,
   };
