@@ -14,6 +14,7 @@ const { validerUpdateRapport } = require('../services/reportUpdateValidator');
 const { teinte } = require('./reportPresence');
 const { lierClient, lireLiaisons, dernierSeq } = require('../services/reportHistoryStore');
 const mentionsResolution = require('../services/reportMentionsResolution');
+const liensResolution = require('../services/reportLiensResolution');
 const { lectureSeule } = require('../services/reportMentionsRecherche');
 const reportImages = require('../services/reportImages');
 const { appendAuditRow } = require('../services/auditChain');
@@ -36,6 +37,8 @@ const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const MENTIONS_AUDIT_MAX = 20;
 const IMAGES_AUDIT_MAX = 20;
 const EXCEPTIONS_AUDIT_MAX = 20;
+const LIENS_AUDIT_MAX = 20;
+const POSES_SOURCE_PAR_MINUTE_MAX = 60;
 const EXCEPTIONS_PAR_MINUTE_MAX = 30;
 const FENETRE_EXCEPTIONS_MS = 60_000;
 const LIMITES_EXCEPTIONS_NETTOYAGE = 500;
@@ -86,6 +89,33 @@ function reserverOperationsException(caseId, userId, nombre) {
   for (let i = 0; i < nombre; i += 1) instants.push(maintenant);
   limitesExceptions.set(cle, instants);
   return true;
+}
+
+const limitesLiens = new Map();
+
+function reserverPosesSource(caseId, userId, nombre) {
+  const maintenant = Date.now();
+  if (limitesLiens.size > LIMITES_EXCEPTIONS_NETTOYAGE) {
+    for (const [cle, instants] of limitesLiens) {
+      while (instants.length > 0 && instants[0] <= maintenant - FENETRE_EXCEPTIONS_MS) instants.shift();
+      if (instants.length === 0) limitesLiens.delete(cle);
+    }
+  }
+  const cle = cleNonConfirmee(caseId, userId);
+  const instants = limitesLiens.get(cle) || [];
+  while (instants.length > 0 && instants[0] <= maintenant - FENETRE_EXCEPTIONS_MS) instants.shift();
+  if (instants.length + nombre > POSES_SOURCE_PAR_MINUTE_MAX) {
+    if (instants.length === 0) limitesLiens.delete(cle);
+    else limitesLiens.set(cle, instants);
+    return false;
+  }
+  for (let i = 0; i < nombre; i += 1) instants.push(maintenant);
+  limitesLiens.set(cle, instants);
+  return true;
+}
+
+function reinitialiserLimiteLiens() {
+  limitesLiens.clear();
 }
 
 function reinitialiserLimiteExceptions() {
@@ -205,6 +235,10 @@ function mentionsPourAudit(mentions) {
   return liste;
 }
 
+function liensPourAudit(liens) {
+  return liens.slice(0, LIENS_AUDIT_MAX).map((r) => ({ t: r.t, id: String(r.id).slice(0, 16) }));
+}
+
 function decoderAwareness(update) {
   const decoder = decoding.createDecoder(new Uint8Array(Buffer.from(update, 'base64')));
   const nombre = decoding.readVarUint(decoder);
@@ -234,6 +268,8 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   let refusSupprimes = 0;
   let dernierAuditException = null;
   let refusExceptionsSupprimes = 0;
+  let dernierAuditLien = null;
+  let refusLiensSupprimes = 0;
   let fenetre = { debut: 0, compte: 0 };
   const seau = { instant: Date.now(), jetons: UPDATES_MAX_PAR_SECONDE, octets: OCTETS_MAX_PAR_SECONDE };
 
@@ -519,6 +555,57 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
           return;
         }
       }
+      if ((verdict.liens && verdict.liens.length > 0) || (verdict.poses && verdict.poses > 0)) {
+        const liens = verdict.liens || [];
+        const refuserLiens = async (motif) => {
+          const maintenant = Date.now();
+          if (dernierAuditLien === null || maintenant - dernierAuditLien >= intervalleAuditMentionsMs) {
+            const details = { case_id: caseId, liens: liensPourAudit(liens), motif };
+            if (refusLiensSupprimes > 0) details.refus_supprimes = refusLiensSupprimes;
+            dernierAuditLien = maintenant;
+            refusLiensSupprimes = 0;
+            try {
+              await appendAuditRow(pool, {
+                userId: user?.id ?? null,
+                action: 'report_lien_source_refuse',
+                entityType: 'report',
+                entityId: caseId,
+                details,
+                ipAddress: null,
+              });
+            } catch (errAudit) {
+              if (logger) logger.warn('[report] source refusal audit failed', { caseId, err: errAudit?.message });
+            }
+          } else {
+            refusLiensSupprimes += 1;
+          }
+          if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+          socket.emit('report:error', { caseId, code: 'update_refusee' });
+        };
+        if (verdict.poses > 0 && !reserverPosesSource(caseId, user.id, verdict.poses)) {
+          if (logger) logger.warn('[report] source reference rate limited', { caseId, userId: user.id });
+          await refuserLiens('debit');
+          return;
+        }
+        if (liens.length > 0) {
+          let sources;
+          try {
+            sources = await lectureSeule(pool, DELAI_APPARTENANCE, (client) => liensResolution.appartenanceDossier(client, caseId, liens));
+          } catch (errSources) {
+            if (logger) logger.warn('[report] source check failed', { caseId, err: errSources?.message });
+            if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) {
+              socket.emit('report:error', { caseId, code: 'update_refusee' });
+            }
+            return;
+          }
+          if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+          if (sources !== true) {
+            if (logger) logger.warn('[report] source reference refused', { caseId, userId: user.id });
+            await refuserLiens('appartenance');
+            return;
+          }
+        }
+      }
       const liaison = await reclamerClients(caseId, ids);
       if (liaison === 'quota') return;
       if (!liaison) {
@@ -645,4 +732,4 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   };
 }
 
-module.exports = { brancherRapport, reinitialiserLimiteExceptions, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };
+module.exports = { brancherRapport, reinitialiserLimiteExceptions, reinitialiserLimiteLiens, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };

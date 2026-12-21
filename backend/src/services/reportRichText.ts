@@ -1,6 +1,8 @@
 import * as Y from 'yjs';
 import { mentionValide, assainirLibelle, CHEMIN_OCTETS_MAX } from './reportMentionsModele';
 import type { TypeMention } from './reportMentionsModele';
+import { liensValides, refsDe } from './reportLiensModele';
+import type { Ref } from './reportLiensModele';
 import { trouverIndicateurs, INVISIBLES_RE as INVISIBLES_NEUTRALISATION_RE } from './reportNeutralisation';
 
 export type Span = {
@@ -18,6 +20,7 @@ export type Span = {
   mention?: { type: TypeMention; id: string; empreinte?: string };
   note?: string;
   neutralisation?: { valeur: string; raison: string };
+  sources?: Ref[];
 };
 
 export type Nature = 'constat' | 'interpretation' | 'hypothese';
@@ -288,6 +291,7 @@ function formatSpan(span: Span): Record<string, unknown> {
   if (couleurValide(span.highlight)) attrs.highlight = { couleur: span.highlight };
   if (typeof span.link === 'string' && lienAutorise(span.link)) attrs.link = { href: span.link };
   if (!span.code && exceptionValide(span.neutralisation)) attrs.neutralisation = { valeur: span.neutralisation.valeur, raison: span.neutralisation.raison };
+  if (!span.code && Array.isArray(span.sources) && liensValides({ refs: span.sources })) attrs.source = { refs: refsDe({ refs: span.sources }) };
   if (typeof span.ia === 'string') attrs.ia = { modele: span.ia };
   return attrs;
 }
@@ -464,6 +468,10 @@ function marquesDe(attributs: Record<string, any> | undefined, etat: Etat): Omit
     if (exceptionValideMemo(attributs.neutralisation)) {
       marques.neutralisation = { valeur: attributs.neutralisation.valeur, raison: attributs.neutralisation.raison };
     }
+  }
+  if (marques.code !== true && attributs.source !== undefined && attributs.source !== null) {
+    const sources = refsDe(attributs.source);
+    if (sources.length > 0) marques.sources = sources;
   }
   if (attributs.ia !== undefined && attributs.ia !== null) {
     const modele = typeof attributs.ia === 'object' ? attributs.ia.modele : undefined;
