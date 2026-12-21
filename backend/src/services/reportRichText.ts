@@ -17,6 +17,8 @@ export type Span = {
   highlight?: number;
   link?: string;
   ia?: string;
+  suggestion?: 'ajout' | 'retrait';
+  suggestionId?: string;
   mention?: { type: TypeMention; id: string; empreinte?: string };
   note?: string;
   neutralisation?: { valeur: string; raison: string };
@@ -55,6 +57,7 @@ const NOTE_MAX = 1000;
 const LIGNES_MAX = 500;
 const CARACTERES_MAX = 20000;
 const MODELE_MAX = 64;
+const ID_SUGGESTION_RE = /^[0-9a-f]{16}$/;
 const MARQUES = ['bold', 'italic', 'underline', 'strike', 'code'] as const;
 
 export const INVISIBLES_RE = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
@@ -476,6 +479,11 @@ function marquesDe(attributs: Record<string, any> | undefined, etat: Etat): Omit
   if (attributs.ia !== undefined && attributs.ia !== null) {
     const modele = typeof attributs.ia === 'object' ? attributs.ia.modele : undefined;
     marques.ia = typeof modele === 'string' ? modele.replace(INVISIBLES_RE, '').slice(0, MODELE_MAX) : '';
+  }
+  const suggestion = attributs.suggestion;
+  if (suggestion && typeof suggestion === 'object' && (suggestion.t === 'ajout' || suggestion.t === 'retrait')) {
+    marques.suggestion = suggestion.t;
+    if (typeof suggestion.id === 'string' && ID_SUGGESTION_RE.test(suggestion.id)) marques.suggestionId = suggestion.id;
   }
   return marques;
 }

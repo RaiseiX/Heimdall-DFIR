@@ -8,6 +8,7 @@ import { estErreurQuota } from './reportHistoryQuota';
 
 const CLIENTS_ID_ESSAIS = 8;
 const STABILISATION_ESSAIS = 10;
+const ECOUTEURS_REESSAIS_MAX = 3;
 const ENTREE_OCTETS_MAX = 512 * 1024;
 const UPDATE_VIDE = Y.encodeStateAsUpdate(new Y.Doc());
 const cle = (id: string): string => String(id).toLowerCase();
@@ -32,6 +33,10 @@ interface Entry {
   quota: boolean;
   essaiFinal: boolean;
   fenetre: FenetreEdition | null;
+  modifie: boolean;
+  auteurModif: string | null;
+  ecouteursEnEchec: Set<EcouteurModification>;
+  reessaisEcouteurs: number;
 }
 
 interface FenetreEdition {
@@ -48,8 +53,9 @@ export interface OptionsEdit {
 
 export interface OptionsEditionAuditee {
   userId: string | null;
-  origine: Extract<OrigineHistorique, 'ia' | 'restauration'>;
-  nature: 'restauration' | 'remplissage_ia';
+  origine: Extract<OrigineHistorique, 'ia' | 'restauration' | 'editeur'>;
+  nature: 'restauration' | 'remplissage_ia' | 'suggestion';
+  carAjoutesAcceptes?: number;
   modele?: string | null;
   versionSource?: string | null;
   capturerAvant?: boolean;
@@ -57,6 +63,10 @@ export interface OptionsEditionAuditee {
 }
 
 export interface EtatGele { ydoc: Uint8Array; logSeq: string; modificationsExclues?: boolean; }
+
+export interface ContexteModification { auteur: string | null; doc: Y.Doc; }
+
+export type EcouteurModification = (pool: Pool, id: string, ctx: ContexteModification) => void | Promise<void>;
 
 export type { ApresJournal, ContexteApres };
 
@@ -75,6 +85,7 @@ export interface DocRegistry {
   flush(pool: Pool, id: string): Promise<void>;
   surJournalEcrit(ecouteur: (pool: Pool, id: string) => void): () => void;
   surQuotaRefuse(ecouteur: (pool: Pool, id: string) => void): () => void;
+  surDocModifie(ecouteur: EcouteurModification): () => void;
   quotaAtteint(id: string): boolean;
   isLive(id: string): boolean;
   subscriberCount(id: string): number;
@@ -85,6 +96,7 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
   const inflight = new Map<string, Promise<Entry>>();
   const ecouteursJournal = new Set<(pool: Pool, id: string) => void>();
   const ecouteursQuota = new Set<(pool: Pool, id: string) => void>();
+  const ecouteursModification = new Set<EcouteurModification>();
 
   async function ensureEntry(pool: Pool, id: string): Promise<Entry> {
     const existing = registry.get(id);
@@ -94,7 +106,7 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
       pending = (async () => {
         try {
           const doc = await store.load(pool, id);
-          const entry: Entry = { doc, subscribers: 0, saveTimer: null, dirty: false, meta: { auteur: null, distant: false }, tampon: [], figees: 0, file: Promise.resolve(), quota: false, essaiFinal: false, fenetre: null };
+          const entry: Entry = { doc, subscribers: 0, saveTimer: null, dirty: false, meta: { auteur: null, distant: false }, tampon: [], figees: 0, file: Promise.resolve(), quota: false, essaiFinal: false, fenetre: null, modifie: false, auteurModif: null, ecouteursEnEchec: new Set(), reessaisEcouteurs: 0 };
           registry.set(id, entry);
           return entry;
         } finally {
@@ -110,6 +122,9 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
     if (entry.saveTimer) { clearTimeout(entry.saveTimer); entry.saveTimer = null; }
     if (!entry.dirty) return;
     entry.dirty = false;
+    const modifie = entry.modifie;
+    const auteurModif = entry.auteurModif;
+    entry.modifie = false;
     const meta = { ...entry.meta, essaiFinal: entry.essaiFinal };
     entry.meta.distant = false;
     const journal = entry.tampon.slice().map(materialiser);
@@ -128,9 +143,33 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
       }
       entry.quota = false;
       entry.essaiFinal = false;
+      const cibles = modifie
+        ? Array.from(ecouteursModification)
+        : Array.from(entry.ecouteursEnEchec).filter((e) => ecouteursModification.has(e));
+      if (cibles.length > 0) {
+        entry.ecouteursEnEchec = new Set();
+        for (const ecouteur of cibles) {
+          try { await ecouteur(pool, id, { auteur: auteurModif, doc: entry.doc }); } catch (err: any) {
+            entry.ecouteursEnEchec.add(ecouteur);
+            logger.error(`[${label}] modification listener failed`, { id, err: err?.message });
+          }
+        }
+        if (entry.ecouteursEnEchec.size === 0) {
+          entry.reessaisEcouteurs = 0;
+        } else if (entry.reessaisEcouteurs < ECOUTEURS_REESSAIS_MAX) {
+          entry.reessaisEcouteurs += 1;
+          entry.dirty = true;
+          scheduleSave(pool, id);
+        } else {
+          logger.error(`[${label}] modification listener abandoned after retries`, { id, tentatives: entry.reessaisEcouteurs + 1 });
+          entry.ecouteursEnEchec = new Set();
+          entry.reessaisEcouteurs = 0;
+        }
+      }
     } catch (err) {
       entry.figees = 0;
       entry.dirty = true;
+      if (modifie) entry.modifie = true;
       entry.meta.distant = entry.meta.distant || meta.distant;
       if (estErreurQuota(err)) {
         entry.quota = true;
@@ -215,6 +254,8 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
 
   function markDirty(pool: Pool, entry: Entry, id: string, auteur: string | null | undefined): void {
     entry.dirty = true;
+    entry.modifie = true;
+    entry.auteurModif = auteur ?? null;
     if (auteur) entry.meta.auteur = auteur;
     scheduleSave(pool, id);
   }
@@ -322,7 +363,7 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
       const id = cle(idBrut);
       const entry = registry.get(id);
       if (!entry) return null;
-      const resume = appliquerEtResumer(entry.doc, update, 'remote');
+      const resume = appliquerEtResumer(entry.doc, update, 'remote', userId);
       const maintenant = new Date();
       const sections = [...resume.sections].sort();
       const clientIds = [...resume.clientIds].sort((a, b) => a - b);
@@ -431,7 +472,7 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
           entry.fenetre = fenetre;
           let nouvelle: EntreeJournal;
           try {
-            const resume = appliquerEtResumer(entry.doc, octets, ORIGINE_EDITION_AUDITEE);
+            const resume = appliquerEtResumer(entry.doc, octets, ORIGINE_EDITION_AUDITEE, options.userId);
             const maintenant = new Date();
             const auditer = options.auditer;
             nouvelle = {
@@ -440,7 +481,7 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
               nature: options.nature,
               sections: [...resume.sections].sort(),
               clientIds: [clientId],
-              carAjoutes: resume.carAjoutes,
+              carAjoutes: resume.carAjoutes + (options.carAjoutesAcceptes ?? 0),
               carSupprimes: resume.carSupprimes,
               nbUpdates: 1,
               debutAt: maintenant,
@@ -454,7 +495,7 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
             try {
               await flushInterne(pool, id, entry);
             } catch (err: any) {
-              if (estErreurQuota(err)) annulerEdition(pool, id, entry, fenetre, nouvelle);
+              if (estErreurQuota(err) || options.nature === 'suggestion') annulerEdition(pool, id, entry, fenetre, nouvelle);
               err.update = octets;
               throw err;
             }
@@ -506,6 +547,10 @@ export function createDocRegistry(store: DocStore, { label, debounceMs = 2000 }:
     surQuotaRefuse(ecouteur) {
       ecouteursQuota.add(ecouteur);
       return () => { ecouteursQuota.delete(ecouteur); };
+    },
+    surDocModifie(ecouteur) {
+      ecouteursModification.add(ecouteur);
+      return () => { ecouteursModification.delete(ecouteur); };
     },
     quotaAtteint(idBrut) {
       return registry.get(cle(idBrut))?.quota ?? false;

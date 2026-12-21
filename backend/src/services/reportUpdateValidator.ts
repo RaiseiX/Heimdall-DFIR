@@ -44,6 +44,10 @@ const COULEURS_PALETTE = 12;
 const PARENTS_MENTION = new Set(['paragraph', 'heading']);
 const PARENTS_NOTE = new Set(['paragraph']);
 const MARQUES_SIMPLES = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'superscript', 'subscript']);
+const SUGGESTION_ID_RE = /^[0-9a-f]{16}$/;
+const UUID_MIN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SUGGESTION_CARS_MAX = 400000;
+const TEXTE_COTE_MAX = 200000;
 const LIEN_REL = 'noopener noreferrer nofollow';
 const TYPES_LISTE = new Set(['1', 'a', 'A', 'i', 'I']);
 const LANGAGE_RE = /^[A-Za-z0-9_+#.-]*$/;
@@ -149,6 +153,14 @@ function valeurMarqueValide(cle: string, valeur: unknown): boolean {
     const modele = valeur.modele;
     return modele === null || (typeof modele === 'string' && modele.length <= MODELE_MAX);
   }
+  if (cle === 'suggestion') {
+    if (!objetSimple(valeur)) return false;
+    const cles = Object.keys(valeur);
+    return cles.length === 3 && cles.includes('t') && cles.includes('id') && cles.includes('auteur')
+      && (valeur.t === 'ajout' || valeur.t === 'retrait')
+      && typeof valeur.id === 'string' && SUGGESTION_ID_RE.test(valeur.id)
+      && typeof valeur.auteur === 'string' && UUID_MIN_RE.test(valeur.auteur);
+  }
   if (cle === 'neutralisation') return exceptionValide(valeur);
   if (cle === 'source') return liensValides(valeur);
   return false;
@@ -159,7 +171,19 @@ type Position = Info | 'gc' | null;
 
 const DELETIONS_MAX = 200000;
 
-export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatValidation {
+export type ContexteValidation = { userId: string; suggestionSeule: boolean; demandeurRevue: string | null };
+
+export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): ResultatValidation {
+  const resultat = validerBase(doc, octets, ctx);
+  if (!resultat.ok || !ctx || ctx.suggestionSeule !== true) return resultat;
+  const verdict = verifierSuggestionSeule(doc, octets, minuscule(ctx.userId));
+  return verdict.ok ? resultat : verdict;
+}
+
+const minuscule = (v: unknown): string => (typeof v === 'string' ? v.toLowerCase() : '');
+
+function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): ResultatValidation {
+  const utilisateur = minuscule(ctx?.userId);
   let structs: any[];
   let suppressions: Map<number, { clock: number; len: number }[]>;
   try {
@@ -227,6 +251,7 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
   const codesCandidats = new Map<string, { client: number; clock: number }>();
   const neutralisationsDansUpdate = new Set<string>();
   const liensTouchees = new Map<string, { client: number; clock: number }>();
+  const suggestionsTouchees = new Map<string, { client: number; clock: number }>();
   const sourcesDansUpdate = new Set<string>();
   let formatsException = 0;
   let formatsSource = 0;
@@ -352,8 +377,12 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
       if (contenu instanceof Y.ContentFormat) {
         const cle = (contenu as any).key;
         const valeur = (contenu as any).value;
-        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia' || cle === 'highlight' || cle === 'neutralisation' || cle === 'source';
+        const connue = MARQUES_SIMPLES.has(cle) || cle === 'link' || cle === 'ia' || cle === 'highlight' || cle === 'neutralisation' || cle === 'source' || cle === 'suggestion';
         if (!connue || !valeurMarqueValide(cle, valeur)) return { ok: false, raison: 'marque' };
+        if (cle === 'suggestion') {
+          if (valeur !== null && (utilisateur === '' || valeur.auteur !== utilisateur)) return { ok: false, raison: 'suggestion' };
+          suggestionsTouchees.set(cleId(info.pere.id), { client: info.pere.id.client, clock: info.pere.id.clock });
+        }
         if (cle === 'neutralisation') {
           formatsException += 1;
           if (formatsException > EXCEPTIONS_UPDATE_MAX) return { ok: false, raison: 'exceptions' };
@@ -459,6 +488,7 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
           const parent = item instanceof Y.Item ? item.parent : null;
           if (item instanceof Y.Item && item.content instanceof Y.ContentFormat && parent instanceof Y.XmlText && parent._item) {
             const cleFormat = (item.content as any).key;
+            if (cleFormat === 'suggestion') suggestionsTouchees.set(cleId(parent._item.id), { client: parent._item.id.client, clock: parent._item.id.clock });
             if (cleFormat === 'neutralisation' || (cleFormat === 'code' && porteUneMarque(parent))) toucherException(parent._item);
             if ((cleFormat === 'code' || cleFormat === 'source') && porteUneSource(parent) && (cleFormat === 'code' || porteUnCode(parent))) {
               liensTouchees.set(cleId(parent._item.id), { client: parent._item.id.client, clock: parent._item.id.clock });
@@ -474,7 +504,12 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     }
   }
 
-  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0) return { ok: true };
+  if (contientSuppressions(suppressions)) {
+    const protegees = verifierSuppressionsMarquees(doc, octets, utilisateur);
+    if (!protegees.ok) return protegees;
+  }
+
+  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0 && suggestionsTouchees.size === 0) return { ok: true };
   let resultat: ResultatValidation = mentionsTouchees.size === 0
     ? { ok: true }
     : verifierMentionsSurClone(doc, octets, mentionsTouchees, dejaDansDoc);
@@ -493,6 +528,10 @@ export function validerUpdateRapport(doc: Y.Doc, octets: Uint8Array): ResultatVa
     const liens = verifierLiensSurClone(doc, octets, liensTouchees);
     if (!liens.ok) return liens;
     if (liens.liens) resultat = { ...resultat, liens: liens.liens };
+  }
+  if (suggestionsTouchees.size > 0) {
+    const suggestions = verifierMarquesSuggestionSurClone(doc, octets, suggestionsTouchees, ctx ? { userId: utilisateur, demandeur: minuscule(ctx.demandeurRevue) } : null);
+    if (!suggestions.ok) return suggestions;
   }
   if (formatsSource > 0) resultat = { ...resultat, poses: formatsSource };
   return resultat;
@@ -883,4 +922,327 @@ function verifierImagesSurClone(
     clone.destroy();
   }
   return images.length === 0 ? { ok: true } : { ok: true, images };
+}
+
+function contientSuppressions(suppressions: Map<number, { clock: number; len: number }[]>): boolean {
+  for (const plages of suppressions.values()) if (plages.length > 0) return true;
+  return false;
+}
+
+type PlageMarquee = { client: number; clock: number; len: number };
+
+function plagesMarqueesParAutrui(doc: Y.Doc, utilisateur: string): PlageMarquee[] | null {
+  const plages: PlageMarquee[] = [];
+  let invalide = false;
+  const parcourir = (parent: any, profondeur: number): void => {
+    if (invalide) return;
+    if (profondeur > PROFONDEUR_MAX + 2) { invalide = true; return; }
+    for (const enfant of parent.toArray() as any[]) {
+      if (invalide) return;
+      if (enfant instanceof Y.XmlText) {
+        let marque: any = null;
+        for (let item: any = (enfant as any)._start; item; item = item.right) {
+          if (item.deleted) continue;
+          const contenu = item.content;
+          if (contenu instanceof Y.ContentFormat) {
+            if ((contenu as any).key === 'suggestion') marque = (contenu as any).value;
+          } else if (contenu instanceof Y.ContentString && marque !== null && typeof marque === 'object') {
+            const auteur = typeof marque.auteur === 'string' ? marque.auteur.toLowerCase() : '';
+            if (auteur !== utilisateur || utilisateur === '') {
+              plages.push({ client: item.id.client, clock: item.id.clock, len: (contenu as any).str.length });
+              if (plages.length > TEXTE_COTE_MAX) { invalide = true; return; }
+            }
+          }
+        }
+      } else if (enfant instanceof Y.XmlElement) {
+        parcourir(enfant, profondeur + 1);
+      }
+    }
+  };
+  for (const racine of RACINES) parcourir(doc.getXmlFragment(racine), 0);
+  return invalide ? null : plages;
+}
+
+function verifierSuppressionsMarquees(doc: Y.Doc, octets: Uint8Array, utilisateur: string): ResultatValidation {
+  const refus: ResultatValidation = { ok: false, raison: 'suggestion' };
+  const plages = plagesMarqueesParAutrui(doc, utilisateur);
+  if (plages === null) return refus;
+  if (plages.length === 0) return { ok: true };
+  const clone = new Y.Doc({ gc: false });
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    Y.applyUpdate(clone, octets);
+    for (const plage of plages) {
+      for (let clock = plage.clock; clock < plage.clock + plage.len; ) {
+        const item: any = Y.getItem(clone.store, Y.createID(plage.client, clock));
+        if (!(item instanceof Y.Item)) return refus;
+        if (item.deleted) return refus;
+        clock = item.id.clock + item.length;
+      }
+    }
+  } catch {
+    return refus;
+  } finally {
+    clone.destroy();
+  }
+  return { ok: true };
+}
+
+function tailleTexte(doc: Y.Doc): number {
+  let total = 0;
+  let depasse = false;
+  const parcourir = (parent: any, profondeur: number): void => {
+    if (depasse) return;
+    if (profondeur > PROFONDEUR_MAX + 2) { depasse = true; return; }
+    for (const enfant of parent.toArray() as any[]) {
+      if (enfant instanceof Y.XmlText) {
+        total += enfant.length;
+        if (total > TEXTE_COTE_MAX) { depasse = true; return; }
+      } else if (enfant instanceof Y.XmlElement) {
+        parcourir(enfant, profondeur + 1);
+      }
+      if (depasse) return;
+    }
+  };
+  for (const racine of RACINES) parcourir(doc.getXmlFragment(racine), 0);
+  return depasse ? TEXTE_COTE_MAX + 1 : total;
+}
+
+type CarSuggestion = { id: string; sg: string };
+
+function suggestionsParCar(type: Y.XmlText): CarSuggestion[] {
+  const sortie: CarSuggestion[] = [];
+  const courant = new Map<string, unknown>();
+  for (let item: any = (type as any)._start; item; item = item.right) {
+    if (item.deleted) continue;
+    const contenu = item.content;
+    if (contenu instanceof Y.ContentFormat) {
+      const valeur = (contenu as any).value;
+      if (valeur === null) courant.delete((contenu as any).key);
+      else courant.set((contenu as any).key, valeur);
+    } else if (contenu instanceof Y.ContentString) {
+      const sg = courant.has('suggestion') ? JSON.stringify(courant.get('suggestion')) : '';
+      const chaine: string = (contenu as any).str;
+      for (let i = 0; i < chaine.length; i += 1) sortie.push({ id: `${item.id.client}:${item.id.clock + i}`, sg });
+    }
+  }
+  return sortie;
+}
+
+function signaturesParId(doc: Y.Doc): Map<string, Set<string>> | null {
+  const sortie = new Map<string, Set<string>>();
+  let invalide = false;
+  let total = 0;
+  const parcourir = (parent: any, profondeur: number): void => {
+    if (invalide) return;
+    if (profondeur > PROFONDEUR_MAX + 2) { invalide = true; return; }
+    for (const enfant of parent.toArray() as any[]) {
+      if (invalide) return;
+      if (enfant instanceof Y.XmlText) {
+        let marque: any = null;
+        for (let item: any = (enfant as any)._start; item; item = item.right) {
+          if (item.deleted) continue;
+          const contenu = item.content;
+          if (contenu instanceof Y.ContentFormat) {
+            if ((contenu as any).key === 'suggestion') marque = (contenu as any).value;
+          } else if (contenu instanceof Y.ContentString && marque !== null && typeof marque === 'object') {
+            total += (contenu as any).str.length;
+            if (total > SUGGESTION_CARS_MAX) { invalide = true; return; }
+            if (typeof marque.id !== 'string') continue;
+            const signature = `${String(marque.t)}|${typeof marque.auteur === 'string' ? marque.auteur.toLowerCase() : ''}`;
+            const ensemble = sortie.get(marque.id) ?? new Set<string>();
+            ensemble.add(signature);
+            sortie.set(marque.id, ensemble);
+          }
+        }
+      } else if (enfant instanceof Y.XmlElement) {
+        parcourir(enfant, profondeur + 1);
+      }
+    }
+  };
+  for (const racine of RACINES) parcourir(doc.getXmlFragment(racine), 0);
+  return invalide ? null : sortie;
+}
+
+function collisionIdSuggestion(avant: Y.Doc, apres: Y.Doc): boolean {
+  const apresIds = signaturesParId(apres);
+  if (apresIds === null) return true;
+  let suspects = false;
+  for (const ensemble of apresIds.values()) if (ensemble.size > 1) { suspects = true; break; }
+  if (!suspects) return false;
+  const avantIds = signaturesParId(avant);
+  if (avantIds === null) return true;
+  for (const [id, ensemble] of apresIds) {
+    if (ensemble.size < 2) continue;
+    const ancien = avantIds.get(id);
+    if (!ancien) return true;
+    for (const signature of ensemble) if (!ancien.has(signature)) return true;
+  }
+  return false;
+}
+
+function verifierMarquesSuggestionSurClone(
+  doc: Y.Doc,
+  octets: Uint8Array,
+  touchees: Map<string, { client: number; clock: number }>,
+  acteur: { userId: string; demandeur: string } | null,
+): ResultatValidation {
+  const avant = new Map<string, Map<string, string>>();
+  let total = 0;
+  for (const [cle, id] of touchees) {
+    const t = Y.getState(doc.store, id.client) > id.clock ? texteDe(doc, id) : null;
+    const m = new Map<string, string>();
+    if (t) {
+      for (const c of suggestionsParCar(t)) m.set(c.id, c.sg);
+      total += m.size;
+      if (total > SUGGESTION_CARS_MAX) return { ok: false, raison: 'suggestion' };
+    }
+    avant.set(cle, m);
+  }
+  const clone = new Y.Doc({ gc: false });
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
+      return { ok: false, raison: 'suggestion' };
+    }
+    if (collisionIdSuggestion(doc, clone)) return { ok: false, raison: 'suggestion' };
+    for (const [cle, id] of touchees) {
+      const t = texteDe(clone, id);
+      if (!t) continue;
+      const anciens = avant.get(cle) ?? new Map<string, string>();
+      for (const c of suggestionsParCar(t)) {
+        const ancien = anciens.get(c.id);
+        if (ancien === undefined || ancien === c.sg) continue;
+        if (ancien === '') continue;
+        if (!acteur || acteur.userId === '') return { ok: false, raison: 'suggestion' };
+        let auteur = '';
+        try { auteur = String(JSON.parse(ancien).auteur ?? '').toLowerCase(); } catch { auteur = ''; }
+        if (acteur.userId !== auteur && (acteur.demandeur === '' || acteur.userId !== acteur.demandeur)) {
+          return { ok: false, raison: 'suggestion' };
+        }
+      }
+    }
+  } catch {
+    return { ok: false, raison: 'suggestion' };
+  } finally {
+    clone.destroy();
+  }
+  return { ok: true };
+}
+
+type CarPlat = { c: string; autres: string; sg: string };
+type LectureSection = { tokens: string[]; textes: CarPlat[][]; total: number; invalide: boolean };
+
+function triee(valeur: unknown): string {
+  if (valeur === null || typeof valeur !== 'object') return JSON.stringify(valeur) ?? 'null';
+  if (Array.isArray(valeur)) return `[${valeur.map(triee).join(',')}]`;
+  const o = valeur as Record<string, unknown>;
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${triee(o[k])}`).join(',')}}`;
+}
+
+function ajoutPropre(sg: unknown, utilisateur: string): boolean {
+  return sg !== null && typeof sg === 'object' && (sg as any).t === 'ajout' && typeof (sg as any).auteur === 'string' && (sg as any).auteur.toLowerCase() === utilisateur;
+}
+
+function retraitPropreOuVide(sg: string, utilisateur: string): boolean {
+  if (sg === '') return true;
+  try {
+    const v = JSON.parse(sg);
+    return v !== null && typeof v === 'object' && v.t === 'retrait' && typeof v.auteur === 'string' && v.auteur.toLowerCase() === utilisateur;
+  } catch {
+    return false;
+  }
+}
+
+function lireSections(doc: Y.Doc, utilisateur: string): LectureSection {
+  const lecture: LectureSection = { tokens: [], textes: [], total: 0, invalide: false };
+  const parcourir = (parent: any, profondeur: number): void => {
+    if (profondeur > PROFONDEUR_MAX + 2) { lecture.invalide = true; return; }
+    for (const enfant of parent.toArray() as any[]) {
+      if (lecture.invalide) return;
+      if (enfant instanceof Y.XmlText) {
+        const originaux: CarPlat[] = [];
+        for (const op of enfant.toDelta() as { insert?: unknown; attributes?: Record<string, any> }[]) {
+          const attrs = op.attributes ?? {};
+          const sgBrut = attrs.suggestion;
+          const sansSg: Record<string, unknown> = {};
+          for (const k of Object.keys(attrs)) if (k !== 'suggestion') sansSg[k] = attrs[k];
+          const chaine = typeof op.insert === 'string' ? op.insert : '\u0000objet';
+          if (ajoutPropre(sgBrut, utilisateur)) {
+            const autres = Object.keys(sansSg);
+            if (typeof op.insert !== 'string' || !autres.every((k) => MARQUES_SIMPLES.has(k) && objetSimple(sansSg[k]) && Object.keys(sansSg[k] as object).length === 0)) {
+              lecture.invalide = true;
+              return;
+            }
+            lecture.total += chaine.length;
+            continue;
+          }
+          const autres = triee(sansSg);
+          const sg = sgBrut === undefined || sgBrut === null ? '' : triee(sgBrut);
+          for (let i = 0; i < chaine.length; i += 1) originaux.push({ c: chaine[i], autres, sg });
+          lecture.total += chaine.length;
+        }
+        if (lecture.total > TEXTE_COTE_MAX) { lecture.invalide = true; return; }
+        if (originaux.length > 0) {
+          lecture.tokens.push('T');
+          lecture.textes.push(originaux);
+        }
+      } else if (enfant instanceof Y.XmlElement) {
+        lecture.tokens.push(`<${enfant.nodeName}${triee(enfant.getAttributes())}`);
+        parcourir(enfant, profondeur + 1);
+        lecture.tokens.push('>');
+      } else {
+        lecture.tokens.push('?');
+      }
+    }
+  };
+  for (const racine of RACINES) {
+    lecture.tokens.push(`#${racine}`);
+    parcourir(doc.getXmlFragment(racine), 0);
+    if (lecture.invalide) break;
+  }
+  return lecture;
+}
+
+function etatAnnexe(doc: Y.Doc): string {
+  const ignorees = Array.from(doc.getMap(RACINE_RELECTURE).keys()).sort();
+  return triee({ meta: doc.getMap('meta').toJSON(), ignorees });
+}
+
+function verifierSuggestionSeule(doc: Y.Doc, octets: Uint8Array, utilisateur: string): ResultatValidation {
+  const refus: ResultatValidation = { ok: false, raison: 'suggestion' };
+  if (utilisateur === '') return refus;
+  if (tailleTexte(doc) > TEXTE_COTE_MAX) return refus;
+  const clone = new Y.Doc({ gc: false });
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    const ancien = lireSections(clone, utilisateur);
+    const annexeAvant = etatAnnexe(clone);
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) return refus;
+    if (tailleTexte(clone) > TEXTE_COTE_MAX) return refus;
+    const nouveau = lireSections(clone, utilisateur);
+    if (ancien.invalide || nouveau.invalide) return refus;
+    if (ancien.total + nouveau.total > 2 * TEXTE_COTE_MAX) return refus;
+    if (etatAnnexe(clone) !== annexeAvant) return refus;
+    if (ancien.tokens.length !== nouveau.tokens.length || ancien.textes.length !== nouveau.textes.length) return refus;
+    for (let i = 0; i < ancien.tokens.length; i += 1) if (ancien.tokens[i] !== nouveau.tokens[i]) return refus;
+    for (let i = 0; i < ancien.textes.length; i += 1) {
+      const a = ancien.textes[i];
+      const n = nouveau.textes[i];
+      if (a.length !== n.length) return refus;
+      for (let j = 0; j < a.length; j += 1) {
+        if (a[j].c !== n[j].c || a[j].autres !== n[j].autres) return refus;
+        if (a[j].sg !== n[j].sg && !(retraitPropreOuVide(a[j].sg, utilisateur) && retraitPropreOuVide(n[j].sg, utilisateur))) return refus;
+      }
+    }
+  } catch {
+    return refus;
+  } finally {
+    clone.destroy();
+  }
+  return { ok: true };
 }

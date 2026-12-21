@@ -283,9 +283,36 @@ function severityBars(doc, x, y, w, counts) {
   return yy;
 }
 
+function idsSuggestions(noeud, ids, profondeur) {
+  if (profondeur > 12 || noeud === null || typeof noeud !== 'object') return;
+  if (Array.isArray(noeud)) {
+    for (const e of noeud) idsSuggestions(e, ids, profondeur + 1);
+    return;
+  }
+  if ((noeud.suggestion === 'ajout' || noeud.suggestion === 'retrait') && typeof noeud.text === 'string') {
+    ids.add(typeof noeud.suggestionId === 'string' ? noeud.suggestionId : `sans-id-${ids.size}`);
+  }
+  for (const v of Object.values(noeud)) if (v !== null && typeof v === 'object') idsSuggestions(v, ids, profondeur + 1);
+}
+
+function compterSuggestionsRendues(d) {
+  const ids = new Set();
+  idsSuggestions(d.blocs, ids, 0);
+  idsSuggestions(d.noteBlocs, ids, 0);
+  return ids.size;
+}
+
+function ligneSuggestions(doc, d) {
+  if (d.diffusion === 'finale') return;
+  const n = Number.isInteger(d.suggestionsEnAttente) ? d.suggestionsEnAttente : compterSuggestionsRendues(d);
+  if (n === 0) return;
+  para(doc, `Contient ${n} suggestion${n > 1 ? 's' : ''} en attente`, { color: SUB, size: 8.5, gap: 8 });
+}
+
 function drawExecutive(doc, d, A) {
   const { MX, CW, TOP } = geoDe(doc);
   doc.addPage(); doc.y = TOP;
+  ligneSuggestions(doc, d);
   sectionTitle(doc, 1, 'Synthèse exécutive', A);
 
   // aggregate counts
@@ -1120,6 +1147,8 @@ function rendreUnePasse(doc, donnees, passe) {
   const A = (d.accentColor && /^#([0-9a-f]{6})$/i.test(d.accentColor) && d.accentColor.toLowerCase() !== '#00d4ff') ? d.accentColor : '#6E56CF';
   const sec = d.activeSections || new Set();
   if (d.neutralisation) d.styleBlocs = { ...(d.styleBlocs || STYLE_BLOCS), confiance: d.neutralisation.confiance || { domaines: [], plages: [] } };
+  d.suggestionsEnAttente = compterSuggestionsRendues(d);
+  d.styleBlocs = { ...(d.styleBlocs || STYLE_BLOCS), diffusion: d.diffusion === 'finale' ? 'finale' : 'brouillon' };
 
   if (d.neutralisation && d.modeleContenu) d.modeleContenu = neutraliserModeleContenu(d.modeleContenu, d.neutralisation.confiance);
 

@@ -1,0 +1,14 @@
+.fl-suggestion-ajout {
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--fl-accent);
+  text-underline-offset: 4px;
+}
+.fl-suggestion-retrait {
+  text-decoration-line: line-through;
+  text-decoration-style: solid;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--fl-dim);
+  color: var(--fl-dim);
+}

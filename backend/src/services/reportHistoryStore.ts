@@ -10,7 +10,7 @@ const { appendAuditRow } = require('./auditChain');
 export type Queryable = Pick<Pool, 'query'>;
 
 export type OrigineHistorique = 'editeur' | 'ia' | 'restauration' | 'anterieur';
-export type NatureVersion = 'initiale' | 'manuelle' | 'export' | 'avant_restauration' | 'restauration' | 'technique';
+export type NatureVersion = 'initiale' | 'manuelle' | 'export' | 'avant_restauration' | 'restauration' | 'technique' | 'approbation';
 
 export interface ContexteApres {
   caseId: string;
@@ -62,7 +62,6 @@ export interface OptionsVersion {
   modificationsExclues?: boolean;
   templateRevisionId?: string | null;
   diffusion?: 'brouillon' | 'finale' | null;
-  sectionsObligatoiresVides?: string[];
 }
 
 export const SEUIL_POINT_REPRISE_DEFAUT = 2000;
@@ -183,7 +182,6 @@ export async function creerVersion(db: Queryable, caseId: string, options: Optio
       restaure_depuis: version.restaure_depuis,
       template_revision_id: version.template_revision_id,
       ...(version.diffusion ? { diffusion: version.diffusion } : {}),
-      ...(Array.isArray(options.sectionsObligatoiresVides) ? { sections_obligatoires_vides: options.sectionsObligatoiresVides } : {}),
       ...(quotaDepasse ? { quota_depasse: true } : {}),
       ...(options.modificationsExclues ? { modifications_non_enregistrees_exclues: true } : {}),
     },

@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { Pool } from 'pg';
 import { loadDraft, saveDraft } from './reportDraftStore';
 import { createDocRegistry } from './yDocRegistry';
+import { brancherRetourBrouillon } from './reportRevue';
 import { CLES_MISE_EN_PAGE } from './reportCanonique';
 import { CLES_SECTIONS, migrerBrouillon } from './reportDraftMigration';
 import { assurerVersionInitiale, dernierSeq, sauvegarderAvecJournal, EntreeJournal } from './reportHistoryStore';
@@ -146,6 +147,8 @@ export async function lireBrouillon(pool: Pool, caseIdBrut: string): Promise<Bro
     doc.destroy();
   }
 }
+
+brancherRetourBrouillon(registre.surDocModifie);
 
 export const getDoc = registre.getDoc;
 export const acquireDoc = registre.acquireDoc;

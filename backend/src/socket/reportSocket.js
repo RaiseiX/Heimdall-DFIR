@@ -18,6 +18,8 @@ const liensResolution = require('../services/reportLiensResolution');
 const { lectureSeule } = require('../services/reportMentionsRecherche');
 const reportImages = require('../services/reportImages');
 const { appendAuditRow } = require('../services/auditChain');
+const { surRevueModifiee, contexteRevue } = require('../services/reportRevue');
+const { surCommentairesModifies } = require('../services/reportCommentaires');
 
 const PROTOCOLE_RAPPORT = 3;
 const CLIENTS_MAX_PAR_UPDATE = 8;
@@ -112,6 +114,27 @@ function reserverPosesSource(caseId, userId, nombre) {
   for (let i = 0; i < nombre; i += 1) instants.push(maintenant);
   limitesLiens.set(cle, instants);
   return true;
+}
+
+const INTERVALLE_AUDIT_SUGGESTION_MS = 5000;
+const limitesAuditSuggestion = new Map();
+
+function reserverAuditSuggestion(caseId, userId) {
+  const maintenant = Date.now();
+  if (limitesAuditSuggestion.size > LIMITES_EXCEPTIONS_NETTOYAGE) {
+    for (const [cle, instant] of limitesAuditSuggestion) {
+      if (maintenant - instant >= INTERVALLE_AUDIT_SUGGESTION_MS) limitesAuditSuggestion.delete(cle);
+    }
+  }
+  const cle = cleNonConfirmee(String(caseId).toLowerCase(), String(userId).toLowerCase());
+  const dernier = limitesAuditSuggestion.get(cle);
+  if (dernier !== undefined && maintenant - dernier < INTERVALLE_AUDIT_SUGGESTION_MS) return false;
+  limitesAuditSuggestion.set(cle, maintenant);
+  return true;
+}
+
+function reinitialiserLimiteSuggestion() {
+  limitesAuditSuggestion.clear();
 }
 
 function reinitialiserLimiteLiens() {
@@ -353,6 +376,14 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
     })
     : null;
 
+  const retirerEcouteurRevue = surRevueModifiee(({ caseId, revision }) => {
+    if (abonnements.has(caseId) && dansLaSalle(caseId)) socket.emit('report:revue', { caseId, revision });
+  });
+
+  const retirerEcouteurCommentaires = surCommentairesModifies(({ caseId }) => {
+    if (abonnements.has(caseId) && dansLaSalle(caseId)) socket.emit('report:commentaires', { caseId });
+  });
+
   const retirerEcouteurQuota = typeof registre.surQuotaRefuse === 'function'
     ? registre.surQuotaRefuse((_poolFlush, caseId) => {
       if (abonnements.has(caseId) && dansLaSalle(caseId)) socket.emit('report:error', { caseId, code: 'quota' });
@@ -469,9 +500,35 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         socket.emit('report:error', { caseId, code: 'update_refusee' });
         return;
       }
-      const verdict = validerUpdateRapport(doc, octets);
+      let contexte;
+      try {
+        const revue = await contexteRevue(pool, caseId, user.id);
+        contexte = { userId: String(user.id).toLowerCase(), suggestionSeule: revue.suggestionSeule === true, demandeurRevue: revue.demandeurRevue ?? null };
+      } catch (errRevue) {
+        if (logger) logger.warn('[report] review context failed', { caseId, err: errRevue?.message });
+        socket.emit('report:error', { caseId, code: 'update_refusee' });
+        return;
+      }
+      if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      const verdict = validerUpdateRapport(doc, octets, contexte);
       if (!verdict.ok) {
         if (logger) logger.warn('[report] update refused', { caseId, userId: user.id, raison: verdict.raison });
+        if (verdict.raison === 'suggestion') {
+          if (reserverAuditSuggestion(caseId, user?.id ?? '')) {
+            try {
+              await appendAuditRow(pool, {
+                userId: user?.id ?? null,
+                action: 'report_suggestion_refusee',
+                entityType: 'report',
+                entityId: caseId,
+                details: { case_id: caseId, suggestion_seule: contexte.suggestionSeule },
+                ipAddress: null,
+              });
+            } catch (errAudit) {
+              if (logger) logger.warn('[report] suggestion refusal audit failed', { caseId, err: errAudit?.message });
+            }
+          }
+        }
         socket.emit('report:error', { caseId, code: 'update_refusee' });
         return;
       }
@@ -727,9 +784,11 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
     fermer() {
       if (retirerEcouteurJournal) retirerEcouteurJournal();
       if (retirerEcouteurQuota) retirerEcouteurQuota();
+      retirerEcouteurRevue();
+      retirerEcouteurCommentaires();
       for (const caseId of Array.from(abonnements)) quitterDossier(caseId);
     },
   };
 }
 
-module.exports = { brancherRapport, reinitialiserLimiteExceptions, reinitialiserLimiteLiens, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };
+module.exports = { brancherRapport, reinitialiserLimiteExceptions, reinitialiserLimiteLiens, reinitialiserLimiteSuggestion, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };

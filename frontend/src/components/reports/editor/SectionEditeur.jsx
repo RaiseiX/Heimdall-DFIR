@@ -40,6 +40,9 @@ import './repere.css';
 import './texteRiche.css';
 import { ExtensionRelecture } from '../relecture/extensionRelecture';
 import '../relecture/relecture.css';
+import { ExtensionSuggestion } from './extensionSuggestion';
+import useRevue from './useRevue';
+import './suggestion.css';
 
 const DELAI_SURVOL_MS = 150;
 const DELAI_MASQUE_MS = 280;
@@ -152,9 +155,10 @@ export default function SectionEditeur({
   const itemsMention = recherche.statut === 'ok' ? recherche.items : [];
   const km = (c) => t(`mentions.${c}`);
   const confiance = useConfianceNeutralisation({ modele: confianceModele });
+  const revue = useRevue({ caseId });
   rappels.current = {
     onFocusSection, onLien, onCarnet, onNote, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
-    itemsMention, suite: recherche.suite, caseId, onMessage, confiance, etiquetteException: km('ind_etiquette_exception'),
+    itemsMention, suite: recherche.suite, caseId, onMessage, confiance, suggestionActive: revue.estRelecteur, utilisateurRevue: revue.utilisateurId, etiquetteException: km('ind_etiquette_exception'),
     etiquettesLiens: { rev: t('liens.statut_a_reverifier'), inconnue: t('liens.statut_inconnu'), sources: (n) => t('liens.appel_sources', { count: n }) },
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
   };
@@ -169,6 +173,14 @@ export default function SectionEditeur({
       titresNumerotes: () => decalages.current.titres,
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
     liste.push(ExtensionRelecture);
+    liste.push(ExtensionSuggestion.configure({
+      actif: () => rappels.current.suggestionActive === true,
+      auteur: () => rappels.current.utilisateurRevue,
+      surRefus: (raison) => {
+        const { onMessage: signaler } = rappels.current;
+        if (signaler) signaler({ texte: t(`casedetail.redaction.editeur.suggestion_refus_${raison}`) });
+      },
+    }));
     liste.push(ExtensionIndicateurs.configure({
       confiance: () => rappels.current.confiance,
       etiquette: () => rappels.current.etiquetteException,

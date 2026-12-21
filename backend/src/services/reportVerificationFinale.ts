@@ -4,6 +4,8 @@ import { couverture, lireDocument } from './reportCouverture';
 import { resoudreLiens, LIENS_RESOLUTION_MAX } from './reportLiensResolution';
 import type { Ref } from './reportLiensModele';
 import { cleRef } from './reportLiensVersion';
+import { compterCommentairesOuverts, compterSuggestionsYdoc } from './reportSuggestions';
+import type { Queryable } from './reportHistoryStore';
 
 type Base = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
@@ -29,10 +31,12 @@ export type ResumeVerification = {
   };
   pieces_non_numerotees: number;
   ia_non_validee: string[];
+  suggestions_en_attente: number;
+  commentaires_non_resolus: number;
 };
 
 export const reste = (r: ResumeVerification): boolean =>
-  r.liens.a_reverifier + r.liens.introuvables + r.liens.supprimees + r.non_sources.n + r.couverture.non_couverts + r.pieces_non_numerotees > 0
+  r.liens.a_reverifier + r.liens.introuvables + r.liens.supprimees + r.non_sources.n + r.couverture.non_couverts + r.pieces_non_numerotees + r.commentaires_non_resolus > 0
   || r.couverture.tronque;
 
 export type Compteurs = {
@@ -44,6 +48,8 @@ export type Compteurs = {
   ecartes: number;
   couverture_tronquee: boolean;
   pieces_non_numerotees: number;
+  suggestions_en_attente: number;
+  commentaires_non_resolus: number;
 };
 
 export function condenserCompteurs(c: Record<string, unknown>): string {
@@ -61,6 +67,8 @@ export const compteurs = (r: ResumeVerification): Compteurs => ({
   ecartes: r.couverture.ecartes,
   couverture_tronquee: r.couverture.tronque,
   pieces_non_numerotees: r.pieces_non_numerotees,
+  suggestions_en_attente: r.suggestions_en_attente,
+  commentaires_non_resolus: r.commentaires_non_resolus,
 });
 
 function refsUniques(refs: Ref[]): Ref[] {
@@ -109,6 +117,8 @@ export async function resumer(db: Base, caseId: string, ydoc: Uint8Array): Promi
     },
     pieces_non_numerotees: Math.max(0, lecture.preuvesCitees - PIECES_NUMEROTEES_MAX),
     ia_non_validee: lecture.iaNonValidee,
+    suggestions_en_attente: compterSuggestionsYdoc(ydoc),
+    commentaires_non_resolus: await compterCommentairesOuverts(db as unknown as Queryable, caseId),
   };
   resume.condenseCompteurs = condenserCompteurs(compteurs(resume));
   return resume;

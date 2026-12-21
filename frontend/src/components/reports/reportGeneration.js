@@ -1,7 +1,7 @@
 import { planDuModele, titresDuPlan } from './style/planModele';
 import { SECTIONS_EDITEUR } from './editor/sections';
 
-const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'outrepasser_reserve_admin', 'verification_delai'];
+const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale'];
 
 const listeDeCles = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
@@ -21,6 +21,9 @@ export async function lancerGeneration(api, caseId, opts, messageDefaut) {
     };
   } catch (e) {
     const corps = e?.response?.data;
+    let sections = listeDeCles(corps?.details?.sections);
+    if (corps?.code === 'revue_non_approuvee' && typeof corps.details?.raison === 'string') sections = [corps.details.raison];
+    if (corps?.code === 'suggestions_en_attente' && Number.isInteger(corps.details?.n)) sections = [String(corps.details.n)];
     return {
       reportId: null,
       termine: false,
@@ -28,7 +31,7 @@ export async function lancerGeneration(api, caseId, opts, messageDefaut) {
       aiStatus: null,
       avertissement: '',
       code: typeof corps?.code === 'string' ? corps.code : '',
-      sections: listeDeCles(corps?.details?.sections),
+      sections,
       obligatoiresVides: [],
       diffusion: null,
       ...(corps?.code === 'verification_non_confirmee' && corps.details && typeof corps.details === 'object' ? { verification: corps.details } : {}),
@@ -43,13 +46,20 @@ export function cleErreurDiffusion(code) {
 export function messageDiffusion(t, code, sections, libelle) {
   const cle = cleErreurDiffusion(code);
   if (!cle) return '';
+  if (code === 'revue_non_approuvee') {
+    const raison = (sections || [])[0];
+    return t(['non_approuve', 'contenu_modifie', 'modele_different'].includes(raison) ? `${cle}_${raison}` : cle);
+  }
+  if (code === 'suggestions_en_attente') {
+    const n = Number((sections || [])[0]);
+    return t(cle, { n, count: n });
+  }
   return t(cle, { sections: (sections || []).map(libelle).join(', ') });
 }
 
-export function optionsDiffusion(opts, { diffusion, outrepasser, confirmation } = {}) {
+export function optionsDiffusion(opts, { diffusion, confirmation } = {}) {
   const choix = diffusion === 'finale' ? 'finale' : 'brouillon';
   const sortie = { ...opts, diffusion: choix };
-  if (choix === 'finale' && outrepasser === true) sortie.outrepasser_obligatoires = true;
   if (choix === 'finale' && confirmation) sortie.confirmation_verification = confirmation;
   return sortie;
 }
@@ -77,13 +87,15 @@ export function resumeVerification(data) {
     couverture: { non_couverts: compte(couverture.non_couverts), ecartes: compte(couverture.ecartes), tronque: couverture.tronque === true, items: objets(couverture.items) },
     pieces_non_numerotees: compte(d.pieces_non_numerotees),
     ia_non_validee: listeDeCles(d.ia_non_validee),
+    suggestions_en_attente: compte(d.suggestions_en_attente),
+    commentaires_non_resolus: compte(d.commentaires_non_resolus),
   };
 }
 
 export function nombrePoints(resume) {
   return resume.liens.a_reverifier + resume.liens.introuvables + resume.liens.supprimees
     + resume.non_sources.n + resume.couverture.non_couverts + resume.pieces_non_numerotees
-    + (resume.couverture.tronque ? 1 : 0) + resume.ia_non_validee.length;
+    + (resume.couverture.tronque ? 1 : 0) + resume.ia_non_validee.length + resume.commentaires_non_resolus;
 }
 
 export function resumeDepuisDetails(details, iaNonValidee = []) {
@@ -98,6 +110,8 @@ export function resumeDepuisDetails(details, iaNonValidee = []) {
     couverture: { non_couverts: compte(details.non_couverts), ecartes: compte(details.ecartes), tronque: details.couverture_tronquee === true, items: [] },
     pieces_non_numerotees: compte(details.pieces_non_numerotees),
     ia_non_validee: listeDeCles(iaNonValidee),
+    suggestions_en_attente: compte(details.suggestions_en_attente),
+    commentaires_non_resolus: compte(details.commentaires_non_resolus),
   };
 }
 

@@ -337,6 +337,12 @@ function lienPermis(href, style) {
   return estDeConfiance('url', href, style.confiance);
 }
 
+function marqueSuggestion(s, style) {
+  if (!s || (s.suggestion !== 'ajout' && s.suggestion !== 'retrait')) return null;
+  if (style.diffusion === 'finale') throw new Error('suggestion_en_finale');
+  return s.suggestion;
+}
+
 function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
   const liste = (appelsDeNotes(doc, spans) || []).filter((s) => s && s.text !== undefined && propre(s.text, style) !== '');
   if (!liste.length) return false;
@@ -356,14 +362,16 @@ function ecrireSpans(doc, spans, x, y, largeur, style, ctx = {}) {
       doc.font(police).fontSize(tailleBase);
       const montee = decale ? doc._font.ascender * tailleBase / 1000 : 0;
       const tailleSpan = marque ? tailleBase * FACTEUR_MARQUE : tailleBase;
-      const couleurTexte = lien ? style.couleurs.lien : (surligne ? surligne.texte : (ctx.couleur || style.couleurs.texte));
+      const suggestion = marqueSuggestion(s, style);
+      const couleurBase = suggestion === 'retrait' ? style.couleurs.secondaire : (ctx.couleur || style.couleurs.texte);
+      const couleurTexte = lien ? style.couleurs.lien : (surligne ? surligne.texte : couleurBase);
       doc.font(police).fontSize(tailleSpan).fillColor(couleurTexte);
       const opts = {
         width: largeur,
         lineGap: ecartLigne(doc, style, tailleSpan),
         continued: i < liste.length - 1,
-        underline: !!(s.underline || lien),
-        strike: !!s.strike,
+        underline: !!(s.underline || lien || suggestion === 'ajout'),
+        strike: !!(s.strike || suggestion === 'retrait'),
       };
       if (lien) opts.link = lien;
       if (align) opts.align = align;

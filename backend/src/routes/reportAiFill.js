@@ -14,6 +14,7 @@ const { verifierQuota } = require('../services/reportHistoryQuota');
 const templatesStore = require('../services/reportTemplatesStore');
 const { sectionsDuModele } = require('../services/reportSectionsModele');
 const { planDuModele } = require('../services/reportAi');
+const { relecteurEnRevue } = require('../services/reportRevue');
 
 const TTL_JETON_MS = 10 * 60 * 1000;
 const JETONS_MAX_PAR_UTILISATEUR = 5;
@@ -28,10 +29,17 @@ const horloge = { maintenant: () => Date.now() };
 const generationsEnCours = new Set();
 
 class ErreurRequete extends Error {
-  constructor(message, statut = 400) {
+  constructor(message, statut = 400, code = null) {
     super(message);
     this.statut = statut;
+    this.code = code;
   }
+}
+
+const MESSAGE_REVUE = 'Pendant la revue, le relecteur ne peut que proposer des suggestions.';
+
+async function refuserRelecteurEnRevue(caseId, userId) {
+  if (await relecteurEnRevue(pool, caseId, userId)) throw new ErreurRequete(MESSAGE_REVUE, 409, 'revue_suggestion_seule');
 }
 
 function enveloppe(fn) {
@@ -39,7 +47,7 @@ function enveloppe(fn) {
     try {
       await fn(req, res);
     } catch (err) {
-      if (err instanceof ErreurRequete) return res.status(err.statut).json({ error: err.message });
+      if (err instanceof ErreurRequete) return res.status(err.statut).json(err.code ? { error: err.message, code: err.code } : { error: err.message });
       if (err && err.update && err.code !== 'quota') {
         logger.error('[reportAiFill] enregistrement differe apres edition appliquee en memoire', { chemin: req.path, err: err.message });
         return res.status(503).json({
@@ -141,6 +149,7 @@ async function ecrireSections(req, caseId, userId, modele, propositions, { force
   const ignorees = [];
   let audite = false;
   const taille = Object.values(propositions).reduce((n, t) => n + Buffer.byteLength(t), 0);
+  await refuserRelecteurEnRevue(caseId, userId);
   await verifierQuota(pool, caseId, taille * 4);
   const update = await reportDocs.editerAudite(
     pool,
@@ -231,6 +240,7 @@ router.post('/:caseId/ai-fill', enveloppe(async (req, res) => {
     throw new ErreurRequete('Paramètre invalide : notes');
   }
   const userId = req.user.id;
+  await refuserRelecteurEnRevue(caseId, userId);
   const plan = await planDuCas(caseId, sections);
   if (plan && plan.length === 0) return res.json({ remplies: [], conflits: [], jeton: null, modele: null });
   if (generationsEnCours.has(userId)) return res.status(429).json({ error: 'Une génération IA est déjà en cours.' });
@@ -279,6 +289,7 @@ router.post('/:caseId/ai-fill/:jeton', enveloppe(async (req, res) => {
   const corps = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   const sections = sectionsValides(corps.sections, { requis: true });
   if (typeof corps.forcer !== 'boolean') throw new ErreurRequete('Paramètre invalide : forcer');
+  await refuserRelecteurEnRevue(caseId, req.user.id);
   const entree = jetons.get(jeton);
   if (entree && (entree.userId !== req.user.id || entree.caseId !== caseId)) {
     return res.status(404).json({ error: 'Jeton introuvable.' });

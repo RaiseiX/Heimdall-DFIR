@@ -18,6 +18,7 @@ const { reconcilierParDossier } = require('../services/reportExportOrphelins');
 const { verifierQuota, ErreurVersionsMax, VERSIONS_MANUELLES_MAX } = require('../services/reportHistoryQuota');
 const { verifyAuditChain, GENESIS_HASH } = require('../services/auditChain');
 const { diffContenus } = require('../services/reportDiff');
+const { relecteurEnRevue } = require('../services/reportRevue');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SEQ_RE = /^\d{1,18}$/;
@@ -374,9 +375,15 @@ async function enregistrerRestauration(client, { caseId, source, avantYdoc, avan
   return { avant, restauration };
 }
 
+const REFUS_REVUE = Object.freeze({
+  error: 'Pendant la revue, le relecteur ne peut que proposer des suggestions.',
+  code: 'revue_suggestion_seule',
+});
+
 router.post('/:caseId/versions/:versionId/restaurer', enveloppe(async (req, res) => {
   const caseId = req.params.caseId.toLowerCase();
   const versionId = uuid(req.params.versionId, 'versionId');
+  if (await relecteurEnRevue(pool, caseId, req.user.id)) return res.status(409).json(REFUS_REVUE);
   if (enCours.restauration.has(caseId)) return res.status(409).json({ error: 'Une restauration est déjà en cours pour ce dossier.' });
   enCours.restauration.add(caseId);
   const docs = [];
@@ -391,6 +398,7 @@ router.post('/:caseId/versions/:versionId/restaurer', enveloppe(async (req, res)
     docs.push(docSource);
     Y.applyUpdate(docSource, new Uint8Array(source.ydoc));
     let resultat = null;
+    if (await relecteurEnRevue(pool, caseId, req.user.id)) return res.status(409).json(REFUS_REVUE);
     const update = await reportDocs.editerAudite(pool, caseId, {
       userId: req.user.id,
       origine: 'restauration',

@@ -73,7 +73,9 @@ export default function VerificationFinale({
 
   const liens = resume.liens.a_reverifier + resume.liens.introuvables + resume.liens.supprimees;
   const ia = resume.ia_non_validee;
-  const bloque = ia.length > 0;
+  const suggestions = resume.suggestions_en_attente || 0;
+  const commentaires = resume.commentaires_non_resolus || 0;
+  const bloque = ia.length > 0 || suggestions > 0;
   const couverture = resume.couverture.ecartes > 0
     ? tk('couverture_valeur', { n: resume.couverture.non_couverts, count: resume.couverture.ecartes })
     : String(resume.couverture.non_couverts);
@@ -86,6 +88,8 @@ export default function VerificationFinale({
   ];
   const pieces = resume.pieces_non_numerotees || 0;
   if (pieces > 0) lignes.splice(4, 0, ['pieces', tk('pieces'), String(pieces)]);
+  if (commentaires > 0) lignes.push(['commentaires', tk('commentaires'), String(commentaires)]);
+  if (suggestions > 0) lignes.push(['suggestions', tk('suggestions'), String(suggestions)]);
 
   const lignesLiens = resume.liens.items.map((i) => ({
     cle: `${i.t}:${i.id}`,
@@ -132,7 +136,8 @@ export default function VerificationFinale({
             ))}
           </ul>
           {resume.couverture.tronque && <p className="fl-verification-partielle" data-verification-partielle>{tk('couverture_partielle')}</p>}
-          {bloque && (
+          {suggestions > 0 && <p className="fl-verification-bloquant" role="alert">{tk('suggestions_bloquent')}</p>}
+          {ia.length > 0 && (
             <p className="fl-verification-bloquant" role="alert">
               {t('casedetail.report_diffusion.passages_ia_non_valides', { sections: ia.map(libelle).join(', ') })}
             </p>
