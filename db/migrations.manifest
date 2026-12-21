@@ -118,3 +118,7 @@ db/migrations/case_mention_paths.sql
 db/migrations/report_images.sql
 db/migrations/report_pieces.sql
 db/migrations/report_couverture_ecarts.sql
+db/migrations/report_revue.sql
+db/migrations/report_suggestion_decisions.sql
+db/migrations/report_commentaires.sql
+db/migrations/report_commentaires_coherence.sql
