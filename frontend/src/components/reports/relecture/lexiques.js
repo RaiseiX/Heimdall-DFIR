@@ -171,3 +171,18 @@ export const MOIS = {
     january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
   },
 };
+
+export const FUSEAUX_ABREVIATIONS = { UTC: 0, GMT: 0, CET: 60, CEST: 120 };
+
+export const MARQUEURS_DUREE = /(?:pendant|durant|dur[ée]e?s?|dura|duré|for|lasted|lasting|duration|over|within|after|après|environ|about|approximately)\s+(?:(?:environ|about|près de|nearly|almost)\s+)?$/iu;
+
+export const EXTENSIONS_FICHIER = ['exe', 'dll', 'ps1', 'bat', 'cmd', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'hta', 'lnk', 'sys', 'msi', 'scr', 'jar'];
+
+export const NOMS_NON_FICHIERS = new Set(['node', 'vue', 'react', 'next', 'd3', 'three', 'chart', 'express', 'angular', 'ember', 'backbone', 'alpine']);
+
+export const PREFIXES_NON_HOTE = new Set([
+  'CVE', 'CWE', 'CAPEC', 'INC', 'SHA', 'MD', 'UTF', 'AES', 'RSA', 'TLS', 'SSL', 'ISO', 'RFC', 'ID', 'KB', 'TCP', 'UDP', 'HTTP', 'HTTPS',
+  'IPV', 'WIN', 'T', 'TA', 'S', 'EVT', 'RAI', 'NIST', 'ISO', 'ASCII', 'BASE', 'SQL', 'DNS', 'UDP', 'X', 'IEEE', 'AV', 'AC', 'PR', 'UI',
+]);
+
+export const DOMAINES_NON_COMPTE = new Set(['AUTHORITY', 'BUILTIN', 'NT', 'WORKGROUP', 'WINDOWS', 'PROGRAM', 'USERS', 'SYSTEM32', 'SYSVOL', 'SYSTEM', 'LOCAL']);

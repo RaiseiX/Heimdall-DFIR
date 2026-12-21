@@ -6,7 +6,7 @@ import './relecture.css';
 
 const parametresMessage = (params, libelleSec) => (params && params.section ? { ...params, section: libelleSec(params.section) } : params);
 
-function Remarque({ remarque, choisie, ignoree, onVoir, onBascule, t, k, kr, libelleSec }) {
+function Remarque({ remarque, choisie, ignoree, onVoir, onBascule, onRemplacer, t, k, kr, libelleSec }) {
   return (
     <li className="fl-relecture-item" data-choisie={choisie ? 'true' : undefined} data-relecture-item={remarque.regle} data-empreinte={remarque.empreinte}>
       <button type="button" className="fl-relecture-voir" aria-current={choisie ? 'true' : undefined} onClick={() => onVoir(remarque)}>
@@ -17,6 +17,14 @@ function Remarque({ remarque, choisie, ignoree, onVoir, onBascule, t, k, kr, lib
         <span className="fl-relecture-extrait">{k('relecture.extrait', { extrait: remarque.extrait })}</span>
         <span className="fl-relecture-message">{t(remarque.message.cle, parametresMessage(remarque.message.params, libelleSec))}</span>
       </button>
+      {!ignoree && onRemplacer && remarque.suggestion && (
+        <span className="fl-relecture-suggestion" data-relecture-suggestion>
+          <span>{kr('valeur_proche')}</span>
+          <span className="fl-relecture-valeur">{remarque.suggestion}</span>
+          <span aria-hidden="true">·</span>
+          <button type="button" className="fl-redac-action" onClick={() => onRemplacer(remarque)}>{kr('remplacer')}</button>
+        </span>
+      )}
       <button type="button" className="fl-redac-action fl-relecture-ignorer" onClick={() => onBascule(remarque.empreinte)}>
         {ignoree ? k('relecture.reactiver') : k('relecture.ignorer')}
       </button>
@@ -25,7 +33,7 @@ function Remarque({ remarque, choisie, ignoree, onVoir, onBascule, t, k, kr, lib
 }
 
 export default function PanneauRelecture({
-  actif, raison, langue, actives, ignoreesPresentes, choisie, onLangue, onVoir, onIgnorer, onReactiver,
+  actif, raison, langue, actives, ignoreesPresentes, choisie, onLangue, onVoir, onIgnorer, onReactiver, onRemplacer,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -62,6 +70,7 @@ export default function PanneauRelecture({
               choisie={choisie === r.empreinte}
               onVoir={onVoir}
               onBascule={onIgnorer}
+              onRemplacer={onRemplacer}
               t={t}
               k={k}
               kr={kr}

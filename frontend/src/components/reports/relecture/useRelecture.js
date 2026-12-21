@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SECTIONS_EDITEUR } from '../editor/sections';
 import { analyser, contexteDepuisDoc } from './moteur';
-import { REGLES } from './regles';
+import { REGLES_COMPLETES } from './regles';
+import { termesUniques } from './regles/candidatsTermes';
+import useCoherenceTermes from './useCoherenceTermes';
+import { cleRef } from '../collab/lienSource';
+import { cleResolutionLiens } from '../editor/resolutionLiens';
 import { poserRelecture } from './extensionRelecture';
 
 export const DELAI_RELECTURE_MS = 400;
@@ -22,7 +26,25 @@ function lire(doc) {
   };
 }
 
-export default function useRelecture({ doc, editeurs, actif, visible, aller }) {
+function lireResolutions(contextes, editeurs) {
+  const resolutions = {};
+  contextes.forEach((contexte) => {
+    const ed = editeurs[contexte.section];
+    const lire = ed && !ed.isDestroyed && ed.storage && ed.storage.resolutionLiens && ed.storage.resolutionLiens.lire;
+    if (typeof lire !== 'function') return;
+    contexte.liens.forEach((plage) => {
+      plage.refs.forEach((ref) => {
+        const entree = lire(ref);
+        if (entree && entree.resolution) resolutions[cleRef(ref)] = entree.resolution;
+      });
+    });
+  });
+  return resolutions;
+}
+
+export default function useRelecture({
+  doc, editeurs, actif, visible, aller, caseId, verifierTermes,
+}) {
   const { i18n } = useTranslation();
   const parDefaut = String(i18n.language || '').toLowerCase().startsWith('en') ? 'en' : 'fr';
   const [partage, setPartage] = useState(() => lire(doc));
@@ -31,6 +53,8 @@ export default function useRelecture({ doc, editeurs, actif, visible, aller }) {
   const minuteur = useRef(null);
   const dernier = useRef('');
   const langue = partage.langue || parDefaut;
+  const coherence = useCoherenceTermes({ caseId, verifier: verifierTermes, actif });
+  const versionTermes = coherence.version;
 
   useEffect(() => {
     setPartage(lire(doc));
@@ -58,12 +82,15 @@ export default function useRelecture({ doc, editeurs, actif, visible, aller }) {
       if (!ed || ed.isDestroyed) return;
       contextes.push(contexteDepuisDoc(ed.state.doc, { section: cle, langue }));
     });
-    const suivantes = analyser(REGLES, contextes);
+    const controleur = coherence.controleur.current;
+    if (controleur) controleur.demander(termesUniques(contextes));
+    const donnees = { resolutions: lireResolutions(contextes, editeurs), termes: controleur ? controleur.lire() : null };
+    const suivantes = analyser(REGLES_COMPLETES, contextes, donnees);
     const sig = signature(suivantes);
     if (sig === dernier.current) return;
     dernier.current = sig;
     setRemarques(suivantes);
-  }, [actif, editeurs, langue]);
+  }, [actif, editeurs, langue, versionTermes, coherence.controleur]);
 
   useEffect(() => {
     dernier.current = '';
@@ -77,10 +104,20 @@ export default function useRelecture({ doc, editeurs, actif, visible, aller }) {
       minuteur.current = setTimeout(calculer, DELAI_RELECTURE_MS);
     };
     const instances = Object.values(editeurs).filter((ed) => ed && !ed.isDestroyed);
-    instances.forEach((ed) => ed.on('update', planifier));
+    const surTransaction = ({ transaction }) => {
+      if (transaction && typeof transaction.getMeta === 'function' && transaction.getMeta(cleResolutionLiens)) planifier();
+    };
+    instances.forEach((ed) => {
+      ed.on('update', planifier);
+      ed.on('transaction', surTransaction);
+    });
     return () => {
       clearTimeout(minuteur.current);
-      instances.forEach((ed) => { if (!ed.isDestroyed) ed.off('update', planifier); });
+      instances.forEach((ed) => {
+        if (ed.isDestroyed) return;
+        ed.off('update', planifier);
+        ed.off('transaction', surTransaction);
+      });
     };
   }, [actif, editeurs, calculer]);
 
@@ -127,7 +164,18 @@ export default function useRelecture({ doc, editeurs, actif, visible, aller }) {
     ed.chain().focus().setTextSelection({ from: remarque.de, to: remarque.a }).scrollIntoView().run();
   }, [aller, editeurs]);
 
+  const remplacer = useCallback((remarque) => {
+    if (!remarque || typeof remarque.suggestion !== 'string' || !remarque.suggestion) return false;
+    const ed = editeurs[remarque.section];
+    if (!ed || ed.isDestroyed || !ed.isEditable) return false;
+    const { state, view } = ed;
+    if (!(remarque.de < remarque.a) || remarque.a > state.doc.content.size) return false;
+    if (state.doc.textBetween(remarque.de, remarque.a) !== remarque.extrait) return false;
+    view.dispatch(state.tr.insertText(remarque.suggestion, remarque.de, remarque.a));
+    return true;
+  }, [editeurs]);
+
   return {
-    langue, actives, ignoreesPresentes, choisie, definirLangue, ignorer, reactiver, selectionner,
+    langue, actives, ignoreesPresentes, choisie, definirLangue, ignorer, reactiver, selectionner, remplacer,
   };
 }
