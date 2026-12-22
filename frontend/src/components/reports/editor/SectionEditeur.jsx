@@ -6,7 +6,7 @@ import { extensionsRapport, FRAGMENT } from '../collab/richTextSchema';
 import { rafraichirNumerotation } from '../collab/imageRapport';
 import { validerIa, TYPE_ENTREE, lireEntreeDeposee } from '../reportWriting';
 import { creerCurseur, creerSelection } from './curseur';
-import { etatSection, plagesIa } from './etatSection';
+import { etatSection, libelleEtat, plagesIa } from './etatSection';
 import { validerPlages, retirerPlages } from './retraitIa';
 import PassageIa from './PassageIa';
 import BulleSelection from './BulleSelection';
@@ -14,6 +14,8 @@ import BarreTableau from './BarreTableau';
 import BarreImage from './BarreImage';
 import { CollageImage } from './collageImage';
 import { rendreVueImage } from './VueImage';
+import { rendreVueBloc } from './VueBlocSource';
+import { rendreVueAnalyse } from './VueBlocAnalyse';
 import MenuSlash, { idOption } from './MenuSlash';
 import { CommandeSlash } from './commandeSlash';
 import MenuMention, { idOptionMention } from './MenuMention';
@@ -71,7 +73,7 @@ function ancreCurseur(editor) {
 }
 
 function memeEtat(a, b) {
-  return a.mots === b.mots && a.ia === b.ia;
+  return a.mots === b.mots && a.ia === b.ia && a.blocs === b.blocs;
 }
 
 function memeSlash(a, b) {
@@ -115,7 +117,7 @@ function portesEntree(e) {
 }
 
 export default function SectionEditeur({
-  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false, confianceModele = null,
+  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onBloc, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false, confianceModele = null,
 }) {
   const { t } = useTranslation();
   const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
@@ -125,7 +127,7 @@ export default function SectionEditeur({
   const consigneId = `${id}-consigne`;
   const listeId = `${id}-slash`;
   const mentionListeId = `${id}-mention`;
-  const [etat, setEtat] = useState({ mots: 0, ia: 0 });
+  const [etat, setEtat] = useState({ mots: 0, ia: 0, blocs: 0 });
   const [cible, setCible] = useState(null);
   const [bulle, setBulle] = useState(null);
   const [slash, setSlash] = useState(null);
@@ -150,14 +152,15 @@ export default function SectionEditeur({
   const rappels = useRef({});
   const decalages = useRef({ figures: 0, tableaux: 0, notes: 0, titres: false });
   decalages.current = { figures: decalageFigures, tableaux: decalageTableaux, notes: decalageNotes, titres: titresNumerotes };
-  const commandes = COMMANDES.map((c) => ({ ...c, libelle: k(c.cle) }));
   const recherche = useRechercheMentions({ caseId, requete: mention ? mention.requete : '', filtre: filtreMention, actif: Boolean(mention) && Boolean(editable) });
   const itemsMention = recherche.statut === 'ok' ? recherche.items : [];
   const km = (c) => t(`mentions.${c}`);
   const confiance = useConfianceNeutralisation({ modele: confianceModele });
   const revue = useRevue({ caseId });
+  const blocsPermis = Boolean(caseId) && Boolean(onBloc) && !revue.estRelecteur;
+  const commandes = COMMANDES.filter((c) => !c.bloc || blocsPermis).map((c) => ({ ...c, libelle: k(c.cle) }));
   rappels.current = {
-    onFocusSection, onLien, onCarnet, onNote, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
+    onFocusSection, onLien, onCarnet, onNote, onBloc, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
     itemsMention, suite: recherche.suite, caseId, onMessage, confiance, suggestionActive: revue.estRelecteur, utilisateurRevue: revue.utilisateurId, etiquetteException: km('ind_etiquette_exception'),
     etiquettesLiens: { rev: t('liens.statut_a_reverifier'), inconnue: t('liens.statut_inconnu'), sources: (n) => t('liens.appel_sources', { count: n }) },
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
@@ -166,7 +169,7 @@ export default function SectionEditeur({
 
   const extensions = useMemo(() => {
     const liste = extensionsRapport({
-      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), libelleSautPage: k('saut_page'), libelleTableau: k('table_libelle'), libelleFigure: k('image_libelle'), vueImage: rendreVueImage(), caseId,
+      fragment: FRAGMENT(cle), doc, awareness, renderCaret: creerCurseur, placeholder: consigne, libelleRepere: (nature, confiance) => rappels.current.libelleRepere(nature, confiance), libelleSautPage: k('saut_page'), libelleTableau: k('table_libelle'), libelleFigure: k('image_libelle'), vueImage: rendreVueImage(), vueBloc: rendreVueBloc(), vueAnalyse: rendreVueAnalyse(), blocModifiable: () => rappels.current.suggestionActive !== true, caseId,
       decalageFigures: () => decalages.current.figures, decalageTableaux: () => decalages.current.tableaux,
       libelleNote: k('note_libelle'), decalageNotes: () => decalages.current.notes,
       surNote: (info) => { if (rappels.current.onNote) rappels.current.onNote(info); },
@@ -190,7 +193,7 @@ export default function SectionEditeur({
       obtenir: (requete) => filtrerCommandes(rappels.current.commandes, requete),
       onEtat: (etatSlash) => setSlash((precedent) => (memeSlash(precedent, etatSlash) ? precedent : etatSlash)),
       executer: (commande, plage, instance) => {
-        commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien, onNote: () => rappels.current.onNote && rappels.current.onNote({ editor: instance, ancre: ancreCurseur(instance), texte: null }) });
+        commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien, onBloc: rappels.current.onBloc, onNote: () => rappels.current.onNote && rappels.current.onNote({ editor: instance, ancre: ancreCurseur(instance), texte: null }) });
       },
     }));
     if (caseId) {
@@ -520,7 +523,7 @@ export default function SectionEditeur({
 
   const choixSlash = (commande) => {
     if (!slash) return;
-    commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien, onNote: () => onNote && onNote({ editor, ancre: ancreCurseur(editor), texte: null }) });
+    commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien, onBloc, onNote: () => onNote && onNote({ editor, ancre: ancreCurseur(editor), texte: null }) });
   };
 
   const fermerFiche = useCallback(() => { setFiche(null); }, []);
@@ -636,7 +639,7 @@ export default function SectionEditeur({
     if (entree) onDepot(cle, entree);
   };
 
-  const mots = etat.mots ? k('mots', { count: etat.mots }) : k('vide');
+  const mots = libelleEtat(k, etat);
   const itemsSlash = slash ? filtrerCommandes(commandes, slash.requete) : [];
 
   return (

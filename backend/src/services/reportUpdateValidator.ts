@@ -5,10 +5,14 @@ import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, CH
 import type { Mention } from './reportMentionsModele';
 import { liensValides, refsDe, FORMATS_SOURCE_PAR_UPDATE_MAX, REFS_DOC_MAX, NOUVEAUX_PAR_UPDATE_MAX } from './reportLiensModele';
 import type { Ref } from './reportLiensModele';
+import { blocValide, copieBloc, empreinteDe, estTypeBloc, BLOCS_DOC_MAX, BLOCS_UPDATE_MAX } from './reportBlocsModele';
+import type { BlocSource } from './reportBlocsModele';
+import { blocAnalyseValide, copieBlocAnalyse, estTypeAnalyse, ANALYSES_DOC_MAX, ANALYSES_UPDATE_MAX } from './reportAnalysesModele';
+import type { BlocAnalyse } from './reportAnalysesModele';
 
 export type OperationException = { section: string; op: 'pose' | 'retrait'; valeur: string; raison?: string };
 
-export type ResultatValidation = { ok: true; mentions?: Mention[]; images?: string[]; exceptions?: OperationException[]; liens?: Ref[]; poses?: number } | { ok: false; raison: string };
+export type ResultatValidation = { ok: true; mentions?: Mention[]; images?: string[]; exceptions?: OperationException[]; liens?: Ref[]; blocs?: BlocSource[]; analyses?: BlocAnalyse[]; poses?: number; blocsTouches?: boolean } | { ok: false; raison: string };
 
 const MENTIONS_MAX = 200;
 const IMAGES_MAX = 50;
@@ -35,10 +39,10 @@ const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
 const NOEUDS = new Set([
   'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
-  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image', 'footnote',
+  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse',
 ]);
-const FEUILLES = new Set(['mention', 'pageBreak', 'image', 'footnote']);
-const RACINE_SEULE = new Set(['pageBreak', 'image']);
+const FEUILLES = new Set(['mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse']);
+const RACINE_SEULE = new Set(['pageBreak', 'image', 'blocSource', 'blocAnalyse']);
 const ALIGNEMENTS = new Set(['centre', 'droite', 'justifie']);
 const COULEURS_PALETTE = 12;
 const PARENTS_MENTION = new Set(['paragraph', 'heading']);
@@ -106,6 +110,21 @@ ATTRIBUTS.mention = {
   id: texteMention,
   libelle: texteMention,
   empreinte: (v) => typeof v === 'string' && EMPREINTE_MENTION_RE.test(v),
+};
+
+ATTRIBUTS.blocSource = {
+  type: (v) => estTypeBloc(v),
+  ref: (v) => v === null || typeof v === 'string' || objetSimple(v),
+  fige: (v) => objetSimple(v),
+  empreinte: (v) => typeof v === 'string' && SHA256_RE.test(v),
+  figeLe: (v) => typeof v === 'string' && v.length <= 20,
+};
+
+ATTRIBUTS.blocAnalyse = {
+  type: (v) => estTypeAnalyse(v),
+  instantane: (v) => typeof v === 'string' && UUID_MIN_RE.test(v),
+  empreinte: (v) => typeof v === 'string' && SHA256_RE.test(v),
+  releveLe: (v) => typeof v === 'string' && v.length <= 20,
 };
 
 const VALEURS_META: Record<string, (v: unknown) => boolean> = {
@@ -251,6 +270,10 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
   const codesCandidats = new Map<string, { client: number; clock: number }>();
   const neutralisationsDansUpdate = new Set<string>();
   const liensTouchees = new Map<string, { client: number; clock: number }>();
+  const blocsTouches = new Map<string, { client: number; clock: number }>();
+  let blocsDansUpdate = 0;
+  const analysesTouchees = new Map<string, { client: number; clock: number }>();
+  let analysesDansUpdate = 0;
   const suggestionsTouchees = new Map<string, { client: number; clock: number }>();
   const sourcesDansUpdate = new Set<string>();
   let formatsException = 0;
@@ -263,6 +286,12 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
   };
   const toucherException = (item: any): void => {
     exceptionsTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
+  };
+  const toucherBloc = (item: any): void => {
+    blocsTouches.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
+  };
+  const toucherAnalyse = (item: any): void => {
+    analysesTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
   };
   const toucherImage = (item: any): void => {
     imagesTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
@@ -417,6 +446,14 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
       }
       if (!verifierAttribut(parentType.nodeName, info.sub, contenu)) return { ok: false, raison: 'attribut' };
       if (parentType.nodeName === 'image' && info.sub === 'sha256') toucherImage(info.pere);
+      if (parentType.nodeName === 'blocSource') {
+        if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
+        toucherBloc(info.pere);
+      }
+      if (parentType.nodeName === 'blocAnalyse') {
+        if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
+        toucherAnalyse(info.pere);
+      }
       if (parentEstMention) {
         const cleAttribut = `${cleId(info.pere.id)}/${info.sub}`;
         if (attributsVus.has(cleAttribut)) return { ok: false, raison: 'mention' };
@@ -435,6 +472,18 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
         toucherImage(s);
         imagesDansUpdate += 1;
         if (imagesDansUpdate > IMAGES_MAX) return { ok: false, raison: 'images' };
+      }
+      if (type.nodeName === 'blocSource') {
+        if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
+        toucherBloc(s);
+        blocsDansUpdate += 1;
+        if (blocsDansUpdate > BLOCS_UPDATE_MAX) return { ok: false, raison: 'blocs' };
+      }
+      if (type.nodeName === 'blocAnalyse') {
+        if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
+        toucherAnalyse(s);
+        analysesDansUpdate += 1;
+        if (analysesDansUpdate > ANALYSES_UPDATE_MAX) return { ok: false, raison: 'analyses' };
       }
       if (type.nodeName === 'footnote') {
         if (!info.pere || !(parentType instanceof Y.XmlElement) || !PARENTS_NOTE.has(parentType.nodeName)) {
@@ -497,6 +546,13 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
           if (item instanceof Y.Item && item.parentSub !== null && parent instanceof Y.XmlElement && parent._item) {
             if (parent.nodeName === 'mention') toucher(parent._item);
             else if (parent.nodeName === 'image') toucherImage(parent._item);
+            else if (parent.nodeName === 'blocSource') {
+              if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
+              toucherBloc(parent._item);
+            } else if (parent.nodeName === 'blocAnalyse') {
+              if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
+              toucherAnalyse(parent._item);
+            }
           }
           clock = item.id.clock + item.length;
         }
@@ -509,7 +565,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     if (!protegees.ok) return protegees;
   }
 
-  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0 && suggestionsTouchees.size === 0) return { ok: true };
+  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0 && suggestionsTouchees.size === 0 && blocsTouches.size === 0 && analysesTouchees.size === 0) return { ok: true };
   let resultat: ResultatValidation = mentionsTouchees.size === 0
     ? { ok: true }
     : verifierMentionsSurClone(doc, octets, mentionsTouchees, dejaDansDoc);
@@ -529,11 +585,22 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     if (!liens.ok) return liens;
     if (liens.liens) resultat = { ...resultat, liens: liens.liens };
   }
+  if (blocsTouches.size > 0) {
+    const blocs = verifierBlocsSurClone(doc, octets, blocsTouches, dejaDansDoc);
+    if (!blocs.ok) return blocs;
+    if (blocs.blocs) resultat = { ...resultat, blocs: blocs.blocs };
+  }
+  if (analysesTouchees.size > 0) {
+    const analyses = verifierAnalysesSurClone(doc, octets, analysesTouchees, dejaDansDoc);
+    if (!analyses.ok) return analyses;
+    if (analyses.analyses) resultat = { ...resultat, analyses: analyses.analyses };
+  }
   if (suggestionsTouchees.size > 0) {
     const suggestions = verifierMarquesSuggestionSurClone(doc, octets, suggestionsTouchees, ctx ? { userId: utilisateur, demandeur: minuscule(ctx.demandeurRevue) } : null);
     if (!suggestions.ok) return suggestions;
   }
   if (formatsSource > 0) resultat = { ...resultat, poses: formatsSource };
+  if (blocsTouches.size > 0 || analysesTouchees.size > 0) resultat = { ...resultat, blocsTouches: true };
   return resultat;
 }
 
@@ -922,6 +989,186 @@ function verifierImagesSurClone(
     clone.destroy();
   }
   return images.length === 0 ? { ok: true } : { ok: true, images };
+}
+
+const CLES_BLOC = ['type', 'ref', 'fige', 'empreinte', 'figeLe'];
+
+function signatureBloc(attrs: Record<string, unknown>): string {
+  return JSON.stringify(CLES_BLOC.map((k) => [k, attrs[k] === undefined ? '\u0000' : attrs[k]]));
+}
+
+function compterBlocs(doc: Y.Doc): number {
+  let total = 0;
+  const parcourir = (type: any, profondeur: number): void => {
+    if (profondeur > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const enfant: any = item.content.type;
+      if (enfant instanceof Y.XmlElement && enfant.nodeName === 'blocSource') total += 1;
+      parcourir(enfant, profondeur + 1);
+    }
+  };
+  for (const racine of RACINES) {
+    const type: any = doc.share.get(racine);
+    if (type) parcourir(type, 0);
+  }
+  return total;
+}
+
+function blocsVivantsParId(doc: Y.Doc): Map<string, Record<string, unknown>> {
+  const sortie = new Map<string, Record<string, unknown>>();
+  const parcourir = (type: any, profondeur: number): void => {
+    if (profondeur > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const enfant: any = item.content.type;
+      if (enfant instanceof Y.XmlElement && enfant.nodeName === 'blocSource') {
+        sortie.set(`${item.id.client}:${item.id.clock}`, { ...attributsVivants(enfant) });
+      }
+      parcourir(enfant, profondeur + 1);
+    }
+  };
+  for (const racine of RACINES) {
+    const type: any = doc.share.get(racine);
+    if (type) parcourir(type, 0);
+  }
+  return sortie;
+}
+
+const CLES_ANALYSE = ['type', 'instantane', 'empreinte', 'releveLe'];
+
+function signatureAnalyse(attrs: Record<string, unknown>): string {
+  return JSON.stringify(CLES_ANALYSE.map((k) => [k, attrs[k] === undefined ? '\u0000' : attrs[k]]));
+}
+
+function analysesVivantesParId(doc: Y.Doc): Map<string, Record<string, unknown>> {
+  const sortie = new Map<string, Record<string, unknown>>();
+  const parcourir = (type: any, profondeur: number): void => {
+    if (profondeur > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const enfant: any = item.content.type;
+      if (enfant instanceof Y.XmlElement && enfant.nodeName === 'blocAnalyse') {
+        sortie.set(`${item.id.client}:${item.id.clock}`, { ...attributsVivants(enfant) });
+      }
+      parcourir(enfant, profondeur + 1);
+    }
+  };
+  for (const racine of RACINES) {
+    const type: any = doc.share.get(racine);
+    if (type) parcourir(type, 0);
+  }
+  return sortie;
+}
+
+export function blocsFusionnesValides(doc: Y.Doc, octets: Uint8Array, nouveaux = false): boolean {
+  const clone = new Y.Doc({ gc: false });
+  try {
+    const avant = blocsVivantsParId(doc);
+    const avantAnalyses = analysesVivantesParId(doc);
+    if (avant.size === 0 && avantAnalyses.size === 0 && !nouveaux) return true;
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) return false;
+    for (const [cle, attrs] of blocsVivantsParId(clone)) {
+      const ancien = avant.get(cle);
+      if (ancien && signatureBloc(ancien) === signatureBloc(attrs)) continue;
+      if (!blocValide(attrs) || empreinteDe(attrs.fige) !== attrs.empreinte) return false;
+    }
+    const apresAnalyses = analysesVivantesParId(clone);
+    let analysesModifiees = false;
+    for (const [cle, attrs] of apresAnalyses) {
+      const ancien = avantAnalyses.get(cle);
+      if (ancien && signatureAnalyse(ancien) === signatureAnalyse(attrs)) continue;
+      analysesModifiees = true;
+      if (!blocAnalyseValide(attrs)) return false;
+    }
+    if (analysesModifiees && apresAnalyses.size > ANALYSES_DOC_MAX) return false;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clone.destroy();
+  }
+}
+
+function verifierBlocsSurClone(
+  doc: Y.Doc,
+  octets: Uint8Array,
+  touchees: Map<string, { client: number; clock: number }>,
+  dejaDansDoc: (id: { client: number; clock: number }) => boolean,
+): ResultatValidation {
+  const avant = new Map<string, string | null>();
+  for (const [cle, id] of touchees) {
+    const e = dejaDansDoc(id) ? elementDe(doc, id, 'blocSource') : null;
+    avant.set(cle, e && !e.item.deleted ? signatureBloc(attributsVivants(e.type)) : null);
+  }
+  const clone = new Y.Doc({ gc: false });
+  const blocs: BlocSource[] = [];
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
+      return { ok: false, raison: 'bloc' };
+    }
+    for (const [cle, id] of touchees) {
+      const apres = elementDe(clone, id, 'blocSource');
+      if (!apres || apres.item.deleted) continue;
+      const attrs = attributsVivants(apres.type);
+      const signature = signatureBloc(attrs);
+      if (avant.get(cle) === signature) continue;
+      if (!blocValide(attrs)) return { ok: false, raison: 'bloc' };
+      if (empreinteDe(attrs.fige) !== attrs.empreinte) return { ok: false, raison: 'bloc_fige_invalide' };
+      blocs.push(copieBloc(attrs));
+    }
+    if (blocs.length > BLOCS_UPDATE_MAX) return { ok: false, raison: 'blocs' };
+    if (blocs.length > 0 && compterBlocs(clone) > BLOCS_DOC_MAX) return { ok: false, raison: 'blocs' };
+  } catch {
+    return { ok: false, raison: 'bloc' };
+  } finally {
+    clone.destroy();
+  }
+  return blocs.length === 0 ? { ok: true } : { ok: true, blocs };
+}
+
+function verifierAnalysesSurClone(
+  doc: Y.Doc,
+  octets: Uint8Array,
+  touchees: Map<string, { client: number; clock: number }>,
+  dejaDansDoc: (id: { client: number; clock: number }) => boolean,
+): ResultatValidation {
+  const avant = new Map<string, string | null>();
+  for (const [cle, id] of touchees) {
+    const e = dejaDansDoc(id) ? elementDe(doc, id, 'blocAnalyse') : null;
+    avant.set(cle, e && !e.item.deleted ? signatureAnalyse(attributsVivants(e.type)) : null);
+  }
+  const clone = new Y.Doc({ gc: false });
+  const analyses: BlocAnalyse[] = [];
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const enAttenteAvant = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, octets);
+    if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
+      return { ok: false, raison: 'analyse' };
+    }
+    for (const [cle, id] of touchees) {
+      const apres = elementDe(clone, id, 'blocAnalyse');
+      if (!apres || apres.item.deleted) continue;
+      const attrs = attributsVivants(apres.type);
+      if (avant.get(cle) === signatureAnalyse(attrs)) continue;
+      if (!blocAnalyseValide(attrs)) return { ok: false, raison: 'analyse' };
+      analyses.push(copieBlocAnalyse(attrs));
+    }
+    if (analyses.length > ANALYSES_UPDATE_MAX) return { ok: false, raison: 'analyses' };
+    if (analyses.length > 0 && analysesVivantesParId(clone).size > ANALYSES_DOC_MAX) return { ok: false, raison: 'analyses' };
+  } catch {
+    return { ok: false, raison: 'analyse' };
+  } finally {
+    clone.destroy();
+  }
+  return analyses.length === 0 ? { ok: true } : { ok: true, analyses };
 }
 
 function contientSuppressions(suppressions: Map<number, { clock: number; len: number }[]>): boolean {

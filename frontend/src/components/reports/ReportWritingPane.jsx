@@ -28,7 +28,7 @@ const verifierTermesServeur = (caseId, termes, opts) => reportsAPI.verifierTerme
 
 export default function ReportWritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
-  conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false, onRemarques = null, ouvrirRelecture = 0, socket = null, userId = null,
+  conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false, onRemarques = null, ouvrirRelecture = 0, socket = null, userId = null, filCible = null,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -106,6 +106,12 @@ export default function ReportWritingPane({
     setCarnetOuvert(true);
     setOnglet('relecture');
   }, [ouvrirRelecture]);
+  useEffect(() => {
+    if (!filCible) return;
+    setMode('redaction');
+    setCarnetOuvert(true);
+    setOnglet('commentaires');
+  }, [filCible]);
   const raisonRelecture = blocage ? 'blocage' : obsolete ? 'obsolete' : 'connexion';
   return (
     <div className="fl-redac">
@@ -244,6 +250,9 @@ export default function ReportWritingPane({
           </div>
           <div hidden={onglet !== 'commentaires'}>
             <PanneauCommentaires
+              caseId={caseId}
+              filCible={filCible}
+              visible={onglet === 'commentaires' && carnetOuvert && !horsRedaction}
               actif={relectureActive}
               statut={commentaires.statut}
               fils={commentaires.fils}

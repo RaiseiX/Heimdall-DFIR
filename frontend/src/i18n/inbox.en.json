@@ -52,6 +52,10 @@
       "list": "Notification list",
       "open": "Open notification {{title}}"
     },
-    "time": { "now": "just now" }
+    "time": { "now": "just now" },
+    "mentions": {
+      "report_commentaire": "{{nom}} mentioned you in a report comment",
+      "inconnu": "Someone"
+    }
   }
 }

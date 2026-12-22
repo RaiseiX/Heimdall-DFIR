@@ -3,7 +3,7 @@ import { reportsAPI } from '../../../utils/api';
 
 const CODES = new Set([
   'ancre_invalide', 'corps_invalide', 'reponse_a_reponse', 'reponse_non_resolvable', 'modification_vide', 'resolu_invalide', 'non_auteur',
-  'non_autorise', 'introuvable', 'trop_de_fils', 'trop_de_reponses', 'plafond_auteur', 'limite',
+  'non_autorise', 'introuvable', 'trop_de_fils', 'trop_de_reponses', 'plafond_auteur', 'limite', 'mention_invalide', 'mention_trop_nombreuses',
 ]);
 
 const minuscule = (v) => (typeof v === 'string' ? v.toLowerCase() : '');

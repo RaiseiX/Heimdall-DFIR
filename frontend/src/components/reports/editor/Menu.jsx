@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
+import './blocs.css';
 
 const MARGE = 8;
 
@@ -61,6 +62,7 @@ export default function Menu({ nom, items, ancre, onFermer }) {
       <div className="fl-redac-menu-liste" role="menu" aria-label={nom}>
         {items.map((item, i) => {
           if (item.sep) return <div key={`sep-${i}`} className="fl-redac-menu-sep" role="separator" />;
+          if (item.groupe) return <div key={`groupe-${i}`} className="fl-redac-menu-groupe" role="presentation">{item.groupe}</div>;
           const role = item.radio ? 'menuitemradio' : item.check ? 'menuitemcheckbox' : 'menuitem';
           const coche = item.radio || item.check ? { 'aria-checked': item.coche ? 'true' : 'false' } : {};
           return (

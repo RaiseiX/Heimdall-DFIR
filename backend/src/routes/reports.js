@@ -15,10 +15,11 @@ const { attribuerNumeros } = require('../services/reportPieces');
 const { confianceEffective } = require('../services/reportConfiance');
 const { preparerExportNeutralise } = require('../services/reportExportNeutralisation');
 const { resoudreImagesPourPdf, contientImages } = require('../services/reportImages');
+const { resoudreAnalysesPourPdf } = require('../services/reportAnalyses');
 const { latestIntegrityChecks, integrityLabel } = require('../services/reportIntegrity');
 const notebookDocs = require('../services/notebookDocs');
 const reportDocs = require('../services/reportDocRegistry');
-const { texteVersBlocs } = require('../services/reportRichText');
+const { narratifRedige, texteVersBlocs } = require('../services/reportRichText');
 const { SECTIONS_NARRATIF } = require('../services/reportDraftMigration');
 const Y = require('yjs');
 const { brouillonDepuisEtat } = require('../services/reportBrouillonEtat');
@@ -687,11 +688,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     let assiste = req.body?.narrative_ai_assisted;
     if (useDraft) {
       const br = await reportDocs.lireBrouillon(pool, caseId);
-      const texteSections = {};
-      for (const cle of SECTIONS_NARRATIF) {
-        if (typeof br.texte[cle] === 'string' && br.texte[cle].trim()) texteSections[cle] = br.texte[cle];
-      }
-      if (Object.keys(texteSections).length) aiNarrative = texteSections;
+      aiNarrative = narratifRedige(br, SECTIONS_NARRATIF);
       const saturePre = reserverImages(br.blocs);
       if (saturePre) {
         libererApercu();
@@ -764,11 +761,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       };
       const brVersion = brouillonDepuisEtat(fige.ydoc);
       miseEnPage = reglagesMiseEnPage(fige.ydoc);
-      const texteVersion = {};
-      for (const cle of SECTIONS_NARRATIF) {
-        if (typeof brVersion.texte[cle] === 'string' && brVersion.texte[cle].trim()) texteVersion[cle] = brVersion.texte[cle];
-      }
-      const avecContenu = Object.keys(texteVersion).length > 0;
+      const texteVersion = narratifRedige(brVersion, SECTIONS_NARRATIF);
+      const avecContenu = texteVersion !== null;
       if (avecContenu) {
         aiNarrative = texteVersion;
         narrativeOrigine = origineDuNarratif({ fourni: true, assiste: brVersion.iaUtilisee });
@@ -805,7 +799,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const blocsAvecImages = await resoudreImagesPourPdf(pool, caseId, blocsAvecLiens, {
       auditer: (action, details) => auditLog(req.user.id, action, 'case', caseId, details, req.ip),
     });
-    const { analyst_note: noteBlocs, ...blocsNumerotes } = blocsAvecImages;
+    const blocsAvecAnalyses = await resoudreAnalysesPourPdf(pool, caseId, blocsAvecImages);
+    const { analyst_note: noteBlocs, ...blocsNumerotes } = blocsAvecAnalyses;
 
     const evidence   = evidenceResult.rows;
     const highlighted = evidence.filter(e => e.is_highlighted);

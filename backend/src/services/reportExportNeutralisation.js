@@ -5,6 +5,7 @@ const {
   neutraliserValeur,
   estDeConfiance,
 } = require('./reportNeutralisation');
+const { contenuValide, estTypeAnalyse } = require('./reportAnalysesModele');
 
 const CLES_EXCLUES = /^(hash|md5|sha1|sha256|sha512|ssdeep|tlsh|imphash|[a-z0-9]+_hash|id|uuid|[a-z0-9]+_id|created_at|updated_at|deleted_at|[a-z0-9]+_at|timestamp|mime_type|content_type)$/i;
 const CLES_TEXTE_MODELE = new Set(['organisation', 'classification', 'pied_texte', 'texte_brouillon', 'gauche', 'centre', 'droite', 'titre', 'sous_titre', 'texte_fixe']);
@@ -189,6 +190,74 @@ function traiterSpans(spans, ctx) {
   return copie;
 }
 
+function traiterBlocSource(bloc, ctx) {
+  if (!bloc || typeof bloc !== 'object' || !estSimple(bloc.fige)) return bloc;
+  const fige = { ...bloc.fige };
+  switch (bloc.type) {
+    case 'ioc': {
+      const type = typeof fige.type === 'string' ? fige.type.toLowerCase() : '';
+      fige.valeur = TYPES_IOC.has(type) ? ctx.typee(type, fige.valeur) : ctx.texte(fige.valeur);
+      break;
+    }
+    case 'evenement':
+      fige.description = ctx.texte(fige.description);
+      fige.chemin = ctx.texte(fige.chemin);
+      fige.hote = ctx.texte(fige.hote);
+      fige.utilisateur = ctx.texte(fige.utilisateur);
+      fige.source = ctx.texte(fige.source);
+      break;
+    case 'carnet':
+      fige.titre = ctx.texte(fige.titre);
+      fige.texte = ctx.texte(fige.texte);
+      fige.auteur = ctx.texte(fige.auteur);
+      break;
+    case 'preuve':
+      fige.nom = ctx.texte(fige.nom);
+      break;
+    case 'technique':
+      fige.nom = ctx.texte(fige.nom);
+      fige.techniqueId = ctx.texte(fige.techniqueId);
+      fige.tactique = ctx.texte(fige.tactique);
+      break;
+    default:
+      throw new Error('Type de bloc source non géré à l\'export');
+  }
+  return { ...bloc, fige };
+}
+
+function traiterBlocAnalyse(bloc, ctx) {
+  const a = bloc && estSimple(bloc.analyse) ? bloc.analyse : null;
+  if (!a || !estTypeAnalyse(a.type) || !estSimple(a.contenu) || !contenuValide(a.type, a.contenu)) {
+    throw new Error("Analyse figée absente ou invalide à l'export");
+  }
+  const contenu = JSON.parse(JSON.stringify(a.contenu));
+  switch (a.type) {
+    case 'matrice_risque':
+      contenu.auteur = ctx.texte(contenu.auteur);
+      for (const c of contenu.constats) c.libelle = ctx.texte(c.libelle);
+      break;
+    case 'chronologie':
+      for (const l of contenu.lignes) {
+        l.hote = ctx.texte(l.hote);
+        l.utilisateur = ctx.texte(l.utilisateur);
+        l.description = ctx.texte(l.description);
+        l.source = ctx.texte(l.source);
+      }
+      break;
+    case 'attack':
+      for (const c of contenu.confirmees) {
+        c.nom = ctx.texte(c.nom);
+        c.techniqueId = ctx.texte(c.techniqueId);
+      }
+      break;
+    case 'graphique':
+      break;
+    default:
+      throw new Error("Type d'analyse non géré à l'export");
+  }
+  return { ...bloc, analyse: { ...a, contenu } };
+}
+
 function traiterBlocs(blocs, ctx) {
   if (!Array.isArray(blocs)) return blocs;
   return blocs.map((b) => {
@@ -221,8 +290,16 @@ function traiterBlocs(blocs, ctx) {
           ? b.rows.map((r) => (r && typeof r === 'object' ? { ...r, cells: Array.isArray(r.cells) ? r.cells.map((c) => traiterSpans(c, ctx)) : r.cells } : r))
           : b.rows;
         break;
-      default:
+      case 'pageBreak':
         break;
+      case 'blocSource':
+        sortie.bloc = traiterBlocSource(b.bloc, ctx);
+        break;
+      case 'blocAnalyse':
+        sortie.analyse = traiterBlocAnalyse(b, ctx).analyse;
+        break;
+      default:
+        throw new Error(`Type de bloc non géré à l'export : ${typeof b.type === 'string' ? b.type.slice(0, 40) : typeof b.type}`);
     }
     return sortie;
   });

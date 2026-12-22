@@ -129,7 +129,7 @@ export default function Layout({ user, onLogout, onTourStart, children }) {
   }, [fbForm, toast]);
 
   return (
-    <div className="flex h-screen overflow-hidden" style={{ background: T.bg }}>
+    <div className="fl-app flex h-screen overflow-hidden" style={{ background: T.bg }}>
       <aside
         className="flex flex-col flex-shrink-0 transition-all duration-300"
         style={{ width: collapsed ? 56 : 220, background: T.panel, borderRight: `1px solid ${T.border}` }}

@@ -1,26 +1,49 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { dateUtc } from './transitionRevue';
+import ChampMention from './ChampMention';
+import CorpsCommentaire from './CorpsCommentaire';
+import usePersonnes from './usePersonnes';
+import { depuisJetons, versJetons } from './mentionsPersonnes';
 import './revue.css';
 
 const minuscule = (v) => (typeof v === 'string' ? v.toLowerCase() : '');
 
-function Saisie({ libelle, initial = '', onEnvoyer, onAnnuler, k, nomBouton }) {
+function Saisie({ libelle, initial = '', onEnvoyer, onAnnuler, k, nomBouton, caseId, personnes }) {
   const identifiant = useId();
-  const [corps, setCorps] = useState(initial);
+  const depart = useMemo(() => depuisJetons(initial, personnes.resoudre, k('personne_inconnue')), [initial, personnes.resoudre]);
+  const [corps, setCorps] = useState(depart.texte);
+  const [table, setTable] = useState(depart.table);
+  const [touche, setTouche] = useState(false);
   const [occupe, setOccupe] = useState(false);
   const net = corps.trim();
+
+  useEffect(() => {
+    if (touche) return;
+    setCorps(depart.texte);
+    setTable(depart.table);
+  }, [depart, touche]);
+
   const envoyer = async () => {
     if (net === '' || occupe) return;
     setOccupe(true);
-    const ok = await onEnvoyer(net);
+    const ok = await onEnvoyer(versJetons(net, table));
     setOccupe(false);
     if (ok) onAnnuler();
   };
   return (
     <div className="fl-revue-saisie">
       <label htmlFor={identifiant}>{libelle}</label>
-      <textarea id={identifiant} className="fl-revue-champ" rows={3} value={corps} onChange={(e) => setCorps(e.target.value)} />
+      <ChampMention
+        id={identifiant}
+        valeur={corps}
+        onChange={(v) => { setTouche(true); setCorps(v); }}
+        table={table}
+        onTable={setTable}
+        caseId={caseId}
+        ajouter={personnes.ajouter}
+        rows={3}
+      />
       <span className="fl-revue-actions">
         <button type="button" className="fl-redac-action" disabled={net === '' || occupe} onClick={envoyer}>{occupe ? k('envoi') : nomBouton}</button>
         <button type="button" className="fl-redac-action" disabled={occupe} onClick={onAnnuler}>{k('annuler')}</button>
@@ -29,7 +52,7 @@ function Saisie({ libelle, initial = '', onEnvoyer, onAnnuler, k, nomBouton }) {
   );
 }
 
-function Message({ message, k, utilisateurId, onModifier, onSupprimer, enEdition, onEdition, children }) {
+function Message({ message, k, utilisateurId, onModifier, onSupprimer, enEdition, onEdition, caseId, personnes, children }) {
   const estAuteur = minuscule(utilisateurId) !== '' && minuscule(message.auteur && message.auteur.id) === minuscule(utilisateurId);
   return (
     <div className="fl-revue-message">
@@ -39,9 +62,9 @@ function Message({ message, k, utilisateurId, onModifier, onSupprimer, enEdition
         {message.modifie && <span className="fl-revue-quand">{k('modifie')}</span>}
       </div>
       {enEdition ? (
-        <Saisie libelle={k('champ')} initial={message.corps || ''} onEnvoyer={(c) => onModifier(message.id, c)} onAnnuler={() => onEdition(null)} k={k} nomBouton={k('enregistrer')} />
+        <Saisie libelle={k('champ')} initial={message.corps || ''} onEnvoyer={(c) => onModifier(message.id, c)} onAnnuler={() => onEdition(null)} k={k} nomBouton={k('enregistrer')} caseId={caseId} personnes={personnes} />
       ) : (
-        <div className="fl-revue-corps">{message.corps}</div>
+        <div className="fl-revue-corps"><CorpsCommentaire corps={message.corps || ''} resoudre={personnes.resoudre} inconnue={k('personne_inconnue')} /></div>
       )}
       {children}
       {estAuteur && !enEdition && (
@@ -54,8 +77,11 @@ function Message({ message, k, utilisateurId, onModifier, onSupprimer, enEdition
   );
 }
 
+const contientMention = (c) => typeof c === 'string' && c.includes('<@');
+
 export default function PanneauCommentaires({
   actif, statut, fils, utilisateurId, brouillon, onPublier, onAnnulerBrouillon, onVoir, onRepondre, onModifier, onResoudre, onSupprimer, onRecharger,
+  caseId = null, filCible = null, visible = true,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.revue.commentaires.${cle}`, o);
@@ -64,6 +90,50 @@ export default function PanneauCommentaires({
   const [edition, setEdition] = useState(null);
   const [suppression, setSuppression] = useState(null);
   const [message, setMessage] = useState(null);
+  const [cibleActive, setCibleActive] = useState(null);
+  const racine = useRef(null);
+  const traite = useRef(null);
+  const aDesMentions = useMemo(() => fils.some((f) => contientMention(f.corps) || (f.reponses || []).some((r) => contientMention(r.corps))), [fils]);
+  const zoneBrouillon = useRef(null);
+  const brouillonFocalise = useRef(null);
+  useEffect(() => {
+    if (!brouillon) brouillonFocalise.current = null;
+    if (!brouillon || !actif || brouillonFocalise.current === brouillon) return;
+    const champ = zoneBrouillon.current && zoneBrouillon.current.querySelector('textarea');
+    if (!champ) return;
+    brouillonFocalise.current = brouillon;
+    champ.focus();
+  }, [brouillon, actif]);
+  const saisieOuverte = Boolean(brouillon) || reponse !== null || edition !== null;
+  const personnes = usePersonnes({ caseId, actif: Boolean(actif) && statut === 'ok' && (aDesMentions || saisieOuverte), fils });
+
+  useEffect(() => {
+    if (!filCible) {
+      traite.current = null;
+      setCibleActive(null);
+      return;
+    }
+    if (!actif || statut !== 'ok' || visible === false || traite.current === filCible) return;
+    const trouve = fils.find((f) => f.id === filCible);
+    if (!trouve) {
+      traite.current = filCible;
+      setMessage({ erreur: true, texte: k('fil_introuvable') });
+      return;
+    }
+    if (trouve.resolu === true && !resolus) {
+      setResolus(true);
+      setMessage({ erreur: false, texte: k('fil_resolu') });
+      return;
+    }
+    const element = racine.current ? [...racine.current.querySelectorAll('[data-fil-id]')].find((e) => e.getAttribute('data-fil-id') === filCible) : null;
+    if (!element) return;
+    traite.current = filCible;
+    setCibleActive(filCible);
+    if (typeof element.scrollIntoView === 'function') {
+      const reduit = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      element.scrollIntoView({ block: 'center', behavior: reduit ? 'auto' : 'smooth' });
+    }
+  }, [filCible, actif, statut, visible, fils, resolus]);
 
   const executer = async (appel) => {
     setMessage(null);
@@ -98,7 +168,7 @@ export default function PanneauCommentaires({
     corps = (
       <ul className="fl-revue-fils">
         {visibles.map((fil) => (
-          <li key={fil.id} className={fil.resolu ? 'fl-revue-fil fl-revue-fil-resolu' : 'fl-revue-fil'} data-fil-id={fil.id}>
+          <li key={fil.id} className={fil.resolu ? 'fl-revue-fil fl-revue-fil-resolu' : 'fl-revue-fil'} data-fil-id={fil.id} data-cible={cibleActive === fil.id ? 'true' : undefined}>
             {fil.orphelin ? (
               <span className="fl-revue-fil-extrait fl-revue-fil-orphelin">{k('orphelin', { extrait: fil.extrait })}</span>
             ) : (
@@ -112,6 +182,8 @@ export default function PanneauCommentaires({
               onEdition={setEdition}
               onModifier={(id, c) => executer(() => onModifier(id, c))}
               onSupprimer={setSuppression}
+              caseId={caseId}
+              personnes={personnes}
             />
             {fil.reponses.map((r) => (
               <div key={r.id} className="fl-revue-reponse">
@@ -123,6 +195,8 @@ export default function PanneauCommentaires({
                   onEdition={setEdition}
                   onModifier={(id, c) => executer(() => onModifier(id, c))}
                   onSupprimer={setSuppression}
+                  caseId={caseId}
+                  personnes={personnes}
                 />
               </div>
             ))}
@@ -134,7 +208,7 @@ export default function PanneauCommentaires({
               </div>
             )}
             {reponse === fil.id ? (
-              <Saisie libelle={k('champ_reponse')} onEnvoyer={(c) => executer(() => onRepondre(fil.id, c))} onAnnuler={() => setReponse(null)} k={k} nomBouton={k('publier')} />
+              <Saisie libelle={k('champ_reponse')} onEnvoyer={(c) => executer(() => onRepondre(fil.id, c))} onAnnuler={() => setReponse(null)} k={k} nomBouton={k('publier')} caseId={caseId} personnes={personnes} />
             ) : (
               <span className="fl-revue-actions">
                 <button type="button" className="fl-redac-action" onClick={() => setReponse(fil.id)}>{k('repondre')}</button>
@@ -150,7 +224,7 @@ export default function PanneauCommentaires({
   }
 
   return (
-    <section className="fl-revue" aria-label={k('titre')}>
+    <section className="fl-revue" aria-label={k('titre')} ref={racine}>
       <div className="fl-revue-entete">
         <h3 className="fl-revue-titre">{statut === 'ok' ? k('titre_nombre', { count: ouverts.length }) : k('titre')}</h3>
         {statut === 'ok' && (
@@ -160,10 +234,10 @@ export default function PanneauCommentaires({
         )}
       </div>
       {brouillon && (
-        <div className="fl-revue-nouveau">
+        <div className="fl-revue-nouveau" ref={zoneBrouillon}>
           <span className="fl-revue-meta">{k('nouveau')}</span>
           <span className="fl-revue-extrait">{k('extrait', { extrait: brouillon.extrait })}</span>
-          <Saisie libelle={k('champ')} onEnvoyer={(c) => executer(() => onPublier(c))} onAnnuler={onAnnulerBrouillon} k={k} nomBouton={k('publier')} />
+          <Saisie libelle={k('champ')} onEnvoyer={(c) => executer(() => onPublier(c))} onAnnuler={onAnnulerBrouillon} k={k} nomBouton={k('publier')} caseId={caseId} personnes={personnes} />
         </div>
       )}
       {message && <p className={message.erreur ? 'fl-revue-erreur' : 'fl-revue-info'} role={message.erreur ? 'alert' : 'status'}>{message.texte}</p>}
