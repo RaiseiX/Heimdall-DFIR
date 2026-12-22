@@ -286,11 +286,18 @@ async function deleteLockedCase(
   await client.query("SELECT set_config('heimdall.purge_dossier', $1, true)", [String(caseId).toLowerCase()]);
   const imagesRes = await client.query('SELECT count(*)::int AS n FROM report_images WHERE case_id = $1', [caseId]);
   const reportImagesDeleted: number = Number(imagesRes.rows[0]?.n ?? 0);
+  const instantanesPresente = await client.query("SELECT to_regclass('report_instantanes') IS NOT NULL AS presente");
+  let reportInstantanesDeleted = 0;
+  if (instantanesPresente.rows[0]?.presente === true) {
+    const instantanesRes = await client.query('SELECT count(*)::int AS n FROM report_instantanes WHERE case_id = $1', [caseId]);
+    reportInstantanesDeleted = Number(instantanesRes.rows[0]?.n ?? 0);
+  }
   await client.query('DELETE FROM cases WHERE id = $1', [caseId]);
   await markDeletionOperation(client, operation.id, 'completed', null, {
     files_destroyed: filesDestroyed,
     files_already_absent: filesAlreadyAbsent,
     report_images_deleted: reportImagesDeleted,
+    report_instantanes_deleted: reportInstantanesDeleted,
   });
 
   await auditCritical(client, userId, options.auditAction || 'hard_delete_case', 'case', caseId, {
@@ -303,6 +310,7 @@ async function deleteLockedCase(
     files_errors: filesErrors,
     wipe_methods: wipeMethods,
     report_images_deleted: reportImagesDeleted,
+    report_instantanes_deleted: reportInstantanesDeleted,
   }, ip);
 
   return { caseId, caseNumber: case_number, filesDestroyed, filesAlreadyAbsent, filesErrors, operationId: operation.id };
