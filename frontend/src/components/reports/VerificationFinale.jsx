@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { libelleSection as libelleDefaut } from './editor/sections';
+import { isTargeted, targetLabel } from './exportTarget';
 import './VerificationFinale.css';
 
 export const COHERENCE_LIGNES_MAX = 20;
@@ -26,7 +27,7 @@ function Groupe({ titre, lignes, autres, tk }) {
 }
 
 export default function VerificationFinale({
-  resume, remarques = [], changement = false, libelleSection = null, onAnnuler, onExporter,
+  resume, remarques = [], changement = false, libelleSection = null, onAnnuler, onExporter, target = null,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -126,6 +127,7 @@ export default function VerificationFinale({
         <h2 className="fl-modal-header fl-export-titre" id={`${identifiant}-titre`}>{tk('titre')}</h2>
         <div className="fl-modal-body">
           <p className="fl-export-aide" id={`${identifiant}-aide`}>{tk('aide')}</p>
+          {isTargeted(target) && <p className="fl-export-aide">{targetLabel(t, target)}</p>}
           {changement && <p className="fl-verification-changement" role="status">{tk('changement')}</p>}
           <ul className="fl-export-liste fl-verification-compteurs">
             {lignes.map(([cle, libelleLigne, valeur]) => (

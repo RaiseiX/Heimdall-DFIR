@@ -23,6 +23,7 @@ import { BlocSource } from './blocSource.js';
 import { BlocAnalyse } from './blocAnalyse.js';
 import { TitresNumerotes } from './titresNumerotes.js';
 import { compterFragment } from './compteursDocument.js';
+import { RestrictedPassage } from './restrictedPassage.js';
 
 export const FRAGMENT = (cle) => 'riche:' + cle;
 
@@ -40,7 +41,7 @@ function adapter(ext) {
     return ext.extend({ addKeyboardShortcuts: () => ({}) }).configure(ext.options);
   }
   if (ext.name === 'doc') {
-    return ext.extend({ content: '(block|pageBreak|image|blocSource|blocAnalyse)+' }).configure(ext.options);
+    return ext.extend({ content: '(block|pageBreak|image|blocSource|blocAnalyse|restrictedPassage)+' }).configure(ext.options);
   }
   if (ext.name === 'codeBlock') {
     return ext.extend({
@@ -75,7 +76,7 @@ const StarterKitRapport = StarterKit.extend({
   },
 });
 
-export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, libelleTableau, libelleFigure, vueImage, caseId, decalageFigures, decalageTableaux, libelleNote, decalageNotes, surNote, titresNumerotes, vueBloc, vueAnalyse, blocModifiable } = {}) {
+export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, libelleTableau, libelleFigure, vueImage, caseId, decalageFigures, decalageTableaux, libelleNote, decalageNotes, surNote, titresNumerotes, vueBloc, vueAnalyse, blocModifiable, restrictedPassage } = {}) {
   const extensions = [
     StarterKitRapport.configure({
       undoRedo: false,
@@ -105,6 +106,7 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     BlocAnalyse.configure({ caseId: caseId || null, vue: vueAnalyse || null, modifiable: blocModifiable || null }),
     NoteBasPage.configure({ libelle: libelleNote || '', decalage: decalageNotes || null, onOuvrir: surNote || null }),
     TitresNumerotes.configure({ actif: titresNumerotes || null }),
+    RestrictedPassage.configure(restrictedPassage || {}),
     TableRow,
     TableHeader,
     TableCell,

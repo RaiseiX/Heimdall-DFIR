@@ -1,5 +1,6 @@
 import { Node } from '@tiptap/core';
 import { NodeSelection } from '@tiptap/pm/state';
+import { blockInsertionPoint } from './restrictedPassage.js';
 
 export const TYPES_ANALYSE = ['matrice_risque', 'attack', 'chronologie', 'graphique'];
 export const CLES_ANALYSE = ['type', 'instantane', 'empreinte', 'releveLe'];
@@ -99,10 +100,10 @@ export const BlocAnalyse = Node.create({
       insererBlocAnalyse: (brut) => ({ state, tr, dispatch }) => {
         if (!blocAnalyseValide(brut)) return false;
         const { $to } = state.selection;
-        const pos = $to.depth >= 1 ? $to.after(1) : $to.pos;
+        const { pos, end } = blockInsertionPoint($to);
         const bloc = state.schema.nodes.blocAnalyse.create(copieBlocAnalyse(brut));
         const paragraphe = state.schema.nodes.paragraph;
-        const enFin = pos >= state.doc.content.size;
+        const enFin = pos >= end;
         const noeuds = enFin && paragraphe ? [bloc, paragraphe.createAndFill()] : [bloc];
         if (dispatch) {
           tr.insert(pos, noeuds);

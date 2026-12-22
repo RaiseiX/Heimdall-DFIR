@@ -34,6 +34,11 @@ import ExportRelecture from '../components/reports/relecture/ExportRelecture';
 import VerificationFinale from '../components/reports/VerificationFinale';
 import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele, preparerFinale, confirmationDe, resumeDepuisDetails } from '../components/reports/reportGeneration';
 import DiffusionRapport from '../components/reports/DiffusionRapport';
+import ExportTargetPicker from '../components/reports/ExportTargetPicker';
+import ExportRemovalDialog from '../components/reports/ExportRemovalDialog';
+import ExportedReports from '../components/reports/ExportedReports';
+import useReportTlp from '../components/reports/useReportTlp';
+import { FULL_TARGET, isTargeted, loadRemovalReport, readRemovalReport, removesContent, matchesTarget, saveBlob } from '../components/reports/exportTarget';
 import PleinePageRapport from '../components/reports/PleinePageRapport';
 import { libelleSection } from '../components/reports/editor/sections';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
@@ -392,8 +397,36 @@ export default function CaseDetailPage({ user }) {
   const [reportLive, setReportLive] = useState({ historique: 0, version: 0 });
   const [remarquesRelecture, setRemarquesRelecture] = useState([]);
   const [ouvrirRelecture, setOuvrirRelecture] = useState(0);
-  const [exportRelecture, setExportRelecture] = useState(false);
+  const [exportRelecture, setExportRelecture] = useState(null);
   const [verificationFinale, setVerificationFinale] = useState(null);
+  const [exportTarget, setExportTarget] = useState(FULL_TARGET);
+  const [checkingExport, setCheckingExport] = useState(false);
+  const [removalDialog, setRemovalDialog] = useState(null);
+  const [refusedAudience, setRefusedAudience] = useState(null);
+  const [reportFilename, setReportFilename] = useState(null);
+  const reportTlp = useReportTlp(reportDoc);
+  // Any answer carrying an older ticket is for a target or a case the user has left.
+  const exportTicket = useRef(0);
+  const changeExportTarget = (next) => {
+    exportTicket.current += 1;
+    setExportTarget(next);
+    setCheckingExport(false);
+    setRemovalDialog(null);
+    setVerificationFinale(null);
+    setExportRelecture(null);
+    setReportError('');
+    setReportRefus('');
+    setReportAiWarning('');
+    setReportId(null);
+    setReportFilename(null);
+    setReportDone(false);
+    setGenerating(false);
+  };
+  useEffect(() => {
+    changeExportTarget(FULL_TARGET);
+    setRefusedAudience(null);
+    return () => { exportTicket.current += 1; };
+  }, [id]);
   useEffect(() => {
     if (!socket || !id) return;
     const doc = new Y.Doc();
@@ -788,14 +821,21 @@ export default function CaseDetailPage({ user }) {
     evidence: ['evidence', 'custody'],
   };
 
+  const showProtectedSections = (keys) => {
+    if (!keys.length) return;
+    const names = keys.map((key) => libelleSection((c) => t(`casedetail.redaction.${c}`), key)).join(', ');
+    setAiError(t('casedetail.ai_fill_protected', { sections: names }));
+  };
+
   const generateAiDraft = async () => {
     if (!reportDocRef.current) return;
     setAiLoading(true); setAiError(''); setConflitsIa([]); setJetonIa(null); setAiDraftModel(undefined);
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { remplirParIa, avecErreursTraduites } = await chargerRemplissageIa();
-      const { conflits, jeton, modele } = await remplirParIa(avecErreursTraduites(rAPI, t), c.id);
+      const { conflits, jeton, modele, protectedSections } = await remplirParIa(avecErreursTraduites(rAPI, t), c.id);
       setAiDraftModel(modele);
+      showProtectedSections(protectedSections);
       if (conflits.length && jeton) { setJetonIa(jeton); setConflitsIa(conflits); }
     } catch (e) {
       const { erreurAiFill } = await chargerRemplissageIa();
@@ -813,7 +853,8 @@ export default function CaseDetailPage({ user }) {
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { appliquerConflitsIa, avecErreursTraduites } = await chargerRemplissageIa();
-      await appliquerConflitsIa(avecErreursTraduites(rAPI, t), c.id, jeton, sections);
+      const { protectedSections } = await appliquerConflitsIa(avecErreursTraduites(rAPI, t), c.id, jeton, sections);
+      showProtectedSections(protectedSections);
     } catch (e) {
       const { erreurAiFill } = await chargerRemplissageIa();
       const erreur = erreurAiFill(e, t('casedetail.ai_generation_failed'));
@@ -822,7 +863,8 @@ export default function CaseDetailPage({ user }) {
   };
   const garderConflitsIa = () => { setConflitsIa([]); setJetonIa(null); };
 
-  const optionsRapport = () => ({
+  const optionsRapport = (target = exportTarget) => ({
+    ...target,
     aiEnabled,
     templateId: selectedTemplate?.id,
     sections: ['summary', ...[...reportGroups].flatMap(g => GROUP_SECTIONS[g] || [])],
@@ -833,12 +875,21 @@ export default function CaseDetailPage({ user }) {
     return libelleurDuModele(rAPI, c.id, libelleDefaut);
   };
 
-  const ouvrirVerificationFinale = async (rAPI, resume, { changement }) => {
+  const ouvrirVerificationFinale = async (rAPI, run, resume, { changement }) => {
     const libelle = await libelleurFinale(rAPI);
-    setVerificationFinale({ resume, changement, libelle });
+    if (run.ticket !== exportTicket.current) return;
+    setVerificationFinale({ run, resume, changement, libelle });
   };
 
-  const generateReport = async (confirmation = null) => {
+  const openRemovalDialog = async (rAPI, run, { report, error = null, changed = false }) => {
+    const sectionLabel = await libelleurFinale(rAPI);
+    if (run.ticket !== exportTicket.current) return;
+    setRemovalDialog({ run, status: report ? 'ready' : 'error', report, error: error || 'error', changed, sectionLabel });
+  };
+
+  const generateReport = async (run) => {
+    if (run.ticket !== exportTicket.current) return;
+    setRemovalDialog(null);
     setGenerating(true);
     setReportError('');
     setReportRefus('');
@@ -847,23 +898,35 @@ export default function CaseDetailPage({ user }) {
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { optionsDeGeneration } = await chargerEcritureRapport();
-      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport()), { diffusion: reportDiffusion, confirmation });
+      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport(run.target)), { diffusion: run.diffusion, confirmation: run.confirmation, annexConfirmation: run.annex });
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await lancerGeneration(avecErreursTraduites(rAPI, t), c.id, opts, t('casedetail.report_generation_failed'));
+      if (run.ticket !== exportTicket.current) return;
       if (res.code === 'verification_non_confirmee') {
         const reouverte = resumeDepuisDetails(res.verification);
         if (reouverte) {
-          await ouvrirVerificationFinale(rAPI, reouverte, { changement: true });
+          await ouvrirVerificationFinale(rAPI, run, reouverte, { changement: true });
           setGenerating(false);
           return;
         }
       }
+      if (res.code === 'annex_items_unconfirmed') {
+        const report = readRemovalReport(res.removal);
+        if (report) {
+          await openRemovalDialog(rAPI, run, { report, changed: Boolean(run.annex) });
+          setGenerating(false);
+          return;
+        }
+      }
+      if (res.code === 'audience_not_approved') setRefusedAudience(run.target.audience);
       if (res.erreur) setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportId(res.reportId);
+      setReportFilename(res.filename ?? null);
       setReportDone(res.termine);
       const cleIa = cleAvertissementIa(res.aiStatus);
       const libelleDefaut = (cle) => libelleSection((c) => t(`casedetail.redaction.${c}`), cle);
       const libelle = res.sections.length || res.obligatoiresVides.length ? await libelleurDuModele(rAPI, c.id, libelleDefaut) : libelleDefaut;
+      if (run.ticket !== exportTicket.current) return;
       const avertissementVides = res.obligatoiresVides.length
         ? t('casedetail.report_diffusion.avertissement_vides', { sections: res.obligatoiresVides.map(libelle).join(', ') })
         : '';
@@ -872,6 +935,7 @@ export default function CaseDetailPage({ user }) {
       setReportRefus(res.code === 'sections_obligatoires_vides' ? res.code : '');
       setReportError(refus || res.erreur);
     } catch (e) {
+      if (run.ticket !== exportTicket.current) return;
       setReportId(null);
       setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportError(e?.response?.data?.error || t('casedetail.report_generation_failed'));
@@ -881,34 +945,108 @@ export default function CaseDetailPage({ user }) {
 
   const remarquesDeclarables = () => (showComposer && !selectedTemplate ? remarquesRelecture : []);
 
-  const demanderGeneration = async () => {
-    if (reportDiffusion !== 'finale') {
-      generateReport();
+  const continueFinalExport = async (rAPI, run) => {
+    if (run.verification.fenetre) {
+      await ouvrirVerificationFinale(rAPI, run, run.verification.resume, { changement: false });
       return;
     }
-    setGenerating(true);
+    if (remarquesDeclarables().length > 0) {
+      setExportRelecture(run);
+      return;
+    }
+    generateReport(run);
+  };
+
+  // Without a target, the server is only asked when the shared draft may hold something to remove.
+  const draftMayRemove = async () => {
+    const doc = reportDocRef.current;
+    if (!doc) return false;
+    if (reportSync !== 'synchro') return true;
+    const { hasRestrictedContent } = await chargerEcritureRapport();
+    return hasRestrictedContent(doc);
+  };
+
+  const checkDraftRemoval = async (run) => {
+    const targeted = isTargeted(run.target);
+    if (!targeted && !(await draftMayRemove())) {
+      generateReport(run);
+      return;
+    }
+    setReportError('');
+    setReportRefus('');
+    // The targeted dialog opens at once, so the export button stays enabled and gets the focus back on close.
+    if (targeted) setRemovalDialog({ run, status: 'loading', report: null, sectionLabel: (key) => key });
+    else setCheckingExport(true);
+    const { reportsAPI: rAPI } = await import('../utils/api');
+    const { report, error } = await loadRemovalReport(rAPI, c.id, run.target);
+    if (run.ticket !== exportTicket.current) return;
+    setCheckingExport(false);
+    if (!targeted && !error && !removesContent(report)) {
+      generateReport(run);
+      return;
+    }
+    await openRemovalDialog(rAPI, run, { report, error });
+  };
+
+  const checkFinalExport = async (run) => {
+    setCheckingExport(true);
     setReportError('');
     setReportRefus('');
     let verification;
     let rAPI;
     try {
       ({ reportsAPI: rAPI } = await import('../utils/api'));
-      verification = await preparerFinale(rAPI, c.id);
-      if (verification.fenetre) await ouvrirVerificationFinale(rAPI, verification.resume, { changement: false });
+      verification = await preparerFinale(rAPI, c.id, run.target);
     } catch {
       verification = { fenetre: false, erreur: true, resume: null };
     }
-    setGenerating(false);
-    if (verification.erreur) {
-      setReportError(t(verification.delai ? 'casedetail.redaction.verification.delai' : 'casedetail.redaction.verification.erreur'));
+    if (run.ticket !== exportTicket.current) return;
+    setCheckingExport(false);
+    const report = readRemovalReport(verification.export);
+    if (verification.erreur || (isTargeted(run.target) && !matchesTarget(report, run.target))) {
+      const key = verification.code === 'tlp_below_report' ? 'casedetail.report_diffusion.tlp_below_report'
+        : verification.delai ? 'casedetail.redaction.verification.delai' : 'casedetail.redaction.verification.erreur';
+      setReportError(t(key));
       return;
     }
-    if (verification.fenetre) return;
-    if (remarquesDeclarables().length > 0) {
-      setExportRelecture(true);
+    const next = { ...run, verification };
+    if (isTargeted(run.target) || removesContent(report)) {
+      await openRemovalDialog(rAPI, next, { report });
       return;
     }
-    generateReport();
+    await continueFinalExport(rAPI, next);
+  };
+
+  const startExport = (target, diffusion) => {
+    exportTicket.current += 1;
+    const run = { target, diffusion, ticket: exportTicket.current, annex: null, confirmation: null, verification: null };
+    if (diffusion === 'finale') checkFinalExport(run);
+    else checkDraftRemoval(run);
+  };
+
+  const exportLabel = (collections) => {
+    if (isTargeted(exportTarget)) return t(reportDone ? 'casedetail.report_export.pdf_exported' : 'casedetail.report_export.export_pdf');
+    return reportDone ? t('casedetail.report_generated') : t('casedetail.report_pdf', { count: collections, n: collections });
+  };
+
+  const demanderGeneration = () => startExport(exportTarget, reportDiffusion);
+
+  const cancelRemovalDialog = () => {
+    exportTicket.current += 1;
+    setCheckingExport(false);
+    setRemovalDialog(null);
+  };
+
+  const confirmRemoval = async (digest) => {
+    const { run } = removalDialog;
+    setRemovalDialog(null);
+    const next = { ...run, annex: digest };
+    if (next.diffusion === 'finale' && next.verification && !next.confirmation) {
+      const { reportsAPI: rAPI } = await import('../utils/api');
+      await continueFinalExport(rAPI, next);
+      return;
+    }
+    generateReport(next);
   };
 
   const exporterVersionFinale = () => {
@@ -916,7 +1054,7 @@ export default function CaseDetailPage({ user }) {
     if (!ouverte) return;
     setVerificationFinale(null);
     const confirmation = ouverte.resume.empreinte && ouverte.resume.condense ? confirmationDe(ouverte.resume, remarquesDeclarables()) : null;
-    generateReport(confirmation);
+    generateReport({ ...ouverte.run, confirmation });
   };
 
   const downloadReport = async () => {
@@ -927,12 +1065,7 @@ export default function CaseDetailPage({ user }) {
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await telechargerRapport(avecErreursTraduites(rAPI, t), reportId, t('casedetail.report_download_failed'));
       if (res.erreur) { setReportError(res.erreur); return; }
-      const url = window.URL.createObjectURL(new Blob([res.blob], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${t('casedetail.report_filename_prefix')}_${c.case_number}.pdf`;
-      link.click();
-      window.URL.revokeObjectURL(url);
+      saveBlob(res.blob, res.filename || reportFilename || `${t('casedetail.report_filename_prefix')}_${c.case_number}.pdf`);
     } catch (e) {
       setReportError(e?.response?.data?.error || t('casedetail.report_download_failed'));
     }
@@ -1959,7 +2092,7 @@ export default function CaseDetailPage({ user }) {
                 </div>
 
                 {!selectedTemplate && (
-                  <div style={{ marginBottom: 12, padding: '12px 14px', borderRadius: 3, background: 'var(--fl-bg)', border: '1px solid var(--fl-border2)' }}>
+                  <fieldset className="fl-export-options" disabled={isTargeted(exportTarget)}>
                     <div style={{ fontSize: FS_MICRO, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-subtle)', marginBottom: 8 }}>{t('casedetail.sections_to_include')}</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
                       {[['mitre', 'MITRE ATT&CK'], ['killchain', t('casedetail.report_section_killchain')], ['findings', t('casedetail.report_section_detections')], ['iocs', 'IOCs'], ['timeline', t('casedetail.report_section_timeline')], ['evidence', t('casedetail.report_section_evidence')]].map(([key, label]) => {
@@ -1981,7 +2114,7 @@ export default function CaseDetailPage({ user }) {
                       })}
                     </div>
                     <div style={{ fontSize: FS_MINI, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-subtle)', marginTop: 6 }}>
-                      {t('casedetail.executive_summary_included')}{reportGroups.size === 0 ? <span style={{ color: 'var(--fl-warn)' }}>{' '}{t('casedetail.no_optional_section')}</span> : ''}
+                      {isTargeted(exportTarget) ? t('casedetail.report_export.targeted_note') : t('casedetail.executive_summary_included')}{reportGroups.size === 0 && !isTargeted(exportTarget) ? <span style={{ color: 'var(--fl-warn)' }}>{' '}{t('casedetail.no_optional_section')}</span> : ''}
                     </div>
 
                     <div style={{ borderTop: '1px solid var(--fl-border2)', margin: '14px 0 12px' }} />
@@ -1999,7 +2132,7 @@ export default function CaseDetailPage({ user }) {
                         </span>
                       )}
                     </div>
-                  </div>
+                  </fieldset>
                 )}
                 {showComposer && !selectedTemplate && (
                   <PleinePageRapport
@@ -2032,6 +2165,9 @@ export default function CaseDetailPage({ user }) {
                       onRemplacer={remplacerConflitsIa}
                       onIgnorer={garderConflitsIa}
                       optionsApercu={optionsRapport()}
+                      exportTarget={exportTarget}
+                      onTargetChange={changeExportTarget}
+                      reportTlp={reportTlp}
                       live={reportLive}
                       onRemarques={setRemarquesRelecture}
                       ouvrirRelecture={ouvrirRelecture}
@@ -2048,10 +2184,13 @@ export default function CaseDetailPage({ user }) {
                   </div>
                 )}
 
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 14 }}>
+                <ExportTargetPicker caseId={id} target={exportTarget} onChange={changeExportTarget} reportTlp={reportTlp} disabled={generating} />
+                {selectedTemplate && isTargeted(exportTarget) && <p className="fl-export-target-note">{t('casedetail.report_export.targeted_note')}</p>}
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 14 }}>
                   <button
                     onClick={demanderGeneration}
-                    disabled={generating || parsedCount === 0}
+                    disabled={generating || checkingExport || parsedCount === 0}
                     aria-describedby={parsedCount === 0 ? 'fl-report-aucune-preuve' : undefined}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6,
@@ -2063,9 +2202,14 @@ export default function CaseDetailPage({ user }) {
                       opacity: generating ? 0.7 : 1,
                     }}>
                     <FileDown size={13} />
-                    {generating ? t('casedetail.generating') : reportDone ? t('casedetail.report_generated') : t('casedetail.report_pdf', { count: parsedCount, n: parsedCount })}
+                    {generating || checkingExport ? t('casedetail.generating') : exportLabel(parsedCount)}
                   </button>
-                  <DiffusionRapport valeur={reportDiffusion} onChange={setReportDiffusion} desactive={generating} />
+                  <DiffusionRapport
+                    valeur={reportDiffusion}
+                    onChange={setReportDiffusion}
+                    desactive={generating || checkingExport}
+                    refusedAudience={refusedAudience && refusedAudience === exportTarget.audience ? refusedAudience : null}
+                  />
                   {reportDone && (
                     <button
                       onClick={downloadReport}
@@ -2090,6 +2234,7 @@ export default function CaseDetailPage({ user }) {
                     {t('casedetail.report_done', { n: parsedCount, records: totalRecords.toLocaleString(), iocs: caseIOCs.length })}
                   </div>
                 )}
+                <ExportedReports caseId={id} refreshKey={reportId} />
                 </div>
               </div>
             );
@@ -2119,14 +2264,30 @@ export default function CaseDetailPage({ user }) {
       {exportRelecture && (
         <ExportRelecture
           remarques={remarquesRelecture}
-          onRevenir={() => { setExportRelecture(false); setOuvrirRelecture((n) => n + 1); ouvrirRapport(); }}
-          onAnnuler={() => setExportRelecture(false)}
-          onExporter={() => { setExportRelecture(false); generateReport(); }}
+          onRevenir={() => { setExportRelecture(null); setOuvrirRelecture((n) => n + 1); ouvrirRapport(); }}
+          onAnnuler={() => setExportRelecture(null)}
+          onExporter={() => { setExportRelecture(null); generateReport(exportRelecture); }}
+        />
+      )}
+
+      {removalDialog && (
+        <ExportRemovalDialog
+          target={removalDialog.run.target}
+          diffusion={removalDialog.run.diffusion}
+          status={removalDialog.status}
+          report={removalDialog.report}
+          error={removalDialog.error}
+          changed={removalDialog.changed}
+          sectionLabel={removalDialog.sectionLabel}
+          onCancel={cancelRemovalDialog}
+          onRetry={() => startExport(removalDialog.run.target, removalDialog.run.diffusion)}
+          onConfirm={confirmRemoval}
         />
       )}
 
       {verificationFinale && (
         <VerificationFinale
+          target={verificationFinale.run.target}
           resume={verificationFinale.resume}
           remarques={remarquesDeclarables()}
           changement={verificationFinale.changement}

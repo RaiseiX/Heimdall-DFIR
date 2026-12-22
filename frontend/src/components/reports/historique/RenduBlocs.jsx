@@ -1,7 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { lienSur } from '../../../utils/safeUrl';
 import { libelleSection } from '../editor/sections';
+import { restrictionLabel } from '../collab/restriction.js';
 import '../editor/mention.css';
+import '../editor/restriction.css';
 
 const REL = 'noopener noreferrer nofollow';
 const PROFONDEUR_MAX = 24;
@@ -35,11 +37,22 @@ function niveau(noeud) {
   return Number.isInteger(n) && n >= 1 && n <= 3 ? n : 1;
 }
 
+function RestrictedBlock({ attrs, children }) {
+  const { t } = useTranslation();
+  return (
+    <div className="fl-restricted-passage">
+      <p className="fl-restricted-passage-label">{t('casedetail.redaction.restriction.passage_label', { list: restrictionLabel(t, attrs || {}) })}</p>
+      {children}
+    </div>
+  );
+}
+
 function Noeud({ noeud, profondeur }) {
   if (!noeud || typeof noeud !== 'object' || profondeur > PROFONDEUR_MAX) return null;
   if (typeof noeud.t === 'string') return <Texte noeud={noeud} />;
   const enfants = <Enfants noeuds={noeud.c} profondeur={profondeur} />;
   switch (noeud.n) {
+    case 'restrictedPassage': return <RestrictedBlock attrs={noeud.a}>{enfants}</RestrictedBlock>;
     case 'paragraph': return <p>{enfants}</p>;
     case 'heading': {
       const Titre = `h${3 + niveau(noeud)}`;
@@ -69,8 +82,11 @@ export default function RenduBlocs({ contenu }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
   const sections = contenu && Array.isArray(contenu.sections) ? contenu.sections : [];
+  const meta = (contenu && contenu.meta) || {};
+  const tlp = meta.tlp ? restrictionLabel(t, { tlp: meta.tlp }) : '';
   return (
     <div className="fl-hist-contenu">
+      {tlp && <p className="fl-restricted-passage-label">{k('restriction.report_tlp_value', { value: tlp })}</p>}
       {sections.map((entree, i) => {
         const cle = Array.isArray(entree) ? entree[0] : null;
         const noeuds = Array.isArray(entree) ? entree[1] : null;
@@ -78,6 +94,7 @@ export default function RenduBlocs({ contenu }) {
         return (
           <section key={cle + i} className="fl-hist-section">
             <h3>{libelleSection(k, cle)}</h3>
+            {meta.audiences && meta.audiences[cle] && <p className="fl-restricted-passage-label">{k('restriction.audiences_value', { value: restrictionLabel(t, { audiences: meta.audiences[cle] }) })}</p>}
             <Enfants noeuds={noeuds} profondeur={0} />
           </section>
         );

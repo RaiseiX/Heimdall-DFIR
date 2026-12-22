@@ -16,7 +16,10 @@ export function erreurTransition(e) {
   let code = typeof corps.code === 'string' && CODES.has(corps.code) ? corps.code : 'erreur';
   if (code === 'erreur' && reponse && reponse.status === 429) code = 'limite';
   const details = corps.details && typeof corps.details === 'object' ? corps.details : {};
-  return { ok: false, code, sections: listeDeCles(details.sections) };
+  const audiences = Array.isArray(details.audiences)
+    ? details.audiences.filter((a) => a && typeof a.audience === 'string').map((a) => ({ audience: a.audience, sections: listeDeCles(a.sections) }))
+    : [];
+  return { ok: false, code, sections: listeDeCles(details.sections), ...(audiences.length ? { audiences } : {}) };
 }
 
 export async function transitionner(caseId, corps) {

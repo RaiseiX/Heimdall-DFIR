@@ -3,6 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Button, Alert, Spinner } from '../ui';
 import NotebookSourcePane from './NotebookSourcePane';
 import ApercuPdf from './editor/ApercuPdf';
+import ExportTargetPicker from './ExportTargetPicker';
+import PreviewAnnexNotice from './PreviewAnnexNotice';
+import { FULL_TARGET, targetKey } from './exportTarget';
 import { libelleSection } from './editor/sections';
 import PanneauRelecture from './relecture/PanneauRelecture';
 import useRelecture from './relecture/useRelecture';
@@ -14,7 +17,7 @@ import PanneauCommentaires from './revue/PanneauCommentaires';
 import useCommentaires from './revue/useCommentaires';
 import BarreStatutRevue from './revue/BarreStatutRevue';
 import { ContexteCommentaires } from './revue/contexteCommentaires';
-import { ancresDeSelection, plageDeAncres } from './revue/ancres';
+import { ancresDeSelection, plageDeAncres, rangeOfExcerpt } from './revue/ancres';
 import useRevue from './editor/useRevue';
 import './revue/revue.css';
 import { reportsAPI } from '../../utils/api';
@@ -29,6 +32,7 @@ const verifierTermesServeur = (caseId, termes, opts) => reportsAPI.verifierTerme
 export default function ReportWritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
   conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false, onRemarques = null, ouvrirRelecture = 0, socket = null, userId = null, filCible = null,
+  exportTarget = FULL_TARGET, onTargetChange = null, reportTlp = null,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -77,7 +81,7 @@ export default function ReportWritingPane({
   }), []);
   const voirCommentaire = useCallback((fil) => {
     const editeur = aller(fil.section);
-    const plage = editeur ? plageDeAncres(editeur, fil.ancre_debut, fil.ancre_fin) : null;
+    const plage = editeur ? plageDeAncres(editeur, fil.ancre_debut, fil.ancre_fin) || rangeOfExcerpt(editeur, fil.extrait) : null;
     if (!plage) return false;
     editeur.chain().focus().setTextSelection({ from: plage.de, to: plage.a }).scrollIntoView().run();
     return true;
@@ -168,7 +172,13 @@ export default function ReportWritingPane({
           {revue.estRelecteur && !horsRedaction && (
             <p className="fl-revue-bandeau">{nomDemandeur ? k('revue.bandeau_relecteur', { demandeur: nomDemandeur }) : k('revue.bandeau_relecteur_sans_nom')}</p>
           )}
-          {apercu && <ApercuPdf caseId={caseId} doc={doc} options={optionsApercu} />}
+          {apercu && onTargetChange && (
+            <div className="fl-redac-apercu-target">
+              <ExportTargetPicker caseId={caseId} target={exportTarget} onChange={onTargetChange} reportTlp={reportTlp} />
+              <PreviewAnnexNotice caseId={caseId} target={exportTarget} />
+            </div>
+          )}
+          {apercu && <ApercuPdf key={targetKey(exportTarget)} caseId={caseId} doc={doc} options={optionsApercu} />}
           {historique && (
             <Suspense fallback={<div className="fl-redac-attente"><Spinner text={ke('chargement')} /></div>}>
               <ModeHistorique caseId={caseId} live={live} />

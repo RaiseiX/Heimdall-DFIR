@@ -1,7 +1,10 @@
+import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
 import { libelleSection } from '../editor/sections';
 import { libelleRepere } from '../editor/repere';
+import { restrictionLabel } from '../collab/restriction.js';
+import '../editor/restriction.css';
 import { useChargement } from './useChargement';
 import EtatChargement, { erreurVue } from './EtatChargement';
 
@@ -69,7 +72,32 @@ function Unite({ u }) {
   }
 }
 
-function Resume({ resume }) {
+const sameRestriction = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+function RestrictionNote({ change, previous }) {
+  const { t } = useTranslation();
+  if (!change) return null;
+  const k = (key, o) => t(`casedetail.redaction.restriction.${key}`, o);
+  const label = (r) => (r ? restrictionLabel(t, r) : k('none'));
+  if (!sameRestriction(change.before, change.after)) {
+    return <p className="fl-restricted-passage-label">{k('change', { before: label(change.before), after: label(change.after) })}</p>;
+  }
+  if (previous && sameRestriction(previous.after, change.after)) return null;
+  return <p className="fl-restricted-passage-label">{k('passage_label', { list: label(change.after) })}</p>;
+}
+
+function MetaChange({ change, name, empty }) {
+  const { t } = useTranslation();
+  if (!change) return null;
+  const label = (value) => (value ? restrictionLabel(t, { [name]: value }) : empty);
+  return (
+    <p className="fl-restricted-passage-label">
+      {t(`casedetail.redaction.restriction.${name === 'tlp' ? 'report_tlp_value' : 'audiences_value'}`, { value: `${label(change.before)} → ${label(change.after)}` })}
+    </p>
+  );
+}
+
+function Resume({ resume, restrictionOnly }) {
   const { t } = useTranslation();
   const h = (cle, o) => t(`casedetail.redaction.historique.${cle}`, o);
   const parties = [];
@@ -77,6 +105,7 @@ function Resume({ resume }) {
   if (resume.supprimes > 0) parties.push(h('resume_supprimes', { count: resume.supprimes }));
   if (resume.modifies > 0) parties.push(h('resume_modifies', { count: resume.modifies }));
   if (resume.remplaces > 0) parties.push(h('resume_remplaces', { count: resume.remplaces }));
+  if (parties.length === 0 && restrictionOnly) return null;
   if (parties.length === 0) return <p className="fl-hist-resume">{h('aucune_difference')}</p>;
   parties.push(h('resume_reste'));
   return <p className="fl-hist-resume">{parties.join(' · ')}</p>;
@@ -100,11 +129,18 @@ export default function VueComparaison({ caseId, de }) {
   return (
     <div className="fl-hist-comparaison">
       {donnees.tronque && <p className="fl-hist-pied" role="status">{h('tronque')}</p>}
-      <Resume resume={resume} />
+      <Resume resume={resume} restrictionOnly={Boolean(donnees.tlp) || sections.some((s) => s.audiences || (s.unites || []).some((u) => u.restriction && !sameRestriction(u.restriction.before, u.restriction.after)))} />
+      <MetaChange change={donnees.tlp} name="tlp" empty={k('restriction.tlp_none')} />
       {sections.map((s) => (
         <section key={s.cle} className="fl-hist-section">
           <h3>{libelleSection(k, s.cle)}</h3>
-          {(Array.isArray(s.unites) ? s.unites : []).map((u, i) => <Unite key={i} u={u} />)}
+          <MetaChange change={s.audiences} name="audiences" empty={k('restriction.all_audiences')} />
+          {(Array.isArray(s.unites) ? s.unites : []).map((u, i) => (
+            <Fragment key={i}>
+              <RestrictionNote change={u.restriction} previous={s.unites[i - 1]?.restriction} />
+              <Unite u={u} />
+            </Fragment>
+          ))}
         </section>
       ))}
     </div>

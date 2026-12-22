@@ -43,6 +43,15 @@ export const COMMANDES = [
       if (contexte.onNote) contexte.onNote(null);
     },
   },
+  {
+    id: 'restrict',
+    cle: 'slash_cmd_restrict',
+    mots: ['restrict', 'tlp', 'audience'],
+    agir: (editor, plage, contexte) => {
+      editor.chain().focus().deleteRange(plage).run();
+      if (contexte.onRestrict) contexte.onRestrict();
+    },
+  },
   { id: 'constat', cle: 'repere_constat', mots: ['fact', 'finding'], agir: bloc((c) => c.definirNature('constat')) },
   { id: 'interpretation', cle: 'repere_interpretation', mots: ['interpretation'], agir: bloc((c) => c.definirNature('interpretation')) },
   { id: 'hypothese', cle: 'repere_hypothese', mots: ['hypothesis'], agir: bloc((c) => c.definirNature('hypothese')) },

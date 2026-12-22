@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
+import AudienceTemplates from './AudienceTemplates';
 
 const PAGES_MAX = 10;
 const LIMITE_PAGE = 200;
@@ -72,7 +73,7 @@ export default function ChoixModele({ caseId, modeleId, onChange, peutChoisir = 
   if (!peutChoisir) return null;
 
   return (
-    <span className="fl-redac-choix-modele">
+    <div className="fl-redac-choix-modele">
       <button type="button" className="fl-redac-action" aria-expanded={ouvert} onClick={() => setOuvert((v) => !v)}>{t('casedetail.redaction.editeur.modele_changer')}</button>
       {ouvert && liste.statut === 'chargement' && <span role="status">{k('modele_liste_chargement')}</span>}
       {ouvert && liste.statut === 'erreur' && (
@@ -93,6 +94,7 @@ export default function ChoixModele({ caseId, modeleId, onChange, peutChoisir = 
       {action.statut === 'en_cours' && <span role="status">{k('modele_changement_en_cours')}</span>}
       {action.statut === 'ok' && <span role="status">{k('modele_changement_ok')}</span>}
       {action.statut === 'erreur' && <span role="alert">{action.message}</span>}
-    </span>
+      {ouvert && liste.statut === 'pret' && <AudienceTemplates caseId={caseId} templates={liste.modeles} />}
+    </div>
   );
 }

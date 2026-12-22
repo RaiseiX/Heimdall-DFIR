@@ -10,11 +10,30 @@ function charger(caseId, selection) {
   return reportsAPI.version(caseId, selection.id).then((r) => r.data.version.contenu);
 }
 
+function groupByRestriction(units) {
+  const nodes = [];
+  let group = null;
+  units.forEach((u) => {
+    const paragraph = { n: 'paragraph', c: [{ t: String(u.texte ?? u.apres ?? ''), m: {} }] };
+    const attrs = u.restriction && u.restriction.after;
+    const key = attrs ? JSON.stringify(attrs) : '';
+    if (!key) {
+      group = null;
+      nodes.push(paragraph);
+    } else if (group && group.key === key) group.node.c.push(paragraph);
+    else {
+      group = { key, node: { n: 'restrictedPassage', a: attrs, c: [paragraph] } };
+      nodes.push(group.node);
+    }
+  });
+  return nodes;
+}
+
 function contenuDepuisUnites(sections) {
   return {
     sections: (Array.isArray(sections) ? sections : []).map((s) => [
       s.cle,
-      (Array.isArray(s.unites) ? s.unites : []).map((u) => ({ n: 'paragraph', c: [{ t: String(u.texte ?? u.apres ?? ''), m: {} }] })),
+      groupByRestriction(Array.isArray(s.unites) ? s.unites : []),
     ]),
   };
 }
