@@ -52,6 +52,10 @@
       "list": "Liste des notifications",
       "open": "Ouvrir la notification {{title}}"
     },
-    "time": { "now": "à l'instant" }
+    "time": { "now": "à l'instant" },
+    "mentions": {
+      "report_commentaire": "{{nom}} vous a mentionné dans un commentaire du rapport",
+      "inconnu": "Quelqu'un"
+    }
   }
 }

@@ -11,6 +11,7 @@ import { INBOX_CHANGED_EVENT } from '../hooks/useInbox';
 import {
   listNotifications, markRead, markUnread, archive, unarchive, readAll,
 } from '../utils/inboxApi';
+import useNomsMention, { auteurMention } from '../components/inbox/useNomsMention';
 
 const KNOWN_TYPES = [
   'ping', 'mention', 'assignment', 'unassignment', 'membership_request', 'membership_decision',
@@ -59,6 +60,7 @@ export default function InboxPage() {
   const [error, setError] = useState(false);
   const [actionError, setActionError] = useState(false);
   const seq = useRef(0);
+  const noms = useNomsMention(items);
 
   const load = useCallback(async (status) => {
     seq.current += 1;
@@ -145,6 +147,15 @@ export default function InboxPage() {
     if (isInternalLink(n.link)) navigate(n.link);
   };
 
+  const titreDe = (n, label) => {
+    const mention = auteurMention(n);
+    if (mention) {
+      const nom = noms.get(`${mention.caseId}:${mention.auteurId}`);
+      return t('inbox.mentions.report_commentaire', { nom: nom || t('inbox.mentions.inconnu') });
+    }
+    return typeof n.title === 'string' && n.title ? n.title : label;
+  };
+
   const typeLabel = (type) => (KNOWN_TYPES.includes(type) ? t(`inbox.types.${type}`) : t('inbox.types.unknown'));
   const severityKey = (s) => (SEVERITY_COLORS[s] ? s : 'info');
 
@@ -184,7 +195,7 @@ export default function InboxPage() {
             {items.map((n) => {
               const sev = severityKey(n.severity);
               const label = typeLabel(n.type);
-              const title = typeof n.title === 'string' && n.title ? n.title : label;
+              const title = titreDe(n, label);
               return (
                 <li
                   key={n.id}

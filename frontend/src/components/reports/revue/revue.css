@@ -59,3 +59,12 @@
 .fl-revue-corps { color: var(--fl-text); overflow-wrap: anywhere; white-space: pre-wrap; }
 .fl-revue-nouveau { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--fl-border); border-bottom: 1px solid var(--fl-border); }
 .fl-revue-saisie { display: flex; flex-direction: column; gap: 6px; }
+.fl-revue-mention { font-weight: 500; color: var(--fl-accent); }
+.fl-revue-mention-inconnue { color: var(--fl-dim); font-style: italic; }
+.fl-revue-champ-mention { display: flex; flex-direction: column; gap: 6px; }
+.fl-revue-mentions { display: flex; flex-direction: column; gap: 6px; }
+.fl-revue-mentions-liste { list-style: none; margin: 0; padding: 4px 0; max-width: 260px; border-top: 1px solid var(--fl-border); border-bottom: 1px solid var(--fl-border); }
+.fl-revue-mention-option { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 8px; cursor: pointer; color: var(--fl-text); }
+.fl-revue-mention-option[aria-selected="true"] { background: var(--fl-hover-bg); }
+.fl-revue-mention-compte { color: var(--fl-dim); font-family: var(--f-mono, 'JetBrains Mono', monospace); font-size: 12px; }
+.fl-revue-fil[data-cible="true"] { border-top-color: var(--fl-accent); border-bottom: 1px solid var(--fl-accent); }
