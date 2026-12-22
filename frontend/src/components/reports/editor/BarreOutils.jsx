@@ -9,6 +9,8 @@ import { alignementDeSelection } from '../collab/alignementTexte';
 import { ACCEPT_IMAGE } from './imageEnvoi';
 import useMiseEnPage from './useMiseEnPage';
 import { noteDeSelection } from '../collab/noteBasPage';
+import { TYPES_INSERABLES } from '../collab/blocSource';
+import { SLASH_ANALYSE, TYPES_ANALYSE } from '../collab/blocAnalyse';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const DELAI_TIP_MS = 400;
@@ -29,7 +31,7 @@ const STYLES = [
   { id: 'titre3', niveau: 3, cle: 'style_3' },
 ];
 
-export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onEchap, barreRef }) {
+export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onBloc, blocsMasques = false, onEchap, barreRef }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
   const maj = usePlus();
@@ -151,6 +153,19 @@ export default function BarreOutils({ editor, doc = null, desactive, onLien, onC
         { sep: true },
         { id: 'carnet', libelle: k('carnet_entree'), onSelect: () => { setMenu(null); if (onCarnet) onCarnet(null); } },
         { id: 'source', libelle: k('source'), onSelect: () => { setMenu(null); if (onLien) onLien(null); } },
+        ...(onBloc && !blocsMasques
+          ? [
+            { sep: true },
+            { groupe: k('inserer_groupe_dossier') },
+            ...TYPES_INSERABLES.map((type) => ({
+              id: `bloc-${type}`, libelle: k(`bloc_${type}`), note: `/${type}`, onSelect: () => { setMenu(null); onBloc(type); },
+            })),
+            { groupe: k('inserer_groupe_analyse') },
+            ...TYPES_ANALYSE.map((type) => ({
+              id: `analyse-${type}`, libelle: k(`analyse_${type}`), note: SLASH_ANALYSE[type], onSelect: () => { setMenu(null); onBloc(type); },
+            })),
+          ]
+          : []),
       ],
     }),
     plus: () => ({

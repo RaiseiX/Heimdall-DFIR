@@ -1,13 +1,27 @@
 import { getMarkRange } from '@tiptap/core';
 
+const BLOCS_SANS_TEXTE = new Set(['image', 'blocSource', 'blocAnalyse']);
+
+export function sectionSansContenu(etat) {
+  return !etat || (!etat.mots && !etat.blocs);
+}
+
+export function libelleEtat(k, etat) {
+  if (etat && etat.mots) return k('mots', { count: etat.mots });
+  if (etat && etat.blocs) return k('blocs', { count: etat.blocs });
+  return k('vide');
+}
+
 export function etatSection(editor) {
-  if (!editor || editor.isDestroyed) return { mots: 0, ia: 0 };
+  if (!editor || editor.isDestroyed) return { mots: 0, ia: 0, blocs: 0 };
   const doc = editor.state.doc;
   const texte = doc.textBetween(0, doc.content.size, ' ', ' ').trim();
   const mots = texte ? texte.split(/\s+/).length : 0;
   const typeIa = editor.schema.marks.ia;
   let ia = 0;
+  let blocs = 0;
   doc.descendants((noeud) => {
+    if (BLOCS_SANS_TEXTE.has(noeud.type.name)) blocs += 1;
     if (!noeud.isTextblock) return true;
     let precedent = false;
     noeud.forEach((enfant) => {
@@ -17,7 +31,7 @@ export function etatSection(editor) {
     });
     return false;
   });
-  return { mots, ia };
+  return { mots, ia, blocs };
 }
 
 export function plagesIa(editor, from, to) {

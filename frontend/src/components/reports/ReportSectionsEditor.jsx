@@ -13,7 +13,13 @@ import BarrePresence, { lireAutres } from './editor/BarrePresence';
 import DialogueLien from './editor/DialogueLien';
 import PlanRapport from './editor/PlanRapport';
 import SelecteurCarnet from './editor/SelecteurCarnet';
-import { prochainePlageIa } from './editor/etatSection';
+import DialogueBloc from './editor/DialogueBloc';
+import DialogueMatrice from './editor/DialogueMatrice';
+import DialogueReleve from './editor/DialogueReleve';
+import useRevue from './editor/useRevue';
+import { resumeBloc, TYPES_INSERABLES } from './collab/blocSource';
+import { TYPES_ANALYSE } from './collab/blocAnalyse';
+import { prochainePlageIa, sectionSansContenu } from './editor/etatSection';
 import { contenuInsertion, insererDansSection, preparerEntree } from './reportWriting';
 import useStyleModele from './style/useStyleModele';
 import useSectionsModele from './style/useSectionsModele';
@@ -32,6 +38,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const [courante, setCourante] = useState(SECTIONS_EDITEUR[0]);
   const [lien, setLien] = useState(null);
   const [carnet, setCarnet] = useState(null);
+  const [bloc, setBloc] = useState(null);
   const [message, setMessage] = useState(null);
   const [etats, setEtats] = useState({});
   const [ouvertes, setOuvertes] = useState({});
@@ -39,6 +46,8 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const barreRef = useRef(null);
   const racineRef = useRef(null);
   const pageRef = useRef(null);
+  const revue = useRevue({ caseId });
+  const blocsMasques = revue.estRelecteur;
   const styleModele = useStyleModele(caseId);
   const variables = styleModele.variables;
   const sectionsModele = useSectionsModele(caseId, styleModele.modele, SECTIONS_EDITEUR);
@@ -106,7 +115,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const majEtat = useCallback((cle, valeur) => {
     setEtats((prec) => {
       const avant = prec[cle];
-      if (avant && avant.mots === valeur.mots && avant.ia === valeur.ia) return prec;
+      if (avant && avant.mots === valeur.mots && avant.ia === valeur.ia && avant.blocs === valeur.blocs) return prec;
       return { ...prec, [cle]: valeur };
     });
   }, []);
@@ -184,6 +193,35 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     rendreFocus();
   }, [rendreFocus]);
 
+  const ouvrirBloc = useCallback((type) => {
+    const analyse = TYPES_ANALYSE.includes(type);
+    if (!caseId || blocsMasques || (!analyse && !TYPES_INSERABLES.includes(type))) return;
+    if (!editeurRef.current || editeurRef.current.isDestroyed) return;
+    setBloc({ type, analyse });
+  }, [caseId, blocsMasques]);
+
+  const fermerBloc = useCallback(() => {
+    setBloc(null);
+    rendreFocus();
+  }, [rendreFocus]);
+
+  const insererBloc = useCallback((attrs) => {
+    const ed = editeurRef.current;
+    setBloc(null);
+    if (!ed || ed.isDestroyed || blocsMasques) return;
+    const ok = ed.chain().focus().insererBlocSource(attrs).run();
+    annoncer({ texte: ok ? t('casedetail.redaction.blocs.insere', { libelle: resumeBloc(attrs) }) : t('casedetail.redaction.blocs.err_insertion') });
+  }, [annoncer, blocsMasques, t]);
+
+  const insererAnalyse = useCallback((attrs) => {
+    const ed = editeurRef.current;
+    const type = bloc ? bloc.type : attrs.type;
+    setBloc(null);
+    if (!ed || ed.isDestroyed || blocsMasques) return;
+    const ok = ed.chain().focus().insererBlocAnalyse(attrs).run();
+    annoncer({ texte: ok ? t('casedetail.redaction.analyses.inseree', { type: t(`casedetail.redaction.analyses.type_${type}`) }) : t('casedetail.redaction.analyses.err_insertion') });
+  }, [annoncer, bloc, blocsMasques, t]);
+
   const ouvrirNote = useCallback((info) => {
     const ed = (info && info.editor) || editeurRef.current;
     if (!ed || ed.isDestroyed) return;
@@ -248,7 +286,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     const debut = SECTIONS_EDITEUR.indexOf(courantRef.current);
     for (let i = 1; i <= SECTIONS_EDITEUR.length; i += 1) {
       const cle = SECTIONS_EDITEUR[(debut + i) % SECTIONS_EDITEUR.length];
-      if (((etatsRef.current[cle] || {}).mots || 0) === 0) {
+      if (sectionSansContenu(etatsRef.current[cle])) {
         aller(cle);
         return;
       }
@@ -297,6 +335,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     if (!actif) {
       setLien(null);
       setNote(null);
+      setBloc(null);
     }
   }, [actif]);
 
@@ -325,6 +364,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       onLien={ouvrirLien}
       onCarnet={ouvrirCarnet}
       onNote={ouvrirNote}
+      onBloc={caseId ? ouvrirBloc : undefined}
       onDepot={deposer}
       decalageFigures={(decalages[cle] || {}).figures || 0}
       decalageTableaux={(decalages[cle] || {}).tableaux || 0}
@@ -338,7 +378,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     <div className="fl-redac-editeur" ref={racineRef} data-style-modele={variables ? '' : undefined}>
       <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
       <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} caseId={caseId} onChange={styleModele.recharger} peutChoisir={peutChoisirModele} />
-      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onEchap={rendreFocus} barreRef={barreRef} />
+      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onBloc={caseId ? ouvrirBloc : undefined} blocsMasques={blocsMasques} onEchap={rendreFocus} barreRef={barreRef} />
       {lien && createPortal(
         <DialogueLien
           valeur={lien.valeur}
@@ -362,6 +402,18 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       )}
       {carnet && createPortal(
         <SelecteurCarnet caseId={caseId} ancre={carnet.ancre} onChoisir={insererEntree} onAnnuler={fermerCarnet} />,
+        document.body,
+      )}
+      {bloc && !bloc.analyse && createPortal(
+        <DialogueBloc caseId={caseId} type={bloc.type} onInserer={insererBloc} onFermer={fermerBloc} />,
+        document.body,
+      )}
+      {bloc && bloc.analyse && bloc.type === 'matrice_risque' && createPortal(
+        <DialogueMatrice caseId={caseId} onValider={insererAnalyse} onFermer={fermerBloc} />,
+        document.body,
+      )}
+      {bloc && bloc.analyse && bloc.type !== 'matrice_risque' && createPortal(
+        <DialogueReleve caseId={caseId} type={bloc.type} onInserer={insererAnalyse} onFermer={fermerBloc} />,
         document.body,
       )}
       <div className="fl-redac-document">

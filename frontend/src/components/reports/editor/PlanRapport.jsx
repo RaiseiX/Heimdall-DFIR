@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { SECTIONS_EDITEUR, libelleSection } from './sections';
+import { libelleEtat, sectionSansContenu } from './etatSection';
 
 export default function PlanRapport({ plan = null, etats, courante, presences, onAller, onProchaineVide, onProchainIa }) {
   const { t } = useTranslation();
@@ -16,7 +17,7 @@ export default function PlanRapport({ plan = null, etats, courante, presences, o
     ]
     : SECTIONS_EDITEUR.map((cle) => ({ cle, nom: libelleSection(kl, cle), fixe: false, obligatoire: false, ...etatDe(cle) }));
   const redigeables = lignes.filter((l) => !l.fixe);
-  const redigees = redigeables.filter((l) => l.mots > 0).length;
+  const redigees = redigeables.filter((l) => !sectionSansContenu(l)).length;
   const passagesIa = lignes.reduce((n, l) => n + l.ia, 0);
   const bilan = [k('plan_redigees', { count: redigees, total: redigeables.length })];
   if (passagesIa > 0) bilan.push(k('plan_ia', { count: passagesIa }));
@@ -38,7 +39,7 @@ export default function PlanRapport({ plan = null, etats, courante, presences, o
               >
                 <span className="fl-redac-plan-nom">{l.nom}</span>
                 <span className="fl-redac-plan-etat">
-                  {l.fixe ? k('plan_texte_fixe') : l.mots ? k('mots', { count: l.mots }) : k('vide')}
+                  {l.fixe ? k('plan_texte_fixe') : libelleEtat(k, l)}
                   {l.obligatoire && <span>{` · ${k('obligatoire')}`}</span>}
                   {l.ia > 0 && <span className="fl-redac-etat-ia">{` · ${k('ia_a_verifier', { n: l.ia })}`}</span>}
                 </span>
@@ -56,7 +57,7 @@ export default function PlanRapport({ plan = null, etats, courante, presences, o
         })}
       </ol>
       <div className="fl-redac-plan-actions">
-        <button type="button" className="fl-redac-action" disabled={!redigeables.some((l) => l.mots === 0)} onClick={onProchaineVide}>{k('plan_prochaine_vide')}</button>
+        <button type="button" className="fl-redac-action" disabled={!redigeables.some(sectionSansContenu)} onClick={onProchaineVide}>{k('plan_prochaine_vide')}</button>
         <button type="button" className="fl-redac-action" disabled={passagesIa === 0} onClick={onProchainIa}>{k('plan_prochain_ia')}</button>
       </div>
     </nav>

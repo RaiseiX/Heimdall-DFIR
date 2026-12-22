@@ -19,6 +19,8 @@ import { SautPage } from './sautPage.js';
 import { TableauxRapport } from './tableauxRapport.js';
 import { ImageRapport } from './imageRapport.js';
 import { NoteBasPage } from './noteBasPage.js';
+import { BlocSource } from './blocSource.js';
+import { BlocAnalyse } from './blocAnalyse.js';
 import { TitresNumerotes } from './titresNumerotes.js';
 import { compterFragment } from './compteursDocument.js';
 
@@ -38,7 +40,7 @@ function adapter(ext) {
     return ext.extend({ addKeyboardShortcuts: () => ({}) }).configure(ext.options);
   }
   if (ext.name === 'doc') {
-    return ext.extend({ content: '(block|pageBreak|image)+' }).configure(ext.options);
+    return ext.extend({ content: '(block|pageBreak|image|blocSource|blocAnalyse)+' }).configure(ext.options);
   }
   if (ext.name === 'codeBlock') {
     return ext.extend({
@@ -73,7 +75,7 @@ const StarterKitRapport = StarterKit.extend({
   },
 });
 
-export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, libelleTableau, libelleFigure, vueImage, caseId, decalageFigures, decalageTableaux, libelleNote, decalageNotes, surNote, titresNumerotes } = {}) {
+export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, libelleTableau, libelleFigure, vueImage, caseId, decalageFigures, decalageTableaux, libelleNote, decalageNotes, surNote, titresNumerotes, vueBloc, vueAnalyse, blocModifiable } = {}) {
   const extensions = [
     StarterKitRapport.configure({
       undoRedo: false,
@@ -99,6 +101,8 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     Table.configure({ resizable: true, cellMinWidth: 40 }),
     TableauxRapport.configure({ libelle: libelleTableau || '', decalage: decalageTableaux || null }),
     ImageRapport.configure({ caseId: caseId || null, libelle: libelleFigure || '', vue: vueImage || null, decalage: decalageFigures || null }),
+    BlocSource.configure({ caseId: caseId || null, vue: vueBloc || null, modifiable: blocModifiable || null }),
+    BlocAnalyse.configure({ caseId: caseId || null, vue: vueAnalyse || null, modifiable: blocModifiable || null }),
     NoteBasPage.configure({ libelle: libelleNote || '', decalage: decalageNotes || null, onOuvrir: surNote || null }),
     TitresNumerotes.configure({ actif: titresNumerotes || null }),
     TableRow,
