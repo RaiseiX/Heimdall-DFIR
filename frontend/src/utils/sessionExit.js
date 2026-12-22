@@ -27,6 +27,23 @@ function purgeCaseData(session) {
   });
 }
 
+const purges = new Set();
+
+export function enregistrerPurge(fn) {
+  purges.add(fn);
+  return () => { purges.delete(fn); };
+}
+
+export function purgerSession() {
+  purges.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      return;
+    }
+  });
+}
+
 export function createSessionExit({ local, session, goToLogin }) {
   let ended = false;
   return {
@@ -35,6 +52,7 @@ export function createSessionExit({ local, session, goToLogin }) {
       ended = true;
       SESSION_KEYS.forEach((k) => local.removeItem(k));
       purgeCaseData(session);
+      purgerSession();
       if (reason) session.setItem(SESSION_NOTICE_KEY, reason);
       if (goToLogin() === false) ended = false;
       return true;

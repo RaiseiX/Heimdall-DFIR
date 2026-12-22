@@ -34,6 +34,7 @@ import ExportRelecture from '../components/reports/relecture/ExportRelecture';
 import VerificationFinale from '../components/reports/VerificationFinale';
 import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele, preparerFinale, confirmationDe, resumeDepuisDetails } from '../components/reports/reportGeneration';
 import DiffusionRapport from '../components/reports/DiffusionRapport';
+import PleinePageRapport from '../components/reports/PleinePageRapport';
 import { libelleSection } from '../components/reports/editor/sections';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
 import { avisRestauration } from '../components/reports/historique/avisRestauration';
@@ -237,9 +238,23 @@ export default function CaseDetailPage({ user }) {
 
   const { tab: urlTab } = useParams();
   const tab = urlTab || 'evidence';
-  const [parametresUrl] = useSearchParams();
+  const [parametresUrl, setParametresUrl] = useSearchParams();
   const pieceFocus = tab === 'evidence' ? elementEnEvidence(parametresUrl.get('piece')) : null;
   const iocFocus = tab === 'iocs' ? elementEnEvidence(parametresUrl.get('ioc')) : null;
+  const rapportDemande = tab === 'evidence' && parametresUrl.get('rapport') === '1';
+  const filRapport = rapportDemande ? elementEnEvidence(parametresUrl.get('fil')) : null;
+  const vueRapport = parametresUrl.get('vue') === 'investigation' ? 'investigation' : 'rapport';
+  const ouvrirRapport = (vue = 'rapport') => setParametresUrl((p) => {
+    const n = new URLSearchParams(p);
+    n.set('rapport', '1');
+    if (vue === 'investigation') n.set('vue', vue); else n.delete('vue');
+    return n;
+  });
+  const fermerRapport = () => setParametresUrl((p) => {
+    const n = new URLSearchParams(p);
+    ['rapport', 'vue', 'fil'].forEach((cle) => n.delete(cle));
+    return n;
+  });
   const base = collectionId ? `/cases/${id}/collections/${collectionId}` : `/cases/${id}`;
   const [loading, setLoading] = useState(true);
   const [caseData, setCaseData] = useState(null);
@@ -297,7 +312,10 @@ export default function CaseDetailPage({ user }) {
   const [auditRows, setAuditRows] = useState([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [reportId, setReportId] = useState(null);
-  const [showComposer, setShowComposer] = useState(false);
+  const [showComposer, setShowComposer] = useState(rapportDemande);
+  useEffect(() => {
+    if (rapportDemande) setShowComposer(true);
+  }, [rapportDemande, filRapport]);
   const [reportGroups, setReportGroups] = useState(() => new Set(['mitre', 'killchain', 'findings', 'iocs', 'timeline', 'evidence']));
   const [aiEnabled, setAiEnabled] = useState(true);
   const [conflitsIa, setConflitsIa] = useState([]);
@@ -1918,14 +1936,12 @@ export default function CaseDetailPage({ user }) {
                     )}
                   </div>
                   <button
-                    onClick={() => setShowComposer(v => !v)}
+                    onClick={() => { if (selectedTemplate) setShowComposer(v => !v); else ouvrirRapport(); }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 5,
                       padding: '5px 10px', borderRadius: 3, fontSize: FS_TEXTE,
                       fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', cursor: 'pointer',
-                      background: showComposer ? 'color-mix(in srgb, var(--fl-accent) 12%, transparent)' : 'var(--fl-card)',
-                      border: `1px solid ${showComposer ? 'color-mix(in srgb, var(--fl-accent) 30%, transparent)' : 'var(--fl-card)'}`,
-                      color: showComposer ? 'var(--fl-accent)' : 'var(--fl-dim)',
+                      background: 'var(--fl-card)', border: '1px solid var(--fl-card)', color: 'var(--fl-dim)',
                     }}
                   >
                     <Pencil size={11} /> {t('casedetail.compose')}
@@ -1942,7 +1958,7 @@ export default function CaseDetailPage({ user }) {
                   </button>
                 </div>
 
-                {showComposer && !selectedTemplate && (
+                {!selectedTemplate && (
                   <div style={{ marginBottom: 12, padding: '12px 14px', borderRadius: 3, background: 'var(--fl-bg)', border: '1px solid var(--fl-border2)' }}>
                     <div style={{ fontSize: FS_MICRO, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-subtle)', marginBottom: 8 }}>{t('casedetail.sections_to_include')}</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
@@ -1983,6 +1999,21 @@ export default function CaseDetailPage({ user }) {
                         </span>
                       )}
                     </div>
+                  </div>
+                )}
+                {showComposer && !selectedTemplate && (
+                  <PleinePageRapport
+                    caseId={id}
+                    numero={caseData?.case_number}
+                    titre={caseData?.title}
+                    visible={rapportDemande}
+                    vue={vueRapport}
+                    onVue={ouvrirRapport}
+                    onRetour={fermerRapport}
+                  >
+                    {aiDraftModel !== undefined && (
+                      <div className="fl-plein-avis"><Alert variant="warn" message={aiDraftModel ? t('casedetail.ai_draft_warning_model', { model: aiDraftModel }) : t('casedetail.ai_draft_warning')} /></div>
+                    )}
                     <Suspense fallback={<Spinner />}>
                     <ReportWritingPane
                       caseId={id}
@@ -2006,12 +2037,10 @@ export default function CaseDetailPage({ user }) {
                       ouvrirRelecture={ouvrirRelecture}
                       socket={socket}
                       userId={user?.id}
+                      filCible={filRapport}
                     />
                     </Suspense>
-                    {aiDraftModel !== undefined && (
-                      <Alert variant="warn" message={aiDraftModel ? t('casedetail.ai_draft_warning_model', { model: aiDraftModel }) : t('casedetail.ai_draft_warning')} style={{ marginTop: 8 }} />
-                    )}
-                  </div>
+                  </PleinePageRapport>
                 )}
                 {showComposer && selectedTemplate && (
                   <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 3, background: 'color-mix(in srgb, var(--fl-warn) 6%, transparent)', border: '1px solid color-mix(in srgb, var(--fl-warn) 20%, transparent)', fontSize: FS_TEXTE, fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', color: 'var(--fl-warn)' }}>
@@ -2090,7 +2119,7 @@ export default function CaseDetailPage({ user }) {
       {exportRelecture && (
         <ExportRelecture
           remarques={remarquesRelecture}
-          onRevenir={() => { setExportRelecture(false); setOuvrirRelecture((n) => n + 1); }}
+          onRevenir={() => { setExportRelecture(false); setOuvrirRelecture((n) => n + 1); ouvrirRapport(); }}
           onAnnuler={() => setExportRelecture(false)}
           onExporter={() => { setExportRelecture(false); generateReport(); }}
         />

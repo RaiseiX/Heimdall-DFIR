@@ -195,6 +195,7 @@ export default function CommandPalette({ open, onClose, items, onSelect, placeho
 
   return (
     <div
+      className="fl-palette"
       style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '12vh' }}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
     >
