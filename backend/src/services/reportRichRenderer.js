@@ -980,6 +980,12 @@ function tronque(doc, c, style) {
   doc.y += style.espaceBloc;
 }
 
+function removedPassage(doc, c, style) {
+  ensure(doc, hauteurLigne(doc, style) * 2);
+  ecrireSpans(doc, [{ text: 'Passage non communiqué', italic: true }], c.x, doc.y, c.largeur, style, { couleur: style.couleurs.secondaire });
+  doc.y += style.espaceBloc;
+}
+
 function blocsDans(doc, blocs, c, style, etat) {
   for (const bloc of blocs || []) {
     if (!bloc) continue;
@@ -994,6 +1000,7 @@ function blocsDans(doc, blocs, c, style, etat) {
       case 'table': tableau(doc, bloc, c, style, etat); break;
       case 'tronque': tronque(doc, c, style); break;
       case 'pageBreak': sautDePage(doc); break;
+      case 'removedPassage': removedPassage(doc, c, style); break;
       case 'image': imageBloc(doc, bloc, c, style, etat); break;
       case 'blocSource': blocSource(doc, bloc, c, style); break;
       case 'blocAnalyse': blocAnalyse(doc, bloc, c, style, etat); break;

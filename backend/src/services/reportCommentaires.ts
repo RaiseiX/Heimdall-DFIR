@@ -162,6 +162,21 @@ export function resoudreAncres(doc: Y.Doc, section: string, debut: Uint8Array, f
   }
 }
 
+const RELOCATION_MIN = 12;
+
+// Wrapping a paragraph recreates its nodes, which breaks the anchor while the text is unchanged.
+function relocatable(doc: Y.Doc, section: string, excerpt: string, cache: Map<string, Aplati>): boolean {
+  if (Array.from(excerpt).length < RELOCATION_MIN) return false;
+  let flat = cache.get(section);
+  if (!flat) {
+    flat = aplatir(doc.getXmlFragment(FRAGMENT(section)));
+    cache.set(section, flat);
+  }
+  const text = flat.texte.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ');
+  const first = text.indexOf(excerpt);
+  return first !== -1 && text.indexOf(excerpt, first + 1) === -1;
+}
+
 export function chargerDoc(ydoc: Uint8Array): Y.Doc {
   const doc = new Y.Doc();
   try {
@@ -266,7 +281,7 @@ export async function lireFils(db: Queryable, caseId: string, ydoc: Uint8Array, 
       if (filtre === 'ouverts' && resolu) continue;
       if (filtre === 'resolus' && !resolu) continue;
       const orphelin = !(doc && r.ancre_debut && r.ancre_fin
-        && resoudreAncres(doc, r.section, new Uint8Array(r.ancre_debut), new Uint8Array(r.ancre_fin), cache));
+        && (resoudreAncres(doc, r.section, new Uint8Array(r.ancre_debut), new Uint8Array(r.ancre_fin), cache) || relocatable(doc, r.section, r.extrait, cache)));
       fils.push({
         id: r.id,
         section: r.section,

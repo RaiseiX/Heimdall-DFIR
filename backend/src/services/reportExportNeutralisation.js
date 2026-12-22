@@ -12,7 +12,7 @@ const CLES_TEXTE_MODELE = new Set(['organisation', 'classification', 'pied_texte
 const CLES_MODELE_PASSEES = new Set(['logos', 'fond']);
 const PROFONDEUR_MODELE_MAX = 12;
 const TRONQUE = '[tronqué]';
-const CLES_IGNOREES = new Set(['modeleContenu', 'versionExport', 'styleBlocs', 'images', 'activeSections', 'neutralisation', 'fabriqueDoc', 'blocs', 'noteBlocs', 'pdfInfo']);
+const CLES_IGNOREES = new Set(['modeleContenu', 'versionExport', 'styleBlocs', 'images', 'activeSections', 'neutralisation', 'fabriqueDoc', 'blocs', 'noteBlocs', 'pdfInfo', 'distribution']);
 const TYPES_IOC = new Set(['ip', 'domain', 'url', 'email']);
 const INDICES = /[.:@。．｡]/;
 const PROFONDEUR_MAX = 40;
@@ -291,6 +291,7 @@ function traiterBlocs(blocs, ctx) {
           : b.rows;
         break;
       case 'pageBreak':
+      case 'removedPassage':
         break;
       case 'blocSource':
         sortie.bloc = traiterBlocSource(b.bloc, ctx);

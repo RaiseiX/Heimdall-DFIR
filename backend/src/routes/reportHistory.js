@@ -19,6 +19,7 @@ const { verifierQuota, ErreurVersionsMax, VERSIONS_MANUELLES_MAX } = require('..
 const { verifyAuditChain, GENESIS_HASH } = require('../services/auditChain');
 const { diffContenus } = require('../services/reportDiff');
 const { relecteurEnRevue } = require('../services/reportRevue');
+const { liftedRestrictions, restrictionDigest } = require('../services/reportRestrictions');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SEQ_RE = /^\d{1,18}$/;
@@ -343,7 +344,14 @@ router.get('/:caseId/versions/:versionId', enveloppe(async (req, res) => {
   return res.json({ version: { ...versionPublique(reste), contenu: JSON.parse(contenu) } });
 }));
 
-async function enregistrerRestauration(client, { caseId, source, avantYdoc, avantSeq, apresYdoc, apresSeq, clientId, userId, ip }) {
+class UnconfirmedRestrictions extends Error {
+  constructor(lifted, digest) {
+    super('restrictions_lifted');
+    this.lifted = { ...lifted, digest };
+  }
+}
+
+async function enregistrerRestauration(client, { caseId, source, avantYdoc, avantSeq, apresYdoc, apresSeq, clientId, userId, ip, lifted }) {
   const avant = await creerVersion(client, caseId, {
     nature: 'avant_restauration',
     libelle: `Avant restauration de la version ${source.numero}`,
@@ -371,6 +379,7 @@ async function enregistrerRestauration(client, { caseId, source, avantYdoc, avan
     client_id: clientId === null ? null : String(clientId),
     content_hash: restauration.content_hash,
     hash_algo: restauration.hash_algo,
+    ...(lifted ? { restrictions_confirmed: true, lifted_sections: lifted.sections, tlp_lifted: lifted.tlp } : {}),
   }, ip);
   return { avant, restauration };
 }
@@ -398,6 +407,7 @@ router.post('/:caseId/versions/:versionId/restaurer', enveloppe(async (req, res)
     docs.push(docSource);
     Y.applyUpdate(docSource, new Uint8Array(source.ydoc));
     let resultat = null;
+    let lifted = null;
     if (await relecteurEnRevue(pool, caseId, req.user.id)) return res.status(409).json(REFUS_REVUE);
     const update = await reportDocs.editerAudite(pool, caseId, {
       userId: req.user.id,
@@ -420,9 +430,19 @@ router.post('/:caseId/versions/:versionId/restaurer', enveloppe(async (req, res)
           clientId: ctx.clientId,
           userId: req.user.id,
           ip: req.ip,
+          lifted,
         });
       },
-    }, (doc) => remplacerContenu(doc, docSource));
+    }, (doc) => {
+      // Must run under the document lock to avoid a check-then-write race.
+      const found = liftedRestrictions(doc, docSource);
+      if (found.sections.length > 0 || found.tlp) {
+        const digest = restrictionDigest(doc, found);
+        if (req.body?.confirm_restrictions !== digest) throw new UnconfirmedRestrictions(found, digest);
+        lifted = found;
+      }
+      remplacerContenu(doc, docSource);
+    });
     if (!resultat) {
       const gele = await reportDocs.geler(pool, caseId);
       const client = await pool.connect();
@@ -430,7 +450,7 @@ router.post('/:caseId/versions/:versionId/restaurer', enveloppe(async (req, res)
         await client.query('BEGIN');
         resultat = await enregistrerRestauration(client, {
           caseId, source, avantYdoc: gele.ydoc, avantSeq: gele.logSeq, apresYdoc: gele.ydoc, apresSeq: gele.logSeq,
-          clientId: null, userId: req.user.id, ip: req.ip,
+          clientId: null, userId: req.user.id, ip: req.ip, lifted,
         });
         await client.query('COMMIT');
       } catch (err) {
@@ -452,6 +472,9 @@ router.post('/:caseId/versions/:versionId/restaurer', enveloppe(async (req, res)
     diffuser(req, caseId, 'report:version', { version: pubAvant });
     diffuser(req, caseId, 'report:version', { version: pubRestauration });
     return res.status(201).json({ avant: pubAvant, restauration: pubRestauration });
+  } catch (err) {
+    if (!(err instanceof UnconfirmedRestrictions)) throw err;
+    return res.status(409).json({ error: 'restrictions_lifted', code: 'restrictions_lifted', ...err.lifted });
   } finally {
     if (reservation && reservation.ok) reservation.liberer();
     enCours.restauration.delete(caseId);

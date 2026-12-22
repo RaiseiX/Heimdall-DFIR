@@ -6,7 +6,7 @@ const { caseAccessParam, utilisateursAvecAcces } = require('../middleware/caseAc
 const logger = require('../config/logger').default;
 const {
   ErreurRevue, STATUTS_REVUE, MOTIF_REVUE_MAX, appliquerTransition, lireRevue, transitionAutorisee, contributeursHumains,
-  verifierCoherenceApprobation, emettreRevue,
+  verifierCoherenceApprobation, emettreRevue, exportFinalCorrespondant,
 } = require('../services/reportRevue');
 const {
   ErreurDecision, SUGGESTIONS_PAR_APPEL_MAX, decider, listerSuggestionsPageYdoc, journalDecisions, PAGE_DEFAUT, PAGE_MAX,
@@ -85,14 +85,7 @@ async function construireEtat(caseId, user) {
     version = v.rows[0] ?? null;
   }
   if (revue.statut === 'approuve' && revue.empreinte_approuvee) {
-    const e = await pool.query(
-      `SELECT 1 AS un FROM report_versions
-        WHERE case_id = $1 AND nature = 'export' AND diffusion = 'finale'
-          AND content_hash = $2 AND template_revision_id IS NOT DISTINCT FROM $3
-        LIMIT 1`,
-      [caseId, revue.empreinte_approuvee, revue.template_revision_approuvee],
-    );
-    livrable = e.rows.length > 0;
+    livrable = await exportFinalCorrespondant(pool, caseId, revue);
   } else if (revue.statut === 'livre') {
     livrable = true;
   }

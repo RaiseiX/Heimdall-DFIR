@@ -30,6 +30,7 @@ const { estPersonnalise, ouvrirRapport, fermerRapport, sectionsVides } = require
 const { geometrie } = require('./reportGeometrie');
 const { neutraliserModeleContenu } = require('./reportExportNeutralisation');
 const { dessinerFiligrane, dessinerMarqueApercu } = require('./reportIdentite');
+const { AUDIENCE_LABELS, tlpLabel } = require('./reportExportTarget');
 
 const SEV = {
   CRITIQUE: '#D7263D', 'ÉLEVÉ': '#E8730C', MOYEN: '#C99A06', FAIBLE: '#2E9E5B',
@@ -309,11 +310,61 @@ function ligneSuggestions(doc, d) {
   para(doc, `Contient ${n} suggestion${n > 1 ? 's' : ''} en attente`, { color: SUB, size: 8.5, gap: 8 });
 }
 
+const isRemovedSection = (d, key) => Boolean(d.distribution?.removedSections.includes(key));
+
+function removedSectionLine(doc) {
+  para(doc, 'Section non communiquée', { color: SUB, size: 9, gap: 14 });
+}
+
+function distributionNotice(doc, d) {
+  const dist = d.distribution;
+  if (!dist) return;
+  if (dist.removalNotice) {
+    const audience = dist.audience ? `Version destinée au public ${AUDIENCE_LABELS[dist.audience]}. ` : '';
+    para(doc, `${audience}Des passages peuvent avoir été retirés.`, { color: INK, size: 8.5, gap: 8 });
+  }
+  if (dist.targeted) para(doc, 'Les compteurs et le tableau de bord portent sur le dossier entier.', { color: SUB, size: 8, gap: 8 });
+}
+
+function removalTotal(doc, d) {
+  const passages = d.distribution?.removedPassages ?? 0;
+  const sections = d.distribution?.removedSections.length ?? 0;
+  if (passages + sections === 0) return;
+  const count = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const parts = [
+    ...(passages ? [count(passages, 'passage non communiqué', 'passages non communiqués')] : []),
+    ...(sections ? [count(sections, 'section non communiquée', 'sections non communiquées')] : []),
+  ];
+  para(doc, `Retraits : ${parts.join(' et ')}.`, { color: INK, size: 9, gap: 8 });
+}
+
+// Stamped over every page, cover included, so that no template layout can leave the marking out.
+function distributionStamp(doc, d) {
+  const dist = d.distribution;
+  if (!dist) return;
+  const text = [
+    ...(dist.audience ? [`Public : ${AUDIENCE_LABELS[dist.audience]}`] : []),
+    ...(dist.tlp ? [`TLP:${tlpLabel(dist.tlp)}`] : []),
+  ].join('  ·  ');
+  if (!text) return;
+  const { PW } = geoDe(doc);
+  const range = doc.bufferedPageRange();
+  for (let i = range.start; i < range.start + range.count; i++) {
+    doc.switchToPage(i);
+    doc.save().font(FB).fontSize(8);
+    const width = doc.widthOfString(text) + 12;
+    doc.rect((PW - width) / 2, 6, width, 13).fillColor('#FFFFFF').fill();
+    doc.fillColor(INK).text(text, (PW - width) / 2 + 6, 9, { lineBreak: false });
+    doc.restore();
+  }
+}
+
 function drawExecutive(doc, d, A) {
   const { MX, CW, TOP } = geoDe(doc);
   doc.addPage(); doc.y = TOP;
   ligneSuggestions(doc, d);
   sectionTitle(doc, 1, 'Synthèse exécutive', A);
+  distributionNotice(doc, d);
 
   // aggregate counts
   const counts = { CRITIQUE: 0, 'ÉLEVÉ': 0, MOYEN: 0, FAIBLE: 0 };
@@ -379,6 +430,7 @@ function drawExecutive(doc, d, A) {
     callout(doc, libellesNarratif(d.narrativeOrigine).synthese, d.aiNarrative.executive_summary, A);
     avertissementIa(doc, d);
   }
+  if (isRemovedSection(d, 'executive_summary')) removedSectionLine(doc);
 }
 
 // ── Generic styled table ─────────────────────────────────────────────────────
@@ -617,7 +669,7 @@ function drawAiAnalysis(doc, d, num, A) {
       ['Analyse des indicateurs (IOC)', 'ioc_analysis'],
       ["Techniques & chaîne d'attaque (ATT&CK)", 'mitre_analysis'],
       ['Déroulé chronologique', 'timeline_narrative'],
-    ].filter(([, cle]) => blocsDe(d, cle));
+    ].filter(([, cle]) => blocsDe(d, cle) || isRemovedSection(d, cle));
     if (!blocParts.length) return false;
     doc.addPage(); doc.y = TOP;
     const lib = libellesNarratif(d.narrativeOrigine);
@@ -625,7 +677,10 @@ function drawAiAnalysis(doc, d, num, A) {
     para(doc, lib.intro, { color: FAINT, size: 8.5 });
     avertissementIa(doc, d);
     doc.y += 6;
-    for (const [label, cle] of blocParts) blocEtiquette(doc, d, cle, label, d.blocs[cle], A);
+    for (const [label, cle] of blocParts) {
+      if (isRemovedSection(d, cle)) removedSectionLine(doc);
+      else blocEtiquette(doc, d, cle, label, d.blocs[cle], A);
+    }
     return true;
   }
   if (!ai) return false;
@@ -659,6 +714,7 @@ function drawAiAnalysis(doc, d, num, A) {
 function drawNotes(doc, d, num, A) {
   const { TOP } = geoDe(doc);
   if (d.blocs) {
+    if (isRemovedSection(d, 'analyst_note')) removedSectionLine(doc);
     if (!Array.isArray(d.noteBlocs) || !d.noteBlocs.length) return false;
     doc.addPage(); doc.y = TOP;
     sectionTitle(doc, num, "Note de l'analyste", A);
@@ -936,7 +992,9 @@ function drawSectionsModele(doc, d, sections, A, num) {
   let ia = false;
   for (const s of sections) {
     const titre = nettoyerTexteUnicode(s.titre);
-    if (s.reliee) {
+    if (s.reliee && d.distribution?.hiddenSections.includes(s.cle)) {
+      if (isRemovedSection(d, s.cle)) removedSectionLine(doc);
+    } else if (s.reliee) {
       const blocs = blocsDeCle(d, s.cle);
       if (blocs) {
         blocEtiquette(doc, d, s.cle, titre, blocs, A, { repere: true });
@@ -951,10 +1009,13 @@ function drawSectionsModele(doc, d, sections, A, num) {
     }
   }
   if (ia) avertissementIa(doc, d);
-  const autres = CLES_SECTIONS.filter((cle) => cle !== 'executive_summary' && !dansModele.has(cle) && blocsDeCle(d, cle));
+  const autres = CLES_SECTIONS.filter((cle) => cle !== 'executive_summary' && !dansModele.has(cle) && (blocsDeCle(d, cle) || isRemovedSection(d, cle)));
   if (!autres.length) return false;
   sectionTitle(doc, num, 'Autres sections', A);
-  for (const cle of autres) blocEtiquette(doc, d, cle, LIBELLE_CLE[cle] || cle, blocsDeCle(d, cle), A);
+  for (const cle of autres) {
+    if (isRemovedSection(d, cle)) removedSectionLine(doc);
+    else blocEtiquette(doc, d, cle, LIBELLE_CLE[cle] || cle, blocsDeCle(d, cle), A);
+  }
   return true;
 }
 
@@ -1106,6 +1167,7 @@ function renderModele(doc, d, A, contenu, passe) {
   reserverSommaire(doc, passe);
   const sections = sectionsDuModele(contenu);
   const dExec = d.blocs ? { ...d, blocs: { ...d.blocs, executive_summary: [] } } : d;
+  if (dExec.distribution) dExec.distribution = { ...d.distribution, removedSections: d.distribution.removedSections.filter((k) => k !== 'executive_summary') };
   drawExecutive(doc, sections.some((s) => s.cle === 'executive_summary') ? dExec : d, A);
 
   let n = 2;
@@ -1124,10 +1186,12 @@ function renderModele(doc, d, A, contenu, passe) {
   drawSources(doc, d, n, A);
   drawMentions(doc, d, n, A);
   mentionNeutralisation(doc, d);
+  removalTotal(doc, d);
 
   finaliserStructure(doc, passe, true, A);
   if (mesure) return { logosIgnores: [], sectionsVides: [] };
   const ferme = fermerRapport(doc, contenu, d, { geo, diffusion, annexesDes, images, apercu: d.apercu === true, ...polices });
+  distributionStamp(doc, d);
   const vus = new Set();
   const logosIgnores = [];
   for (const ig of [...ouvert.ignores, ...ferme.ignores]) {
@@ -1180,6 +1244,7 @@ function rendreUnePasse(doc, donnees, passe) {
   if (sec.has('timeline') && drawTimeline(doc, d, n, A)) n++;
   if (sec.has('evidence') || sec.has('custody')) { if (drawEvidence(doc, d, n, A)) n++; }
 
+  if (isRemovedSection(d, 'recommendations')) removedSectionLine(doc);
   if (d.blocs ? blocsDe(d, 'recommendations') : d.aiNarrative?.recommendations) {
     doc.addPage(); doc.y = TOP;
     sectionTitle(doc, n, 'Recommandations', A);
@@ -1193,12 +1258,14 @@ function rendreUnePasse(doc, donnees, passe) {
   drawSources(doc, d, n, A);
   drawMentions(doc, d, n, A);
   mentionNeutralisation(doc, d);
+  removalTotal(doc, d);
 
   finaliserStructure(doc, passe, false, A);
   if (mesure) return { logosIgnores: [], sectionsVides: [] };
   addChrome(doc, d, A);
   if (d.diffusion === 'brouillon') dessinerFiligrane(doc, null, geoDe(doc));
   if (d.apercu === true) dessinerMarqueApercu(doc, geoDe(doc));
+  distributionStamp(doc, d);
   return { logosIgnores: [], sectionsVides: [] };
 }
 

@@ -7,6 +7,7 @@ import { blocValide, copieBloc } from './reportBlocsModele';
 import type { BlocSource } from './reportBlocsModele';
 import { blocAnalyseValide, copieBlocAnalyse } from './reportAnalysesModele';
 import type { BlocAnalyse } from './reportAnalysesModele';
+import { PASSAGE_NODE, REMOVED_PASSAGE_NODE } from './reportAudienceModel';
 import { trouverIndicateurs, INVISIBLES_RE as INVISIBLES_NEUTRALISATION_RE } from './reportNeutralisation';
 
 export type Span = {
@@ -53,6 +54,7 @@ export type Bloc =
   | { type: 'blockquote'; blocs: Bloc[] }
   | { type: 'codeBlock'; text: string }
   | { type: 'table'; rows: LigneTableau[]; largeurs?: number[]; legende?: string; tronque?: true }
+  | { type: 'removedPassage' }
   | { type: 'tronque' };
 
 const PROFONDEUR_MAX = 8;
@@ -557,7 +559,11 @@ function texteBrut(noeud: Y.XmlElement): string {
 function lireEnfants(parent: Parent, profondeur: number, etat: Etat): Bloc[] {
   const blocs: Bloc[] = [];
   if (profondeur > PROFONDEUR_MAX) return blocs;
-  for (const enfant of parent.toArray()) {
+  // Passages are only valid at the fragment root; nested ones are ignored.
+  const enfants = parent instanceof Y.XmlElement ? parent.toArray() : parent.toArray().flatMap((n) => (
+    n instanceof Y.XmlElement && n.nodeName === PASSAGE_NODE ? n.toArray() : [n]
+  ));
+  for (const enfant of enfants) {
     if (etat.tronque) break;
     if (!(enfant instanceof Y.XmlElement)) continue;
     const bloc = lireBloc(enfant, profondeur, etat);
@@ -594,6 +600,8 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
     }
     case 'pageBreak':
       return profondeur === 1 ? { type: 'pageBreak' } : null;
+    case REMOVED_PASSAGE_NODE:
+      return profondeur === 1 ? { type: 'removedPassage' } : null;
     case 'image': {
       if (profondeur !== 1) return null;
       const a = attributsDe(noeud);
@@ -760,7 +768,7 @@ function texteBloc(b: Bloc): string {
 }
 
 export function blocsVersTexte(blocs: Bloc[]): string {
-  return blocs.filter((b) => b.type !== 'pageBreak' && !(b.type === 'image' && !b.legende)).map(texteBloc).join('\n\n');
+  return blocs.filter((b) => b.type !== 'pageBreak' && b.type !== 'removedPassage' && !(b.type === 'image' && !b.legende)).map(texteBloc).join('\n\n');
 }
 
 const BLOCS_SANS_TEXTE = new Set(['image', 'blocSource', 'blocAnalyse']);

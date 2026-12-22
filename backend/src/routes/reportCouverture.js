@@ -8,7 +8,11 @@ const reportDocs = require('../services/reportDocRegistry');
 const { hashDepuisYdoc } = require('../services/reportHistoryStore');
 const { couverture, elementDuDossier, idElementValide, raisonValide, condenserValeurs, ECARTS_MAX } = require('../services/reportCouverture');
 const { lectureSeule, ErreurMentions } = require('../services/reportMentionsRecherche');
-const { resumer, DELAI_VERIFICATION } = require('../services/reportVerificationFinale');
+const { resumer, DELAI_VERIFICATION, targetDigest } = require('../services/reportVerificationFinale');
+const { ALL_DATA_SECTIONS, parseExportTarget, filterForExport, removalReport, TlpBelowReportError } = require('../services/reportExportTarget');
+const { loadAnnexData } = require('../services/reportExportData');
+const { resolveAudienceTemplate } = require('../services/reportAudienceTemplates');
+const { configDepuisContenu } = require('../services/reportTemplates');
 
 const LIMITES = Object.freeze({ lecturesMax: 60, ecrituresMax: 30 });
 const FENETRE_MS = 60 * 1000;
@@ -58,6 +62,17 @@ async function enTransaction(fn) {
   }
 }
 
+async function exportCheck(caseId, view) {
+  const removed = view.removedPassages.length + view.removedSections.length > 0;
+  if (!removed && !view.targeted) return removalReport(view, null, new Set(), null);
+  const template = await resolveAudienceTemplate(pool, caseId, view.target.audience);
+  const sections = new Set(configDepuisContenu(template.contenu, {}).sections || ALL_DATA_SECTIONS);
+  const data = removed ? await loadAnnexData(pool, caseId) : null;
+  return removalReport(view, data, sections, template.revision_id);
+}
+
+const queryValue = (v) => (v === '' ? null : v);
+
 function creerRouteur(options = {}) {
   const lecturesMax = options.lecturesMax ?? LIMITES.lecturesMax;
   const ecrituresMax = options.ecrituresMax ?? LIMITES.ecrituresMax;
@@ -81,10 +96,17 @@ function creerRouteur(options = {}) {
 
   router.get('/:caseId/verification-finale', lecture, async (req, res) => {
     res.set('Cache-Control', 'no-store');
+    const requested = parseExportTarget(queryValue(req.query.audience), queryValue(req.query.tlp));
+    if (!requested) return res.status(400).json({ error: 'Paramètre invalide : public ou TLP', code: 'invalid_target' });
     try {
       const gele = await reportDocs.geler(pool, req.params.caseId);
-      return res.json(await lectureSeule(pool, DELAI_VERIFICATION, (client) => resumer(client, req.params.caseId, gele.ydoc)));
+      const resume = await lectureSeule(pool, DELAI_VERIFICATION, (client) => resumer(client, req.params.caseId, gele.ydoc));
+      const view = filterForExport(gele.ydoc, requested);
+      const report = await exportCheck(req.params.caseId, view);
+      const condenseCompteurs = view.targeted ? targetDigest(resume, view.target, report.template_revision_id) : resume.condenseCompteurs;
+      return res.json({ ...resume, condenseCompteurs, export: report });
     } catch (err) {
+      if (err instanceof TlpBelowReportError) return res.status(err.status).json({ error: err.message, code: err.code });
       return erreurServeur(res, err, 'verification-finale');
     }
   });

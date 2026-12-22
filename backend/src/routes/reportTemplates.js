@@ -13,6 +13,8 @@ const { geometrie } = require('../services/reportGeometrie');
 const { resoudreStyle, styleVersCss, styleVersPdf, resoudrePalette, paletteVersCss } = require('../services/reportStyle');
 const { lire: lireConfiance } = require('../services/reportConfiance');
 const { verifierCoherenceApprobation } = require('../services/reportRevue');
+const audienceTemplates = require('../services/reportAudienceTemplates');
+const { AUDIENCES } = require('../services/reportAudienceModel');
 
 const router = express.Router();
 router.use(authenticate);
@@ -159,9 +161,61 @@ router.put('/defaut', administrateur, limiteEcritures, async (req, res) => {
   try {
     const id = idDansCorps(corps(req).template_id);
     if (id === null) return res.status(400).json({ error: 'template_id requis', code: 'template_id_invalide' });
-    return res.json(await store.definirDefaut(pool, id, acteur(req)));
+    const result = await store.definirDefaut(pool, id, acteur(req));
+    await recheckAllApprovals();
+    return res.json(result);
   } catch (err) {
     return repondreErreur(res, 'default', err);
+  }
+});
+
+function parseAudienceSelection(req, res) {
+  const entries = Object.entries(corps(req));
+  const selection = {};
+  for (const [audience, value] of entries) {
+    const id = value === null ? null : idDansCorps(value);
+    if (!AUDIENCES.includes(audience) || (value !== null && id === null)) break;
+    selection[audience] = id;
+  }
+  if (entries.length === 0 || Object.keys(selection).length !== entries.length) {
+    res.status(400).json({ error: `Expected ${AUDIENCES.join(', ')} with a template id or null`, code: 'invalid_audiences' });
+    return null;
+  }
+  return selection;
+}
+
+router.put('/default/audiences', administrateur, limiteEcritures, async (req, res) => {
+  try {
+    const selection = parseAudienceSelection(req, res);
+    if (!selection) return undefined;
+    const result = await audienceTemplates.setDefaultAudienceTemplates(pool, selection, acteur(req));
+    await recheckAllApprovals();
+    return res.json(result);
+  } catch (err) {
+    return repondreErreur(res, 'audience-default', err);
+  }
+});
+
+router.get('/cases/:caseId/audiences', async (req, res) => {
+  try {
+    if (!(await store.dossierExiste(pool, req.params.caseId))) {
+      return res.status(404).json({ error: 'Dossier introuvable', code: 'dossier_introuvable' });
+    }
+    return res.json(await audienceTemplates.getCaseAudienceTemplates(pool, req.params.caseId));
+  } catch (err) {
+    return repondreErreur(res, 'case-audiences', err);
+  }
+});
+
+router.put('/cases/:caseId/audiences', ecriture, limiteEcritures, async (req, res) => {
+  try {
+    const selection = parseAudienceSelection(req, res);
+    if (!selection) return undefined;
+    const result = await audienceTemplates.setCaseAudienceTemplates(pool, req.params.caseId, selection, acteur(req));
+    await reverifierApprobation(req.params.caseId);
+    return res.json(result);
+  } catch (err) {
+    return repondreErreur(res, 'case-audiences', err);
   }
 });
 
@@ -179,6 +233,15 @@ router.get('/affaires/:caseId/resolu', async (req, res) => {
 async function reverifierApprobation(caseId) {
   try {
     await verifierCoherenceApprobation(pool, caseId);
+  } catch (err) {
+    logger.error('[report-templates] approval re-check failed:', err && err.message);
+  }
+}
+
+async function recheckAllApprovals() {
+  try {
+    const { rows } = await pool.query("SELECT case_id FROM report_revues WHERE statut IN ('approuve', 'livre')");
+    for (const { case_id: caseId } of rows) await reverifierApprobation(caseId);
   } catch (err) {
     logger.error('[report-templates] approval re-check failed:', err && err.message);
   }

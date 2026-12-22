@@ -9,6 +9,7 @@ import { blocValide, copieBloc, empreinteDe, estTypeBloc, BLOCS_DOC_MAX, BLOCS_U
 import type { BlocSource } from './reportBlocsModele';
 import { blocAnalyseValide, copieBlocAnalyse, estTypeAnalyse, ANALYSES_DOC_MAX, ANALYSES_UPDATE_MAX } from './reportAnalysesModele';
 import type { BlocAnalyse } from './reportAnalysesModele';
+import { PASSAGE_NODE, TLP_META_KEY, audienceMetaKey, isValidAudienceList, isTlpLevel, arePassageAttributesValid } from './reportAudienceModel';
 
 export type OperationException = { section: string; op: 'pose' | 'retrait'; valeur: string; raison?: string };
 
@@ -33,16 +34,19 @@ const LEGENDE_MAX = 300;
 const LIGNES_FUSION_MAX = 100;
 
 const RACINES = new Set(CLES_SECTIONS.map((cle) => FRAGMENT(cle)));
-const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes']);
+const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes', TLP_META_KEY, ...CLES_SECTIONS.map(audienceMetaKey)]);
 const RACINE_RELECTURE = 'relecture_ignorees';
 const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
 const NOEUDS = new Set([
   'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
-  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse',
+  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse', PASSAGE_NODE,
 ]);
 const FEUILLES = new Set(['mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse']);
 const RACINE_SEULE = new Set(['pageBreak', 'image', 'blocSource', 'blocAnalyse']);
+const PASSAGE_BLOCKS = new Set([
+  'paragraph', 'heading', 'bulletList', 'orderedList', 'taskList', 'blockquote', 'codeBlock', 'table', 'pageBreak', 'image', 'blocSource', 'blocAnalyse',
+]);
 const ALIGNEMENTS = new Set(['centre', 'droite', 'justifie']);
 const COULEURS_PALETTE = 12;
 const PARENTS_MENTION = new Set(['paragraph', 'heading']);
@@ -112,6 +116,11 @@ ATTRIBUTS.mention = {
   empreinte: (v) => typeof v === 'string' && EMPREINTE_MENTION_RE.test(v),
 };
 
+ATTRIBUTS[PASSAGE_NODE] = {
+  audiences: isValidAudienceList,
+  tlp: isTlpLevel,
+};
+
 ATTRIBUTS.blocSource = {
   type: (v) => estTypeBloc(v),
   ref: (v) => v === null || typeof v === 'string' || objetSimple(v),
@@ -135,6 +144,8 @@ const VALEURS_META: Record<string, (v: unknown) => boolean> = {
   table_matieres: (v) => typeof v === 'boolean',
   liste_figures: (v) => typeof v === 'boolean',
   titres_numerotes: (v) => typeof v === 'boolean',
+  [TLP_META_KEY]: isTlpLevel,
+  ...Object.fromEntries(CLES_SECTIONS.map((cle) => [audienceMetaKey(cle), isValidAudienceList])),
 };
 
 function valeurMarqueValide(cle: string, valeur: unknown): boolean {
@@ -293,6 +304,10 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
   const toucherAnalyse = (item: any): void => {
     analysesTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
   };
+  const touchedPassages = new Map<string, { client: number; clock: number }>();
+  const touchPassage = (item: any): void => {
+    touchedPassages.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
+  };
   const toucherImage = (item: any): void => {
     imagesTouchees.set(cleId(item.id), { client: item.id.client, clock: item.id.clock });
   };
@@ -338,16 +353,26 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     return base;
   };
 
+  const isPassage = (item: any): boolean =>
+    item?.content instanceof Y.ContentType && (item.content as any).type instanceof Y.XmlElement && (item.content as any).type.nodeName === PASSAGE_NODE;
+
+  // The passage wrapper does not count, so its blocks keep the depth limit of root blocks.
   const profondeur = (item: any): number => {
     let n = 0;
     let cur = item;
     for (;;) {
       const info = infoDe(cur);
-      if (!info || info === 'gc' || !info.pere) return n;
+      if (!info || info === 'gc' || !info.pere) return n > 0 && isPassage(cur) ? n - 1 : n;
       n += 1;
-      if (n > PROFONDEUR_MAX) return n;
+      if (n > PROFONDEUR_MAX + 1) return n;
       cur = info.pere;
     }
+  };
+
+  const isRootPassage = (item: any): boolean => {
+    if (!isPassage(item)) return false;
+    const info = infoDe(item);
+    return !!info && info !== 'gc' && info.pere === null;
   };
 
   const verifierAttribut = (nomNoeud: string, cle: string, contenu: any): boolean => {
@@ -445,6 +470,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
         return { ok: false, raison: 'mention_immuable' };
       }
       if (!verifierAttribut(parentType.nodeName, info.sub, contenu)) return { ok: false, raison: 'attribut' };
+      if (parentType.nodeName === PASSAGE_NODE) touchPassage(info.pere);
       if (parentType.nodeName === 'image' && info.sub === 'sha256') toucherImage(info.pere);
       if (parentType.nodeName === 'blocSource') {
         if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
@@ -467,7 +493,14 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     const type: any = contenu.type;
     if (type instanceof Y.XmlElement) {
       if (!NOEUDS.has(type.nodeName)) return { ok: false, raison: 'noeud' };
-      if (RACINE_SEULE.has(type.nodeName) && info.pere) return { ok: false, raison: 'racine_seule' };
+      if (type.nodeName === PASSAGE_NODE) {
+        if (info.pere) return { ok: false, raison: 'passage' };
+        touchPassage(s);
+      }
+      if (parentType instanceof Y.XmlElement && parentType.nodeName === PASSAGE_NODE && !PASSAGE_BLOCKS.has(type.nodeName)) {
+        return { ok: false, raison: 'passage' };
+      }
+      if (RACINE_SEULE.has(type.nodeName) && info.pere && !isRootPassage(info.pere)) return { ok: false, raison: 'racine_seule' };
       if (type.nodeName === 'image') {
         toucherImage(s);
         imagesDansUpdate += 1;
@@ -504,6 +537,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
       }
     } else if (type instanceof Y.XmlText) {
       if (!info.pere) return { ok: false, raison: 'noeud' };
+      if (parentType instanceof Y.XmlElement && parentType.nodeName === PASSAGE_NODE) return { ok: false, raison: 'passage' };
     } else {
       return { ok: false, raison: 'type' };
     }
@@ -545,6 +579,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
           }
           if (item instanceof Y.Item && item.parentSub !== null && parent instanceof Y.XmlElement && parent._item) {
             if (parent.nodeName === 'mention') toucher(parent._item);
+            else if (parent.nodeName === PASSAGE_NODE) touchPassage(parent._item);
             else if (parent.nodeName === 'image') toucherImage(parent._item);
             else if (parent.nodeName === 'blocSource') {
               if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
@@ -565,7 +600,8 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     if (!protegees.ok) return protegees;
   }
 
-  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0 && suggestionsTouchees.size === 0 && blocsTouches.size === 0 && analysesTouchees.size === 0) return { ok: true };
+  if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0 && suggestionsTouchees.size === 0 && blocsTouches.size === 0 && analysesTouchees.size === 0 && touchedPassages.size === 0) return { ok: true };
+  if (touchedPassages.size > 0 && !arePassagesValidOnClone(doc, octets, touchedPassages)) return { ok: false, raison: 'passage' };
   let resultat: ResultatValidation = mentionsTouchees.size === 0
     ? { ok: true }
     : verifierMentionsSurClone(doc, octets, mentionsTouchees, dejaDansDoc);
@@ -905,6 +941,39 @@ function elementDe(doc: Y.Doc, id: { client: number; clock: number }, nom = 'men
   return { item, type };
 }
 
+// Yjs has no move operation. An identical node deleted by the same update is treated as moved, one for one, and is not verified again.
+function movedNodeMatcher(doc: Y.Doc, clone: Y.Doc, nodeName: string, signature: (attrs: Record<string, unknown>) => string): (attrs: Record<string, unknown>) => boolean {
+  const removed = new Map<string, number>();
+  const visit = (type: any, depth: number): void => {
+    if (depth > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const child: any = item.content.type;
+      if (child instanceof Y.XmlElement && child.nodeName === nodeName) {
+        const after = elementDe(clone, { client: item.id.client, clock: item.id.clock }, nodeName);
+        if (!after || after.item.deleted) {
+          const key = signature(attributsVivants(child));
+          removed.set(key, (removed.get(key) ?? 0) + 1);
+        }
+      }
+      visit(child, depth + 1);
+    }
+  };
+  for (const root of RACINES) {
+    const type: any = doc.share.get(root);
+    if (type) visit(type, 0);
+  }
+  return (attrs) => {
+    const key = signature(attrs);
+    const left = removed.get(key) ?? 0;
+    if (left === 0) return false;
+    removed.set(key, left - 1);
+    return true;
+  };
+}
+
+const mentionSignature = (attrs: Record<string, unknown>): string => JSON.stringify(Object.keys(attrs).sort().map((k) => [k, attrs[k]]));
+
 function verifierMentionsSurClone(
   doc: Y.Doc,
   octets: Uint8Array,
@@ -926,6 +995,7 @@ function verifierMentionsSurClone(
     if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
       return { ok: false, raison: 'mention' };
     }
+    const isMoved = movedNodeMatcher(doc, clone, 'mention', mentionSignature);
     for (const [cle, id] of touchees) {
       const apres = elementDe(clone, id);
       const etatAvant = avant.get(cle) ?? null;
@@ -938,7 +1008,7 @@ function verifierMentionsSurClone(
       if (!apres || apres.item.deleted) continue;
       const attrs = attributsVivants(apres.type);
       if (!mentionValide(attrs)) return { ok: false, raison: 'mention' };
-      mentions.push(copieMention(attrs));
+      if (!isMoved(attrs)) mentions.push(copieMention(attrs));
     }
   } catch {
     return { ok: false, raison: 'mention' };
@@ -989,6 +1059,25 @@ function verifierImagesSurClone(
     clone.destroy();
   }
   return images.length === 0 ? { ok: true } : { ok: true, images };
+}
+
+function arePassagesValidOnClone(doc: Y.Doc, update: Uint8Array, touched: Map<string, { client: number; clock: number }>): boolean {
+  const clone = new Y.Doc({ gc: false });
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const pendingBefore = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, update);
+    if (!pendingBefore && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) return false;
+    for (const id of touched.values()) {
+      const after = elementDe(clone, id, PASSAGE_NODE);
+      if (after && !after.item.deleted && !arePassageAttributesValid(attributsVivants(after.type))) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clone.destroy();
+  }
 }
 
 const CLES_BLOC = ['type', 'ref', 'fige', 'empreinte', 'figeLe'];
@@ -1113,6 +1202,7 @@ function verifierBlocsSurClone(
     if (!enAttenteAvant && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) {
       return { ok: false, raison: 'bloc' };
     }
+    const isMoved = movedNodeMatcher(doc, clone, 'blocSource', signatureBloc);
     for (const [cle, id] of touchees) {
       const apres = elementDe(clone, id, 'blocSource');
       if (!apres || apres.item.deleted) continue;
@@ -1121,7 +1211,7 @@ function verifierBlocsSurClone(
       if (avant.get(cle) === signature) continue;
       if (!blocValide(attrs)) return { ok: false, raison: 'bloc' };
       if (empreinteDe(attrs.fige) !== attrs.empreinte) return { ok: false, raison: 'bloc_fige_invalide' };
-      blocs.push(copieBloc(attrs));
+      if (!isMoved(attrs)) blocs.push(copieBloc(attrs));
     }
     if (blocs.length > BLOCS_UPDATE_MAX) return { ok: false, raison: 'blocs' };
     if (blocs.length > 0 && compterBlocs(clone) > BLOCS_DOC_MAX) return { ok: false, raison: 'blocs' };
