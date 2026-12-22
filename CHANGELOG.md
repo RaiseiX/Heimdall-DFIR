@@ -70,6 +70,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 
 ### Fixed
 
+- **Report PDFs destroyed with their case** — permanently deleting a case removed the evidence and the database rows but left the exported report PDFs in the upload folder. They are now wiped through the same journaled procedure, including PDFs left by an interrupted export, and the audit entry gives their number. PDFs left by cases deleted before this version are not cleaned up.
+- **Signing in from a second tab no longer signs out every tab** — the first tab, whose session had been closed, cleared the tokens shared by all tabs within a minute. It now picks up the new session, or goes back to the home page if another account signed in.
 - **Report sections made only of images or blocks** — a section without any typed text was treated as empty: it was left out of the PDF when no other section had text, AI text could be generated in its place, and a mandatory section blocked the final version. It now counts as written, and the outline shows how many blocks it holds.
 - **Commenting no longer overwrites the passage** — after clicking Comment, the cursor stayed in the report and typing replaced the selected text. It now moves to the comment field.
 - **Report text readable on the white page** — with a template that has no saved style, the report page turned white but kept the light grey text of the dark theme, so text and dialogs on the page were barely readable. The page now falls back to the PDF's dark ink and violet accent.

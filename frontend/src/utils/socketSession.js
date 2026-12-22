@@ -26,6 +26,19 @@ function isExplicitRefusal(err) {
   return status === 401 || status === 403 || err?.message === 'no_refresh_token';
 }
 
+function userIdOf(token) {
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(part)).id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAnotherUser(tokenA, tokenB) {
+  return userIdOf(tokenA) !== userIdOf(tokenB);
+}
+
 const storedToken = () => localStorage.getItem('heimdall_token');
 
 export function guardSocketSession(socket, exit, options = {}) {
@@ -53,8 +66,29 @@ export function guardSocketSession(socket, exit, options = {}) {
     exit.end('expired');
   };
 
+  const reconnectNow = () => {
+    if (socket.connected) reconnectOnDisconnect = true;
+    else socket.connect();
+  };
+
+  // Tabs share the stored token, so a newer one means another tab signed in or refreshed.
+  const followNewerToken = () => {
+    const current = getToken();
+    const used = getUsedToken ? getUsedToken() : null;
+    if (!current || !used || current === used) return false;
+    if (!isAnotherUser(current, used)) {
+      reconnectNow();
+      return true;
+    }
+    stopped = true;
+    socket.io.reconnection(false);
+    socket.disconnect();
+    exit.handOver();
+    return true;
+  };
+
   const onExpired = () => {
-    if (stopped) return;
+    if (stopped || followNewerToken()) return;
     if (!refresh || refreshAttempted) {
       giveUp();
       return;
@@ -83,25 +117,19 @@ export function guardSocketSession(socket, exit, options = {}) {
     );
   };
 
-  const reconnectNow = () => {
-    if (socket.connected) reconnectOnDisconnect = true;
-    else socket.connect();
+  const onReplaced = () => {
+    if (stopped || followNewerToken()) return;
+    onExpired();
   };
 
-  const onReplaced = () => {
-    if (stopped) return;
-    const current = getToken();
-    const used = getUsedToken ? getUsedToken() : null;
-    if (current && used && current !== used) {
-      reconnectNow();
-      return;
-    }
-    onExpired();
+  const onRevoked = () => {
+    if (stopped || followNewerToken()) return;
+    stop();
   };
 
   const onConnectError = (err) => {
     const kind = classifySocketError(err);
-    if (kind === 'invalid') stop();
+    if (kind === 'invalid') onRevoked();
     else if (kind === 'expired') onExpired();
     else if (kind === 'replaced') onReplaced();
     else if (onOtherError) onOtherError(err);
@@ -114,7 +142,7 @@ export function guardSocketSession(socket, exit, options = {}) {
   };
 
   socket.on('connect_error', onConnectError);
-  socket.on('session:revoked', stop);
+  socket.on('session:revoked', onRevoked);
   socket.on('session:expired', onExpired);
   socket.on('session:replaced', onReplaced);
   socket.on('connect', onConnect);
@@ -122,7 +150,7 @@ export function guardSocketSession(socket, exit, options = {}) {
   return () => {
     if (retryTimer) clearTimeout(retryTimer);
     socket.off('connect_error', onConnectError);
-    socket.off('session:revoked', stop);
+    socket.off('session:revoked', onRevoked);
     socket.off('session:expired', onExpired);
     socket.off('session:replaced', onReplaced);
     socket.off('connect', onConnect);

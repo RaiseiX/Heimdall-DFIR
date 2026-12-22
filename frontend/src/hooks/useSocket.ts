@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import type { SocketHookReturn } from '../types/forensic';
-import { guardSocketSession } from '../utils/socketSession';
+import { guardSocketSession, isAnotherUser } from '../utils/socketSession';
 import { sessionExit } from '../utils/sessionExit';
 import { refreshSession } from '../utils/api';
 
@@ -21,7 +21,13 @@ export function useSocket(): SocketHookReturn {
     let usedToken: string | null = null;
     const socket = io(SOCKET_URL, {
       auth: (cb: (data: { token: string }) => void) => {
-        usedToken = localStorage.getItem('heimdall_token');
+        const current = localStorage.getItem('heimdall_token');
+        if (usedToken && current && isAnotherUser(usedToken, current)) {
+          sessionExit.handOver();
+          cb({ token: '' });
+          return;
+        }
+        usedToken = current;
         cb({ token: usedToken ?? '' });
       },
       transports: ['polling', 'websocket'],

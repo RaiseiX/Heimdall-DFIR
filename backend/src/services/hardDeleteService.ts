@@ -134,6 +134,36 @@ async function planCollectionTargets(
   return planned;
 }
 
+const REPORT_PDF_NAME = /^report-.+\.pdf$/;
+const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+async function planReportTargets(
+  client: Pick<Pool, 'query'>,
+  caseId: string,
+  caseNumber: string,
+): Promise<Array<{ kind: 'disk'; locator: string }>> {
+  const uploadRoot = path.resolve(UPLOAD_DIR);
+  const locators = new Set<string>();
+
+  const reportRes = await client.query('SELECT file_path FROM reports WHERE case_id = $1', [caseId]);
+  for (const row of reportRes.rows) {
+    if (!row?.file_path) continue;
+    const resolved = path.resolve(uploadRoot, String(row.file_path));
+    if (path.dirname(resolved) !== uploadRoot || !REPORT_PDF_NAME.test(path.basename(resolved))) {
+      throw Object.assign(new Error('Report file outside the report storage'), { code: 'STORAGE_PATH_REJECTED' });
+    }
+    locators.add(resolved);
+  }
+
+  // An export interrupted before its INSERT leaves a PDF that no row references.
+  const escaped = caseNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ownName = new RegExp(`^report-${escaped}-\\d{13}(?:-${UUID_PATTERN})?\\.pdf$`);
+  for (const name of await readDirectoryNames(uploadRoot, ['ENOENT'])) {
+    if (typeof name === 'string' && ownName.test(name)) locators.add(path.join(uploadRoot, name));
+  }
+  return [...locators].map(locator => ({ kind: 'disk', locator }));
+}
+
 async function deleteLockedCase(
   client: Pick<Pool, 'query'>,
   journalPool: Pool,
@@ -175,7 +205,15 @@ async function deleteLockedCase(
   } catch (error) {
     throw Object.assign(error as Error, { status: 502, code: 'DELETION_INCOMPLETE' });
   }
-  const evidenceKeys = new Set(targets.map(target => `${target.kind}:${target.locator}`));
+  let reportTargets: Array<{ kind: 'disk'; locator: string }>;
+  try {
+    reportTargets = await planReportTargets(client, caseId, case_number);
+  } catch (error) {
+    logger.warn(`[hardDelete] report files not planned: ${safeErrorCode(error)}`);
+    throw Object.assign(error as Error, { status: 502, code: 'DELETION_INCOMPLETE' });
+  }
+  targets.push(...reportTargets);
+  const referencedKeys = new Set(targets.map(target => `${target.kind}:${target.locator}`));
 
   targets.push(...await planCollectionTargets(client, caseRes.rows[0].id || caseId));
   const tempNames = await readDirectoryNames(tempRoot(), ['ENOENT', 'ENOTDIR']);
@@ -186,7 +224,7 @@ async function deleteLockedCase(
   }
 
   targets = Array.from(new Map(targets.map(target => [`${target.kind}:${target.locator}`, target])).values());
-  const orphanTargets = targets.filter(target => !evidenceKeys.has(`${target.kind}:${target.locator}`)).length;
+  const orphanTargets = targets.filter(target => !referencedKeys.has(`${target.kind}:${target.locator}`)).length;
 
   const operation = await beginDeletionOperation(journalPool, {
     operationType: 'hard_delete_case',
@@ -195,7 +233,7 @@ async function deleteLockedCase(
     targetId: caseId,
     requestedBy: userId,
     requestIp: ip,
-    context: { evidence_count: evidenceRes.rows.length, orphan_targets: orphanTargets },
+    context: { evidence_count: evidenceRes.rows.length, orphan_targets: orphanTargets, report_files: reportTargets.length },
     items: [...targets, { kind: 'elasticsearch', locator: caseId }],
   });
   setOperationId(operation.id);
@@ -309,6 +347,7 @@ async function deleteLockedCase(
     files_already_absent: filesAlreadyAbsent,
     files_errors: filesErrors,
     wipe_methods: wipeMethods,
+    report_files: reportTargets.length,
     report_images_deleted: reportImagesDeleted,
     report_instantanes_deleted: reportInstantanesDeleted,
   }, ip);
