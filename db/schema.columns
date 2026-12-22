@@ -567,6 +567,14 @@ report_images.octets
 report_images.origine
 report_images.sha256
 report_images.taille
+report_instantanes.case_id
+report_instantanes.contenu
+report_instantanes.cree_le
+report_instantanes.cree_par
+report_instantanes.empreinte
+report_instantanes.id
+report_instantanes.octets
+report_instantanes.type
 report_pieces.attribue_le
 report_pieces.case_id
 report_pieces.evidence_id

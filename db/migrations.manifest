@@ -122,3 +122,5 @@ db/migrations/report_revue.sql
 db/migrations/report_suggestion_decisions.sql
 db/migrations/report_commentaires.sql
 db/migrations/report_commentaires_coherence.sql
+db/migrations/report_instantanes.sql
+db/migrations/collection_timeline_mitre_index.sql
