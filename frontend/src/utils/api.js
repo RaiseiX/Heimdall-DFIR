@@ -285,7 +285,13 @@ export const reportsAPI = {
   couverture: (caseId, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/couverture`, { signal: opts.signal }),
   ecarterCouverture: (caseId, { type, id, raison }) => api.post(`/reports/${encodeURIComponent(caseId)}/couverture/ecarts`, { type, id, raison }),
   retirerEcart: (caseId, type, id) => api.delete(`/reports/${encodeURIComponent(caseId)}/couverture/ecarts/${encodeURIComponent(type)}/${encodeURIComponent(id)}`),
-  verificationFinale: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/verification-finale`),
+  verificationFinale: (caseId, target) => {
+    const url = `/reports/${encodeURIComponent(caseId)}/verification-finale`;
+    const params = { ...(target?.audience ? { audience: target.audience } : {}), ...(target?.tlp ? { tlp: target.tlp } : {}) };
+    return Object.keys(params).length ? api.get(url, { params }) : api.get(url);
+  },
+  audienceTemplates: (caseId) => api.get(`/reports/templates/cases/${encodeURIComponent(caseId)}/audiences`),
+  setAudienceTemplates: (caseId, body) => api.put(`/reports/templates/cases/${encodeURIComponent(caseId)}/audiences`, body),
   revue: (caseId, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/revue`, { signal: opts.signal }),
   transitionRevue: (caseId, corps) => api.post(`/reports/${encodeURIComponent(caseId)}/revue/transitions`, corps),
   relecteursRevue: (caseId, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/revue/relecteurs`, { signal: opts.signal }),
@@ -324,7 +330,7 @@ export const reportsAPI = {
   comparerVersions: (caseId, de, a) => api.get(`/reports/${caseId}/versions/comparer`, { params: { de, a } }),
   version: (caseId, versionId) => api.get(`/reports/${caseId}/versions/${encodeURIComponent(versionId)}`),
   verifierVersion: (caseId, versionId) => api.get(`/reports/${caseId}/versions/${encodeURIComponent(versionId)}/verifier`),
-  restaurerVersion: (caseId, versionId) => api.post(`/reports/${caseId}/versions/${encodeURIComponent(versionId)}/restaurer`),
+  restaurerVersion: (caseId, versionId, body) => api.post(`/reports/${caseId}/versions/${encodeURIComponent(versionId)}/restaurer`, body),
   attribution: (caseId, versionId) => api.get(`/reports/${caseId}/attribution`, { params: versionId && versionId !== 'courant' ? { version: versionId } : {} }),
 };
 

@@ -5,6 +5,11 @@ import { contenuCanonique, hashContenu } from './reportCanonique';
 import { creerVersion, verrouillerVersions } from './reportHistoryStore';
 import type { Queryable } from './reportHistoryStore';
 import { resoudreModele } from './reportTemplatesStore';
+import { freezeApprovalTemplates, hasStaleApprovalTemplates, resolveAudienceTemplate } from './reportAudienceTemplates';
+import type { ApprovalAudience } from './reportAudienceTemplates';
+import { filterReportDoc } from './reportAudienceFilter';
+import { AUDIENCES, TLP_META_KEY, isTlpLevel } from './reportAudienceModel';
+import type { TlpLevel } from './reportAudienceModel';
 import type { DocRegistry } from './yDocRegistry';
 import { compterCommentairesOuverts, compterSuggestions, compterSuggestionsYdoc } from './reportSuggestions';
 
@@ -202,7 +207,7 @@ export function emettreRevue(e: EvenementRevue): void {
   }
 }
 
-const cache = new Map<string, { statut: StatutRevue; empreinte: string | null; modele: string | null; expire: number }>();
+const cache = new Map<string, { statut: StatutRevue; empreinte: string | null; modele: string | null; versionId: string | null; expire: number }>();
 
 export function viderCacheRevue(caseId?: string): void {
   if (caseId) cache.delete(caseId.toLowerCase());
@@ -262,14 +267,52 @@ async function relecteurAccesEtIndependance(db: Queryable, caseId: string, relec
   return { acces, independant };
 }
 
-async function exportFinalCorrespondant(db: Queryable, caseId: string, revue: RevueEtat): Promise<boolean> {
+function reportTlp(ydoc: Uint8Array): TlpLevel | null {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, ydoc);
+    const value = doc.getMap('meta').get(TLP_META_KEY);
+    return isTlpLevel(value) ? value : null;
+  } finally {
+    doc.destroy();
+  }
+}
+
+async function checkApprovalTemplates(db: Queryable, caseId: string, ydoc: Uint8Array, deps: DependancesRevue) {
+  const emptySections = deps.sectionsVides ?? sectionsVidesParDefaut;
+  const full = await resoudreModele(db, caseId);
+  const revisions = { full: full.revision_id ?? null } as Record<ApprovalAudience, string>;
+  const emptyInFull = emptySections(full.contenu, ydoc);
+  const refused: Array<{ audience: ApprovalAudience; sections: string[] }> = emptyInFull.length ? [{ audience: 'full', sections: emptyInFull }] : [];
+  const tlp = reportTlp(ydoc);
+  for (const audience of AUDIENCES) {
+    const template = await resolveAudienceTemplate(db, caseId, audience);
+    revisions[audience] = template.revision_id;
+    if (!template.dedicated) continue;
+    const empty = emptySections(template.contenu, filterReportDoc(ydoc, { audience, tlp }).ydoc);
+    if (empty.length) refused.push({ audience, sections: empty });
+  }
+  if (refused.length) {
+    throw new ErreurRevue(409, 'sections_obligatoires_vides', 'Des sections obligatoires sont vides', {
+      sections: [...new Set(refused.flatMap((r) => r.sections))],
+      ...(refused.some((r) => r.audience !== 'full') ? { audiences: refused } : {}),
+    });
+  }
+  return revisions;
+}
+
+export async function exportFinalCorrespondant(db: Queryable, caseId: string, revue: RevueEtat): Promise<boolean> {
   if (!revue.empreinte_approuvee) return false;
   const { rows } = await db.query(
-    `SELECT 1 AS un FROM report_versions
-      WHERE case_id = $1 AND nature = 'export' AND diffusion = 'finale'
-        AND content_hash = $2 AND template_revision_id IS NOT DISTINCT FROM $3
+    `SELECT 1 AS un FROM report_versions v
+      WHERE v.case_id = $1 AND v.nature = 'export' AND v.diffusion = 'finale' AND v.content_hash = $2
+        AND (v.template_revision_id IS NOT DISTINCT FROM $3 OR EXISTS (
+          SELECT 1 FROM reports r
+            JOIN report_approval_templates m
+              ON m.version_id = $4 AND m.case_id = v.case_id AND m.audience = r.audience AND m.template_revision_id = r.template_revision_id
+           WHERE r.report_version_id = v.id AND r.case_id = v.case_id))
       LIMIT 1`,
-    [caseId, revue.empreinte_approuvee, revue.template_revision_approuvee],
+    [caseId, revue.empreinte_approuvee, revue.template_revision_approuvee, revue.version_approuvee_id],
   );
   return rows.length > 0;
 }
@@ -312,7 +355,10 @@ export async function appliquerTransition(
     if (systeme && (params.empreinteCourante !== undefined || params.modeleCourant !== undefined)) {
       const approuvee = revue.statut === 'approuve' || revue.statut === 'livre';
       const memeEmpreinte = params.empreinteCourante === undefined || revue.empreinte_approuvee === params.empreinteCourante;
-      const memeModele = params.modeleCourant === undefined || (revue.template_revision_approuvee ?? null) === params.modeleCourant;
+      let memeModele = params.modeleCourant === undefined || (revue.template_revision_approuvee ?? null) === params.modeleCourant;
+      if (approuvee && memeEmpreinte && memeModele && params.modeleCourant !== undefined) {
+        memeModele = !(await hasStaleApprovalTemplates(client, caseId, revue.version_approuvee_id));
+      }
       if (!approuvee || (memeEmpreinte && memeModele)) {
         await client.query('ROLLBACK');
         return null;
@@ -357,12 +403,8 @@ export async function appliquerTransition(
     } else if (vers === 'approuve') {
       const fige = gele;
       if (!fige) throw erreurDepuisCode('revue_concurrente');
-      const resolu = await resoudreModele(client, caseId);
-      modele = resolu.revision_id ?? null;
-      const vides = (deps.sectionsVides ?? sectionsVidesParDefaut)(resolu.contenu, fige.ydoc);
-      if (vides.length > 0) {
-        throw new ErreurRevue(409, 'sections_obligatoires_vides', 'Des sections obligatoires sont vides', { sections: vides });
-      }
+      const revisions = await checkApprovalTemplates(client, caseId, fige.ydoc, deps);
+      modele = revisions.full;
       const version = await creerVersion(client, caseId, {
         nature: 'approbation',
         createdBy: acteur.userId,
@@ -374,6 +416,7 @@ export async function appliquerTransition(
       });
       versionId = version.id;
       empreinte = version.content_hash;
+      await freezeApprovalTemplates(client, { caseId, versionId: version.id, revisions });
     } else if (vers === 'brouillon') {
       demandeur = null;
       relecteur = null;
@@ -474,7 +517,10 @@ export async function verifierCoherenceApprobation(
       const hash = hashContenu(contenuCanonique(doc));
       const modele = (await resoudreModele(pool, caseId)).revision_id ?? null;
       const memeEmpreinte = hash === revue.empreinte_approuvee;
-      if (memeEmpreinte && modele === (revue.template_revision_approuvee ?? null)) return { suggestionsEnAttente, retourDeclenche: false };
+      if (memeEmpreinte && modele === (revue.template_revision_approuvee ?? null)
+        && !(await hasStaleApprovalTemplates(pool, caseId, revue.version_approuvee_id))) {
+        return { suggestionsEnAttente, retourDeclenche: false };
+      }
       const resultat = await appliquerTransition(pool, {
         caseId,
         acteur: { userId: null, systeme: true },
@@ -508,6 +554,7 @@ export async function retourAutomatique(
       statut: revue.statut,
       empreinte: revue.empreinte_approuvee,
       modele: revue.template_revision_approuvee ?? null,
+      versionId: revue.version_approuvee_id ?? null,
       expire: maintenant + RETOUR_ESSAIS_CACHE_MS,
     };
     cache.set(caseId, etat);
@@ -515,7 +562,7 @@ export async function retourAutomatique(
   if (etat.statut !== 'approuve' && etat.statut !== 'livre') return;
   const hash = hashContenu(contenuCanonique(ctx.doc));
   const modele = (await resoudreModele(pool, caseId)).revision_id ?? null;
-  if (hash === etat.empreinte && modele === etat.modele) return;
+  if (hash === etat.empreinte && modele === etat.modele && !(await hasStaleApprovalTemplates(pool, caseId, etat.versionId))) return;
   await appliquerTransition(pool, {
     caseId,
     acteur: { userId: ctx.auteur, systeme: true },

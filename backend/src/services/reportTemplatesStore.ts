@@ -1,6 +1,8 @@
 import { Pool, PoolClient } from 'pg';
 import { semerBrouillonModele } from './modeleDocRegistry';
 import { diffConfiance } from './reportConfiance';
+import { AUDIENCES } from './reportAudienceModel';
+import type { Audience } from './reportAudienceModel';
 import type { Confiance } from './reportNeutralisation';
 import {
   CandidatResolution, choisirResolution, configDepuisContenu, contenuDepuisConfigLegacy, empreinteContenu, fusionnerConfigLegacy, jsonCanonique, longueurPoints, validerContenu, verifierTexte,
@@ -11,6 +13,7 @@ const { appendAuditRow } = require('./auditChain');
 export type Queryable = Pick<Pool, 'query'>;
 
 export const CLE_DEFAUT = 'report_template_default';
+export const AUDIENCE_DEFAULTS_KEY = 'report_template_audiences';
 export const VERROU_MODELES = 'report_templates';
 export const MAX_REVISIONS = 200;
 export const MAX_MODELES = 200;
@@ -49,7 +52,7 @@ const JOINTURES_MODELE = `
     SELECT r.numero, r.empreinte FROM report_template_revisions r WHERE r.template_id = t.id ORDER BY r.numero DESC LIMIT 1
   ) lr ON true`;
 
-async function enTransaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+export async function enTransaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -605,13 +608,25 @@ export async function lireDefautPlateforme(db: Queryable): Promise<number | null
   return Number.isInteger(v) ? v : null;
 }
 
+export async function getAudienceDefaults(db: Queryable): Promise<Record<Audience, number | null>> {
+  const { rows } = await db.query('SELECT value FROM system_settings WHERE key = $1', [AUDIENCE_DEFAULTS_KEY]);
+  const value = rows[0]?.value;
+  return Object.fromEntries(AUDIENCES.map((a) => [a, Number.isInteger(value?.[a]) ? value[a] : null])) as Record<Audience, number | null>;
+}
+
+export async function requireSelectableTemplate(c: Queryable, templateId: number): Promise<void> {
+  refuserArchive(await verrouillerModele(c, templateId));
+  const rev = await c.query('SELECT 1 FROM report_template_revisions WHERE template_id = $1 LIMIT 1', [templateId]);
+  if (rev.rowCount === 0) throw new ErreurModeleStore(409, 'modele_sans_revision', 'Le modele n\'a aucune revision');
+}
+
 export async function archiverModele(pool: Pool, id: number, options: Acteur): Promise<any> {
   return enTransaction(pool, async (c) => {
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [VERROU_MODELES]);
     const t = await verrouillerModele(c, id);
     refuserIntegre(t);
     refuserArchive(t);
-    if ((await lireDefautPlateforme(c)) === id) {
+    if ((await lireDefautPlateforme(c)) === id || Object.values(await getAudienceDefaults(c)).includes(id)) {
       throw new ErreurModeleStore(409, 'modele_defaut', 'Le modele est le defaut de la plateforme');
     }
     await c.query('UPDATE report_templates SET archive_le = NOW(), updated_at = NOW() WHERE id = $1', [id]);
@@ -738,6 +753,10 @@ const SELECT_REVISION = `
     FROM report_template_revisions r JOIN report_templates t ON t.id = r.template_id`;
 
 const DERNIERE_DU_MODELE = `${SELECT_REVISION} WHERE r.template_id = $1 ORDER BY r.numero DESC LIMIT 1`;
+
+export async function getLatestRevision(db: Queryable, templateId: number): Promise<any | null> {
+  return (await db.query(DERNIERE_DU_MODELE, [templateId])).rows[0] ?? null;
+}
 
 export async function resoudreModele(db: Queryable, caseId: string): Promise<any> {
   const rapport = (await db.query(

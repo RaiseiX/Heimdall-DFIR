@@ -2,7 +2,7 @@ import * as Y from 'yjs';
 import { creerAwarenessRapport, brancherAwareness, appliquerAwarenessDistante } from './reportAwareness';
 import { toB64, fromB64 } from './base64';
 
-export const PROTOCOLE_RAPPORT = 3;
+export const PROTOCOLE_RAPPORT = 4;
 const DELAI_REJOIN_MS = 1000;
 
 export function createCollabProvider(socket, caseId, doc, canal, { onState } = {}) {

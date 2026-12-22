@@ -7,7 +7,7 @@ import { ContexteCommentaires } from '../revue/contexteCommentaires';
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const CTRL = MAC ? 'Meta' : 'Control';
 
-export default function BulleSelection({ editor, rect, onValider, onLien, onSource, onFermer }) {
+export default function BulleSelection({ editor, rect, onValider, onLien, onSource, onFermer, onRestrict = null, restrictReason = '' }) {
   const { t } = useTranslation();
   const k = (cle) => t(`casedetail.redaction.editeur.${cle}`);
   const ref = useRef(null);
@@ -114,6 +114,20 @@ export default function BulleSelection({ editor, rect, onValider, onLien, onSour
           onClick={(e) => onSource(e.currentTarget)}
         >
           <Paperclip size={16} aria-hidden="true" />
+        </button>
+      )}
+      {onRestrict && (
+        <button
+          type="button"
+          className="fl-redac-outil fl-redac-outil-mot"
+          aria-label={t('casedetail.redaction.restriction.restrict_passage')}
+          aria-haspopup="dialog"
+          aria-disabled={restrictReason ? 'true' : 'false'}
+          title={restrictReason}
+          tabIndex={tab()}
+          onClick={(e) => onRestrict(e.currentTarget)}
+        >
+          {t('casedetail.redaction.restriction.restrict_short')}
         </button>
       )}
       {commentaires && from !== to && (

@@ -44,6 +44,9 @@ import { ExtensionRelecture } from '../relecture/extensionRelecture';
 import '../relecture/relecture.css';
 import { ExtensionSuggestion } from './extensionSuggestion';
 import useRevue from './useRevue';
+import { restrictionLabel } from '../collab/restriction.js';
+import { refreshPassages } from '../collab/restrictedPassage.js';
+import './restriction.css';
 import './suggestion.css';
 
 const DELAI_SURVOL_MS = 150;
@@ -117,7 +120,7 @@ function portesEntree(e) {
 }
 
 export default function SectionEditeur({
-  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onBloc, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false, confianceModele = null,
+  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onBloc, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false, confianceModele = null, onRestrict, audiences = null, onSectionAudiences,
 }) {
   const { t } = useTranslation();
   const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
@@ -161,7 +164,7 @@ export default function SectionEditeur({
   const commandes = COMMANDES.filter((c) => !c.bloc || blocsPermis).map((c) => ({ ...c, libelle: k(c.cle) }));
   rappels.current = {
     onFocusSection, onLien, onCarnet, onNote, onBloc, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
-    itemsMention, suite: recherche.suite, caseId, onMessage, confiance, suggestionActive: revue.estRelecteur, utilisateurRevue: revue.utilisateurId, etiquetteException: km('ind_etiquette_exception'),
+    itemsMention, suite: recherche.suite, caseId, onMessage, onRestrict, confiance, suggestionActive: revue.estRelecteur, utilisateurRevue: revue.utilisateurId, etiquetteException: km('ind_etiquette_exception'),
     etiquettesLiens: { rev: t('liens.statut_a_reverifier'), inconnue: t('liens.statut_inconnu'), sources: (n) => t('liens.appel_sources', { count: n }) },
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
   };
@@ -174,6 +177,17 @@ export default function SectionEditeur({
       libelleNote: k('note_libelle'), decalageNotes: () => decalages.current.notes,
       surNote: (info) => { if (rappels.current.onNote) rappels.current.onNote(info); },
       titresNumerotes: () => decalages.current.titres,
+      restrictedPassage: {
+        context: () => ({ reviewer: rappels.current.suggestionActive === true, userId: rappels.current.utilisateurRevue }),
+        notify: (code) => { if (rappels.current.onMessage) rappels.current.onMessage({ texte: t(`casedetail.redaction.restriction.notice.${code}`) }); },
+        openDialog: (info) => { if (rappels.current.onRestrict) rappels.current.onRestrict(info); },
+        texts: (attrs, reason) => ({
+          label: t('casedetail.redaction.restriction.passage_label', { list: restrictionLabel(t, attrs) }),
+          edit: t('casedetail.redaction.restriction.edit'),
+          lift: t('casedetail.redaction.restriction.lift'),
+          reason: reason ? t(`casedetail.redaction.restriction.notice.${reason}`) : '',
+        }),
+      },
     }).map((e) => (e.name === 'collaborationCaret' ? e.configure({ selectionRender: creerSelection }) : e));
     liste.push(ExtensionRelecture);
     liste.push(ExtensionSuggestion.configure({
@@ -193,7 +207,7 @@ export default function SectionEditeur({
       obtenir: (requete) => filtrerCommandes(rappels.current.commandes, requete),
       onEtat: (etatSlash) => setSlash((precedent) => (memeSlash(precedent, etatSlash) ? precedent : etatSlash)),
       executer: (commande, plage, instance) => {
-        commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien, onBloc: rappels.current.onBloc, onNote: () => rappels.current.onNote && rappels.current.onNote({ editor: instance, ancre: ancreCurseur(instance), texte: null }) });
+        commande.agir(instance, plage, { onCarnet: rappels.current.onCarnet, onLien: rappels.current.onLien, onBloc: rappels.current.onBloc, onRestrict: () => rappels.current.onRestrict && rappels.current.onRestrict({ editor: instance, anchor: ancreCurseur(instance) }), onNote: () => rappels.current.onNote && rappels.current.onNote({ editor: instance, ancre: ancreCurseur(instance), texte: null }) });
       },
     }));
     if (caseId) {
@@ -324,6 +338,10 @@ export default function SectionEditeur({
     editor.setEditable(Boolean(editable));
     editor.view.dom.setAttribute('aria-readonly', editable ? 'false' : 'true');
   }, [editor, editable]);
+
+  useEffect(() => {
+    refreshPassages(editor);
+  }, [editor, editable, revue.estRelecteur]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -523,7 +541,7 @@ export default function SectionEditeur({
 
   const choixSlash = (commande) => {
     if (!slash) return;
-    commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien, onBloc, onNote: () => onNote && onNote({ editor, ancre: ancreCurseur(editor), texte: null }) });
+    commande.agir(editor, { from: slash.from, to: slash.to }, { onCarnet, onLien, onBloc, onRestrict: () => onRestrict && onRestrict({ editor, anchor: ancreCurseur(editor) }), onNote: () => onNote && onNote({ editor, ancre: ancreCurseur(editor), texte: null }) });
   };
 
   const fermerFiche = useCallback(() => { setFiche(null); }, []);
@@ -666,6 +684,20 @@ export default function SectionEditeur({
             {libelle}
           </button>
         </h3>
+        {onSectionAudiences && (
+          <button
+            type="button"
+            className="fl-redac-action fl-restriction-section"
+            data-section-audiences={cle}
+            aria-haspopup="dialog"
+            aria-label={t('casedetail.redaction.restriction.section_button', { section: libelle, list: restrictionLabel(t, { audiences }) })}
+            aria-disabled={!editable || revue.estRelecteur ? 'true' : 'false'}
+            title={revue.estRelecteur ? t('casedetail.redaction.restriction.notice.reviewer') : !editable ? t('casedetail.redaction.restriction.notice.unavailable') : undefined}
+            onClick={(e) => onSectionAudiences({ key: cle, title: libelle, anchor: e.currentTarget, editable })}
+          >
+            {restrictionLabel(t, { audiences })}
+          </button>
+        )}
         <span className="fl-redac-section-etat" data-etat-section={cle}>
           <span>{mots}</span>
           {etat.ia > 0 && <span className="fl-redac-etat-ia">{k('ia_a_verifier', { n: etat.ia })}</span>}
@@ -684,7 +716,7 @@ export default function SectionEditeur({
         )}
         {bulle && editable && editor && (
           <div ref={zoneBulle} onBlur={sortieFocusBulle}>
-            <BulleSelection editor={editor} rect={bulle.rect} onValider={validerSelection} onLien={onLien} onSource={caseId ? ouvrirSelecteur : undefined} onFermer={fermerBulle} />
+            <BulleSelection editor={editor} rect={bulle.rect} onValider={validerSelection} onLien={onLien} onSource={caseId ? ouvrirSelecteur : undefined} onFermer={fermerBulle} onRestrict={onRestrict ? (anchor) => onRestrict({ editor, anchor }) : null} restrictReason={revue.estRelecteur ? t('casedetail.redaction.restriction.notice.reviewer') : ''} />
           </div>
         )}
         {tableEl && editable && editor && (

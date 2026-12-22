@@ -1,7 +1,8 @@
 import { planDuModele, titresDuPlan } from './style/planModele';
 import { SECTIONS_EDITEUR } from './editor/sections';
+import { isTargeted, serverFilename } from './exportTarget';
 
-const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale'];
+const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale', 'audience_not_approved', 'invalid_target', 'tlp_below_report', 'target_requires_draft', 'invalid_annex_confirmation', 'annex_items_unconfirmed'];
 
 const listeDeCles = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
@@ -18,6 +19,7 @@ export async function lancerGeneration(api, caseId, opts, messageDefaut) {
       sections: [],
       obligatoiresVides: listeDeCles(data.sections_obligatoires_vides),
       diffusion: typeof data.version?.diffusion === 'string' ? data.version.diffusion : null,
+      ...(typeof data.filename === 'string' ? { filename: data.filename } : {}),
     };
   } catch (e) {
     const corps = e?.response?.data;
@@ -35,6 +37,7 @@ export async function lancerGeneration(api, caseId, opts, messageDefaut) {
       obligatoiresVides: [],
       diffusion: null,
       ...(corps?.code === 'verification_non_confirmee' && corps.details && typeof corps.details === 'object' ? { verification: corps.details } : {}),
+      ...(corps?.code === 'annex_items_unconfirmed' ? { removal: corps.details } : {}),
     };
   }
 }
@@ -57,10 +60,11 @@ export function messageDiffusion(t, code, sections, libelle) {
   return t(cle, { sections: (sections || []).map(libelle).join(', ') });
 }
 
-export function optionsDiffusion(opts, { diffusion, confirmation } = {}) {
+export function optionsDiffusion(opts, { diffusion, confirmation, annexConfirmation } = {}) {
   const choix = diffusion === 'finale' ? 'finale' : 'brouillon';
   const sortie = { ...opts, diffusion: choix };
   if (choix === 'finale' && confirmation) sortie.confirmation_verification = confirmation;
+  if (annexConfirmation) sortie.annex_items_confirmation = annexConfirmation;
   return sortie;
 }
 
@@ -115,17 +119,17 @@ export function resumeDepuisDetails(details, iaNonValidee = []) {
   };
 }
 
-export async function preparerFinale(api, caseId) {
+export async function preparerFinale(api, caseId, target = null) {
   const echec = { fenetre: false, erreur: true, delai: false, resume: null };
   if (!api || typeof api.verificationFinale !== 'function') return echec;
   try {
-    const { data } = await api.verificationFinale(caseId);
+    const { data } = await (isTargeted(target) ? api.verificationFinale(caseId, target) : api.verificationFinale(caseId));
     const resume = resumeVerification(data);
     const points = nombrePoints(resume);
     if (points > 0 && (!resume.empreinte || !resume.condense)) return echec;
-    return { fenetre: points > 0, erreur: false, delai: false, resume };
+    return { fenetre: points > 0, erreur: false, delai: false, resume, ...(data?.export ? { export: data.export } : {}) };
   } catch (e) {
-    return { ...echec, delai: e?.response?.status === 503 };
+    return { ...echec, delai: e?.response?.status === 503, ...(e?.response?.data?.code === 'tlp_below_report' ? { code: 'tlp_below_report' } : {}) };
   }
 }
 
@@ -148,8 +152,9 @@ export function cleAvertissementIa(statut) {
 export async function telechargerRapport(api, reportId, messageDefaut) {
   if (!reportId) return { blob: null, erreur: '' };
   try {
-    const { data } = await api.download(reportId);
-    return { blob: data, erreur: '' };
+    const { data, headers } = await api.download(reportId);
+    const filename = serverFilename(headers);
+    return { blob: data, erreur: '', ...(filename ? { filename } : {}) };
   } catch (e) {
     return { blob: null, erreur: e?.response?.data?.error || messageDefaut };
   }

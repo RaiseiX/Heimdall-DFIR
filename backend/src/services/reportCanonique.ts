@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { createHash } from 'crypto';
 import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
+import { TLP_META_KEY, audienceMetaKey } from './reportAudienceModel';
 
 const { canonicalize } = require('./auditChain');
 
@@ -50,9 +51,16 @@ export function reglagesMiseEnPage(ydoc: Uint8Array): Record<string, boolean> {
   }
 }
 
+function sectionAudiences(meta: Y.Map<unknown>): Record<string, unknown> | null {
+  const entries: Record<string, unknown> = {};
+  for (const cle of CLES_SECTIONS) if (meta.has(audienceMetaKey(cle))) entries[cle] = meta.get(audienceMetaKey(cle));
+  return Object.keys(entries).length > 0 ? entries : null;
+}
+
 export function contenuCanonique(doc: Y.Doc): string {
   const meta = doc.getMap('meta');
   const miseEnPage = miseEnPageActive(meta);
+  const audiences = sectionAudiences(meta);
   const charge = {
     v: 1,
     format: meta.get('format') ?? null,
@@ -60,6 +68,8 @@ export function contenuCanonique(doc: Y.Doc): string {
       ia_utilisee: meta.get('ia_utilisee') ?? null,
       ia_modele: meta.get('ia_modele') ?? null,
       ...(miseEnPage ? { mise_en_page: miseEnPage } : {}),
+      ...(meta.has(TLP_META_KEY) ? { tlp: meta.get(TLP_META_KEY) } : {}),
+      ...(audiences ? { audiences } : {}),
     },
     sections: CLES_SECTIONS.map((cle) => [cle, noeudsDe(doc.getXmlFragment(FRAGMENT(cle)).toArray())]),
   };

@@ -7,6 +7,7 @@ export async function remplirParIa(api, caseId) {
     conflits: Array.isArray(data?.conflits) ? data.conflits : [],
     jeton: typeof data?.jeton === 'string' ? data.jeton : null,
     modele: typeof data?.modele === 'string' ? data.modele : null,
+    protectedSections: Array.isArray(data?.protectedSections) ? data.protectedSections : [],
   };
 }
 
@@ -15,6 +16,7 @@ export async function appliquerConflitsIa(api, caseId, jeton, sections) {
   return {
     remplies: Array.isArray(data?.remplies) ? data.remplies : [],
     ignorees: Array.isArray(data?.ignorees) ? data.ignorees : [],
+    protectedSections: Array.isArray(data?.protectedSections) ? data.protectedSections : [],
   };
 }
 

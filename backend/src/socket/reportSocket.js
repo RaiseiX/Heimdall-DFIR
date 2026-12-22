@@ -24,7 +24,7 @@ const { appendAuditRow } = require('../services/auditChain');
 const { surRevueModifiee, contexteRevue } = require('../services/reportRevue');
 const { surCommentairesModifies } = require('../services/reportCommentaires');
 
-const PROTOCOLE_RAPPORT = 3;
+const PROTOCOLE_RAPPORT = 4;
 const CLIENTS_MAX_PAR_UPDATE = 8;
 const TAILLE_MAX_UPDATE = 1_000_000;
 const TAILLE_MAX_AWARENESS = 8_000;

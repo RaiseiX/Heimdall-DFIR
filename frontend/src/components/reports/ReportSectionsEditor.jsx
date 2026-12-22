@@ -16,6 +16,9 @@ import SelecteurCarnet from './editor/SelecteurCarnet';
 import DialogueBloc from './editor/DialogueBloc';
 import DialogueMatrice from './editor/DialogueMatrice';
 import DialogueReleve from './editor/DialogueReleve';
+import RestrictionDialog from './editor/RestrictionDialog';
+import useRestrictionMeta from './editor/useRestrictionMeta';
+import { liftRestriction, restrictSelection, restrictionState } from './collab/restrictedPassage';
 import useRevue from './editor/useRevue';
 import { resumeBloc, TYPES_INSERABLES } from './collab/blocSource';
 import { TYPES_ANALYSE } from './collab/blocAnalyse';
@@ -58,6 +61,8 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const [decalages, setDecalages] = useState({});
   const [note, setNote] = useState(null);
   const miseEnPage = useMiseEnPage(doc);
+  const restrictionMeta = useRestrictionMeta(doc, SECTIONS_EDITEUR);
+  const [restriction, setRestriction] = useState(null);
   const minuteurMessage = useRef(null);
   const aFocalise = useRef(false);
 
@@ -252,6 +257,49 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     ouverte.editor.chain().focus().retirerNote().run();
   }, [note]);
 
+  const notice = useCallback((code) => annoncer({ texte: t(`casedetail.redaction.restriction.notice.${code}`) }), [annoncer, t]);
+
+  const openPassageRestriction = useCallback(({ editor: target, anchor }) => {
+    const ed = target || editeurRef.current;
+    if (!ed || ed.isDestroyed) return;
+    if (blocsMasques) { notice('reviewer'); return; }
+    if (!ed.isEditable) { notice('unavailable'); return; }
+    const state = restrictionState(ed.state);
+    setRestriction({ editor: ed, anchor: anchor || null, existing: state.existing, initial: state.attrs, noneSelected: state.empty });
+  }, [blocsMasques, notice]);
+
+  const openSectionAudiences = useCallback(({ key, title, anchor, editable }) => {
+    if (blocsMasques) { notice('reviewer'); return; }
+    if (!editable) { notice('unavailable'); return; }
+    setRestriction({ section: key, title, anchor });
+  }, [blocsMasques, notice]);
+
+  const closeRestriction = useCallback((restoreFocus) => {
+    setRestriction((open) => {
+      if (restoreFocus && open) {
+        if (open.editor && !open.editor.isDestroyed) open.editor.view.focus();
+        else if (open.anchor && open.anchor.focus) open.anchor.focus();
+      }
+      return null;
+    });
+  }, []);
+
+  const applyRestriction = (value) => {
+    if (restriction.section) {
+      restrictionMeta.setSectionAudiences(restriction.section, value.audiences);
+    } else {
+      const result = restrictSelection(restriction.editor, value);
+      notice(result.ok ? 'restricted' : result.reason);
+    }
+    closeRestriction(true);
+  };
+
+  const liftFromDialog = () => {
+    const result = liftRestriction(restriction.editor);
+    notice(result.ok ? 'lifted' : result.reason);
+    closeRestriction(true);
+  };
+
   const insererEntree = useCallback(({ texte, source }) => {
     const ed = editeurRef.current;
     setCarnet(null);
@@ -336,6 +384,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       setLien(null);
       setNote(null);
       setBloc(null);
+      setRestriction(null);
     }
   }, [actif]);
 
@@ -366,6 +415,9 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       onNote={ouvrirNote}
       onBloc={caseId ? ouvrirBloc : undefined}
       onDepot={deposer}
+      onRestrict={openPassageRestriction}
+      audiences={restrictionMeta.sections[cle] || null}
+      onSectionAudiences={openSectionAudiences}
       decalageFigures={(decalages[cle] || {}).figures || 0}
       decalageTableaux={(decalages[cle] || {}).tableaux || 0}
       decalageNotes={(decalages[cle] || {}).notes || 0}
@@ -378,7 +430,22 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     <div className="fl-redac-editeur" ref={racineRef} data-style-modele={variables ? '' : undefined}>
       <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
       <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} caseId={caseId} onChange={styleModele.recharger} peutChoisir={peutChoisirModele} />
-      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onBloc={caseId ? ouvrirBloc : undefined} blocsMasques={blocsMasques} onEchap={rendreFocus} barreRef={barreRef} />
+      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onBloc={caseId ? ouvrirBloc : undefined} blocsMasques={blocsMasques} onEchap={rendreFocus} barreRef={barreRef} onRestrict={openPassageRestriction} reportTlp={restrictionMeta.tlp} onReportTlp={restrictionMeta.setReportTlp} />
+      {restriction && createPortal(
+        <RestrictionDialog
+          anchor={restriction.anchor}
+          title={restriction.section ? t('casedetail.redaction.restriction.section_title', { section: restriction.title }) : t('casedetail.redaction.restriction.restrict_passage')}
+          withTlp={!restriction.section}
+          initial={restriction.section ? { audiences: restrictionMeta.sections[restriction.section] || null } : restriction.initial}
+          noneSelected={restriction.noneSelected}
+          existing={restriction.section ? Boolean(restrictionMeta.sections[restriction.section]) : restriction.existing}
+          reportTlp={restrictionMeta.tlp}
+          onApply={applyRestriction}
+          onLift={restriction.editor ? liftFromDialog : null}
+          onCancel={closeRestriction}
+        />,
+        document.body,
+      )}
       {lien && createPortal(
         <DialogueLien
           valeur={lien.valeur}

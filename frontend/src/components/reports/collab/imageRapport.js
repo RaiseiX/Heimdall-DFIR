@@ -1,5 +1,6 @@
 import { Node } from '@tiptap/core';
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
+import { blockInsertionPoint } from './restrictedPassage.js';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { legendeNettoyee } from './tableauxRapport.js';
 
@@ -32,7 +33,8 @@ export function attributsImage(brut) {
 
 export function compterFigures(fragment) {
   if (!fragment || typeof fragment.toArray !== 'function') return 0;
-  return fragment.toArray().filter((enfant) => (
+  const enfants = fragment.toArray().flatMap((enfant) => (enfant.nodeName === 'restrictedPassage' ? enfant.toArray() : [enfant]));
+  return enfants.filter((enfant) => (
     enfant.nodeName === 'image' && typeof enfant.getAttribute === 'function' && legendeNettoyee(enfant.getAttribute('legende'))
   )).length;
 }
@@ -122,10 +124,10 @@ export const ImageRapport = Node.create({
         const attrs = attributsImage(brut);
         if (!attrs.sha256) return false;
         const { $to } = state.selection;
-        const pos = $to.depth >= 1 ? $to.after(1) : $to.pos;
+        const { pos, end } = blockInsertionPoint($to);
         const image = state.schema.nodes.image.create(attrs);
         const paragraphe = state.schema.nodes.paragraph;
-        const enFin = pos >= state.doc.content.size;
+        const enFin = pos >= end;
         const noeuds = enFin && paragraphe ? [image, paragraphe.createAndFill()] : [image];
         if (dispatch) {
           tr.insert(pos, noeuds);
@@ -163,16 +165,17 @@ export const ImageRapport = Node.create({
           decorations: (state) => {
             const decorations = [];
             let numero = decalage();
-            state.doc.forEach((noeud, pos) => {
-              if (noeud.type.name !== 'image') return;
+            state.doc.descendants((noeud, pos) => {
+              if (noeud.type.name !== 'image') return noeud.type.name === 'restrictedPassage';
               const legende = legendeNettoyee(noeud.attrs.legende);
-              if (!legende) return;
+              if (!legende) return false;
               numero += 1;
               decorations.push(Decoration.node(pos, pos + noeud.nodeSize, {
                 'data-figure': String(numero),
                 'data-libelle': libelle,
                 'data-legende': legende,
               }));
+              return false;
             });
             return decorations.length ? DecorationSet.create(state.doc, decorations) : null;
           },

@@ -11,6 +11,7 @@ import useMiseEnPage from './useMiseEnPage';
 import { noteDeSelection } from '../collab/noteBasPage';
 import { TYPES_INSERABLES } from '../collab/blocSource';
 import { SLASH_ANALYSE, TYPES_ANALYSE } from '../collab/blocAnalyse';
+import { TLP_LEVELS, TLP_LABELS } from '../collab/restriction.js';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform || '');
 const DELAI_TIP_MS = 400;
@@ -31,7 +32,7 @@ const STYLES = [
   { id: 'titre3', niveau: 3, cle: 'style_3' },
 ];
 
-export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onBloc, blocsMasques = false, onEchap, barreRef }) {
+export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onBloc, blocsMasques = false, onEchap, barreRef, onRestrict, reportTlp = null, onReportTlp }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
   const maj = usePlus();
@@ -108,6 +109,19 @@ export default function BarreOutils({ editor, doc = null, desactive, onLien, onC
     },
   });
 
+  const tlpItem = (level, label) => ({
+    id: `tlp-${level || 'none'}`,
+    libelle: label,
+    radio: true,
+    coche: reportTlp === level,
+    desactive: blocsMasques,
+    onSelect: () => {
+      setMenu(null);
+      onReportTlp(level);
+      if (editor && !editor.isDestroyed) editor.view.focus();
+    },
+  });
+
   const MENUS = {
     mise_en_page: () => ({
       nom: k('mise_en_page'),
@@ -115,6 +129,12 @@ export default function BarreOutils({ editor, doc = null, desactive, onLien, onC
         caseMiseEnPage('table_matieres', k('mise_en_page_table_matieres')),
         caseMiseEnPage('liste_figures', k('mise_en_page_liste_figures')),
         caseMiseEnPage('titres_numerotes', k('mise_en_page_titres_numerotes')),
+        ...(onReportTlp ? [
+          { sep: true },
+          { groupe: t(`casedetail.redaction.restriction.${blocsMasques ? 'report_tlp_locked' : 'report_tlp'}`) },
+          tlpItem(null, t('casedetail.redaction.restriction.tlp_none')),
+          ...TLP_LEVELS.map((level) => tlpItem(level, TLP_LABELS[level])),
+        ] : []),
       ],
     }),
     nature: () => {
@@ -368,6 +388,19 @@ export default function BarreOutils({ editor, doc = null, desactive, onLien, onC
         >
           {k('note')}
         </button>
+        {onRestrict && (
+          <button
+            type="button"
+            className="fl-redac-outil fl-redac-outil-mot"
+            aria-label={t('casedetail.redaction.restriction.restrict_passage')}
+            aria-haspopup="dialog"
+            aria-disabled={blocsMasques ? 'true' : 'false'}
+            onClick={(e) => { if (!inactif) onRestrict({ editor, anchor: e.currentTarget }); }}
+            {...attrs('restrict', t(`casedetail.redaction.restriction.${blocsMasques ? 'notice.reviewer' : 'restrict_passage'}`))}
+          >
+            {t('casedetail.redaction.restriction.restrict_short')}
+          </button>
+        )}
         <input
           ref={choixImage}
           type="file"

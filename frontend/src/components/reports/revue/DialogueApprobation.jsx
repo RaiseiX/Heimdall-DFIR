@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
 import { libelleSection } from '../editor/sections';
 import useDialogue from './useDialogue';
+import ApprovalTemplates from './ApprovalTemplates';
+import { audienceLabel } from '../exportTarget';
 import { corpsTransition, transitionner } from './transitionRevue';
 import './revue.css';
 
@@ -16,6 +18,7 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
   const [ouverts, setOuverts] = useState({ statut: 'chargement', n: 0 });
   const [confirme, setConfirme] = useState(false);
   const [occupe, setOccupe] = useState(false);
+  const [modelsShown, setModelsShown] = useState(false);
   const [erreur, setErreur] = useState(null);
   const enAttente = revue && Number.isFinite(revue.suggestions_en_attente) ? revue.suggestions_en_attente : 0;
 
@@ -35,7 +38,7 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
   }, [caseId]);
 
   const exigeCase = (ouverts.statut === 'ok' && ouverts.n > 0) || (erreur && erreur.code === 'commentaires_a_confirmer');
-  const bloque = enAttente > 0 || occupe || ouverts.statut === 'chargement' || (exigeCase && !confirme);
+  const bloque = enAttente > 0 || occupe || !modelsShown || ouverts.statut === 'chargement' || (exigeCase && !confirme);
 
   const approuver = async () => {
     if (bloque) return;
@@ -50,8 +53,12 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
     setErreur(r);
   };
 
+  const titles = (sections) => sections.map((s) => libelleSection(kr, s)).join(', ');
+  const perAudience = erreur?.code === 'sections_obligatoires_vides' ? erreur.audiences || [] : [];
   let messageErreur = '';
-  if (erreur) {
+  if (perAudience.length) {
+    messageErreur = t('casedetail.report_export.empty_by_audience');
+  } else if (erreur) {
     messageErreur = erreur.code === 'sections_obligatoires_vides' && erreur.sections.length > 0
       ? k('sections_vides', { sections: erreur.sections.map((s) => libelleSection(kr, s)).join(', ') })
       : ke(`err_${erreur.code}`);
@@ -73,6 +80,7 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
         <h2 className="fl-modal-header fl-revue-dialogue-titre" id={`${identifiant}-titre`}>{k('titre')}</h2>
         <div className="fl-modal-body">
           <p className="fl-revue-sous-titre">{k('aide')}</p>
+          <ApprovalTemplates caseId={caseId} onReady={setModelsShown} />
           <ul className="fl-revue-compteurs">
             <li className="fl-revue-compteur">
               <span>{k('suggestions')}</span>
@@ -98,7 +106,14 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
               <span>{phraseCase}</span>
             </label>
           )}
-          {messageErreur && <p className="fl-revue-erreur" role="alert">{messageErreur}</p>}
+          {messageErreur && (
+            <div className="fl-revue-erreur" role="alert">
+              <p className="fl-revue-erreur">{messageErreur}</p>
+              {perAudience.map((a) => (
+                <p key={a.audience} className="fl-revue-erreur">{t('casedetail.report_export.empty_for', { audience: audienceLabel(t, a.audience), sections: titles(a.sections) })}</p>
+              ))}
+            </div>
+          )}
           <p className="fl-revue-note">{k('note')}</p>
         </div>
         <div className="fl-modal-footer fl-revue-dialogue-actions">

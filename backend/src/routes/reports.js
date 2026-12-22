@@ -16,7 +16,11 @@ const { confianceEffective } = require('../services/reportConfiance');
 const { preparerExportNeutralise } = require('../services/reportExportNeutralisation');
 const { resoudreImagesPourPdf, contientImages } = require('../services/reportImages');
 const { resoudreAnalysesPourPdf } = require('../services/reportAnalyses');
-const { latestIntegrityChecks, integrityLabel } = require('../services/reportIntegrity');
+const { loadAnnexData } = require('../services/reportExportData');
+const {
+  ALL_DATA_SECTIONS, parseExportTarget, filterForExport, distributionFor, removalReport, exportFilename, needsRemovalConfirmation, TlpBelowReportError,
+} = require('../services/reportExportTarget');
+const { resolveAudienceTemplate, getApprovedRevision } = require('../services/reportAudienceTemplates');
 const notebookDocs = require('../services/notebookDocs');
 const reportDocs = require('../services/reportDocRegistry');
 const { narratifRedige, texteVersBlocs } = require('../services/reportRichText');
@@ -27,7 +31,7 @@ const { reglagesMiseEnPage } = require('../services/reportCanonique');
 const { creerVersion, hashDepuisYdoc, verrouillerVersions } = require('../services/reportHistoryStore');
 const { HASH_ALGO } = require('../services/reportCanonique');
 const { reserverVersionLourde, reserverRenduImages, repondreLimite } = require('../services/reportRateLimite');
-const { resumerBorne, reste, compteurs, lireConfirmation } = require('../services/reportVerificationFinale');
+const { resumerBorne, reste, compteurs, lireConfirmation, targetDigest } = require('../services/reportVerificationFinale');
 require('../services/reportCommentaires');
 const { verifierCoherenceApprobation } = require('../services/reportRevue');
 const { reconcilierParDossier } = require('../services/reportExportOrphelins');
@@ -61,9 +65,6 @@ function blocsDepuisNotes(notes) {
 }
 
 const lireCarnet = (caseId) => notebookDocs.lire(pool, caseId).then((r) => r.content || '').catch(() => '');
-const {
-  HAYABUSA_REPORT_FILTER_SQL, HAYABUSA_REPORT_ORDER_SQL, hayabusaReportRow,
-} = require('../services/hayabusaSeverity');
 
 const logger = require('../config/logger').default;
 const { resolveForCase } = require('../services/aiProviders/resolver');
@@ -261,11 +262,12 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
   let obligatoiresVides = [];
   let verification = null;
   let coherenceDeclaree = null;
+  const view = filterForExport(gele.ydoc, options.target);
   if (diffusion) {
     const etat = brouillonDepuisEtat(gele.ydoc);
     verifierDiffusion(diffusion, etat.iaNonValidee);
     if (renduModele.estPersonnalise(options.contenu)) {
-      obligatoiresVides = renduModele.sectionsVides(etat, options.contenu);
+      obligatoiresVides = renduModele.sectionsVides(etat, options.contenu).filter((s) => !view.excludedSections.includes(s));
       if (diffusion === 'finale' && obligatoiresVides.length) {
         throw new templatesStore.ErreurModeleStore(409, 'sections_obligatoires_vides', 'Des sections obligatoires sont vides', { sections: obligatoiresVides });
       }
@@ -294,7 +296,7 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
     await verrouillerVersions(client, caseId);
     if (diffusion === 'finale') {
       const lue = await client.query(
-        'SELECT statut, empreinte_approuvee, template_revision_approuvee FROM report_revues WHERE case_id = $1 FOR UPDATE',
+        'SELECT statut, empreinte_approuvee, template_revision_approuvee, version_approuvee_id FROM report_revues WHERE case_id = $1 FOR UPDATE',
         [caseId],
       );
       const revue = lue.rows[0] ?? { statut: 'brouillon', empreinte_approuvee: null, template_revision_approuvee: null };
@@ -302,7 +304,16 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
       let raison = null;
       if (!approuvee) raison = 'non_approuve';
       else if (revue.empreinte_approuvee !== empreinte) raison = 'contenu_modifie';
-      else if ((revue.template_revision_approuvee ?? null) !== (templateRevisionId ?? null)) raison = 'modele_different';
+      else {
+        const { audience } = view.target;
+        const expected = audience === null
+          ? revue.template_revision_approuvee ?? null
+          : await getApprovedRevision(client, caseId, revue.version_approuvee_id, audience);
+        if (audience !== null && expected === null) {
+          throw new templatesStore.ErreurModeleStore(409, 'audience_not_approved', "Ce public n'a pas été approuvé");
+        }
+        if (expected !== (templateRevisionId ?? null)) raison = 'modele_different';
+      }
       if (raison) {
         revenirEnBrouillon = approuvee;
         throw new templatesStore.ErreurModeleStore(409, 'revue_non_approuvee', "L'export final exige un rapport approuvé", { statut: revue.statut, raison });
@@ -322,15 +333,21 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
       const compte = compteurs(resume);
       const aSignaler = reste(resume);
       const confirmation = options.confirmation;
-      if (aSignaler && (confirmation?.empreinte !== resume.empreinte || confirmation?.condense !== resume.condenseCompteurs)) {
+      const condense = view.targeted ? targetDigest(resume, view.target, templateRevisionId) : resume.condenseCompteurs;
+      if (aSignaler && (confirmation?.empreinte !== resume.empreinte || confirmation?.condense !== condense)) {
         throw new templatesStore.ErreurModeleStore(409, 'verification_non_confirmee', 'La vérification finale doit être confirmée', {
-          ...compte, empreinte: resume.empreinte, condenseCompteurs: resume.condenseCompteurs,
+          ...compte, empreinte: resume.empreinte, condenseCompteurs: condense,
         });
       }
-      verification = { ...compte, ...(aSignaler ? { confirmee: true } : {}) };
+      verification = {
+        ...compte,
+        ...(view.targeted ? { audience: view.target.audience ?? 'full', tlp: view.target.tlp, template_revision_id: templateRevisionId } : {}),
+        ...(aSignaler ? { confirmee: true } : {}),
+      };
       coherenceDeclaree = aSignaler ? (confirmation?.coherence ?? []) : null;
     }
-    const brutExport = brouillonDepuisEtat(gele.ydoc);
+    if (options.checkView) options.checkView(view);
+    const brutExport = brouillonDepuisEtat(view.ydoc);
     const blocsExport = {};
     for (const cle of [...SECTIONS_NARRATIF, 'analyst_note']) blocsExport[cle] = brutExport.blocs[cle] || [];
     const piecesCitees = await preuvesCitees(client, caseId, blocsExport);
@@ -346,14 +363,14 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
       && existante.diffusion !== null && existante.diffusion === diffusion) {
       await tracerConfirmationVerification(client, existante);
       await client.query('COMMIT');
-      return { version: existante, ydoc: gele.ydoc, reutilisee: true, modificationsExclues, obligatoiresVides, verification };
+      return { version: existante, view, reutilisee: true, modificationsExclues, obligatoiresVides, verification };
     }
     const version = await creerVersion(client, caseId, {
       nature: 'export', createdBy: userId, logSeq: gele.logSeq, ydoc: gele.ydoc, ip, sansQuota: true, modificationsExclues, templateRevisionId, diffusion,
     });
     await tracerConfirmationVerification(client, version);
     await client.query('COMMIT');
-    return { version, ydoc: gele.ydoc, reutilisee: false, modificationsExclues, obligatoiresVides, verification };
+    return { version, view, reutilisee: false, modificationsExclues, obligatoiresVides, verification };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     client.release();
@@ -380,6 +397,17 @@ async function exporterEnTransaction(fn) {
   }
 }
 
+async function modeleDuPublic(caseId, audience) {
+  const r = await resolveAudienceTemplate(pool, caseId, audience);
+  return { revisionId: r.revision_id, templateId: r.template_id, config: await configDuModele(r.template_id, r.contenu), contenu: r.contenu };
+}
+
+// Reports with a marking are named after it, so that two audiences cannot be confused. No removal count in the name.
+function nomTelechargement(report, caseNumber, version) {
+  const marked = Boolean(report.tlp) || (Boolean(report.audience) && report.audience !== 'full');
+  return marked ? exportFilename(caseNumber, report.audience, report.tlp, version) : `${report.title}.pdf`;
+}
+
 router.post('/:caseId/generate', authenticate, async (req, res) => {
   let filePath = null;
   let flux = null;
@@ -390,6 +418,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
   let neutralisationAudit = null;
   let reservation = null;
   let reservationImages = null;
+  let requested = null;
+  let removal = null;
   const libererImages = () => {
     if (reservationImages) {
       reservationImages.liberer();
@@ -428,13 +458,15 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
   const tracerRefusExport = async (err, caseId, diffusion) => {
     if (!(err instanceof templatesStore.ErreurModeleStore)) return;
     if (err.code !== 'passages_ia_non_valides' && err.code !== 'sections_obligatoires_vides' && err.code !== 'verification_non_confirmee'
-      && err.code !== 'revue_non_approuvee' && err.code !== 'suggestions_en_attente') return;
+      && err.code !== 'revue_non_approuvee' && err.code !== 'suggestions_en_attente'
+      && err.code !== 'audience_not_approved' && err.code !== 'annex_items_unconfirmed') return;
     try {
       await auditCritical(pool, req.user.id, 'report_export_refused', 'case', caseId, {
         case_id: caseId,
         diffusion,
         code: err.code,
         sections: (err.details && err.details.sections) || [],
+        ...(requested && requested.targeted ? { audience: requested.audience ?? 'full', tlp: requested.tlp } : {}),
         ...(err.code === 'verification_non_confirmee' ? { verification: err.details } : {}),
       }, req.ip);
     } catch (auditErr) {
@@ -483,6 +515,15 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (confirmationVerification === undefined) {
       return res.status(400).json({ error: 'Confirmation de vérification invalide', code: 'confirmation_invalide' });
     }
+    requested = parseExportTarget(req.body?.audience, req.body?.tlp);
+    if (!requested) return res.status(400).json({ error: 'Public ou niveau TLP invalide', code: 'invalid_target' });
+    if (requested.targeted && req.body?.use_draft !== true) {
+      return res.status(400).json({ error: 'Le choix du public ou du TLP exige le brouillon', code: 'target_requires_draft' });
+    }
+    const annexConfirmation = req.body?.annex_items_confirmation ?? null;
+    if (annexConfirmation !== null && !(typeof annexConfirmation === 'string' && /^[0-9a-f]{64}$/.test(annexConfirmation))) {
+      return res.status(400).json({ error: 'Confirmation des annexes invalide', code: 'invalid_annex_confirmation' });
+    }
     const diffusion = req.body?.use_draft === true && !apercu ? (diffusionDemandee || 'brouillon') : null;
     if (apercu) {
       if (apercusEnCours.has(req.user.id)) return res.status(429).json({ error: 'Aperçu déjà en cours' });
@@ -503,23 +544,25 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       ai_narrative: bodyAiNarrative,   // analyst-edited AI narrative (from the code-editor) — used as-is when present
       use_draft: bodyUseDraft,
     } = req.body;
-    const modeleRetenu = await choisirModeleExport(caseId, templateId, req.user);
+    const modeleRetenu = requested.targeted
+      ? await modeleDuPublic(caseId, requested.audience)
+      : await choisirModeleExport(caseId, templateId, req.user);
     if (!modeleRetenu) return res.status(404).json({ error: 'Template non trouvé', code: 'modele_introuvable' });
     const tplConfig = modeleRetenu.config;
-    const ALL_SECTIONS = ['summary','evidence','timeline','iocs','mitre','killchain','workflow','triage','yara','threat_intel','bookmarks','hayabusa','sigma','custody','dfiq'];
     // Priority: explicit body selection → saved template → everything.
     const finale = diffusion === 'finale';
+    const clientOverrides = !finale && !requested.targeted;
     const activeSections = new Set(
-      (!finale && Array.isArray(bodySections) && bodySections.length > 0) ? bodySections
-        : (tplConfig?.sections || ALL_SECTIONS)
+      (clientOverrides && Array.isArray(bodySections) && bodySections.length > 0) ? bodySections
+        : (tplConfig?.sections || ALL_DATA_SECTIONS)
     );
-    const org            = (!finale && bodyOrg) || presentationDuGabarit(tplConfig?.organization) || 'Heimdall DFIR';
-    const classification = (!finale && bodyClass) || presentationDuGabarit(tplConfig?.classification) || 'CONFIDENTIEL';
-    const footerText     = ((!finale && bodyFooter != null) ? bodyFooter : presentationDuGabarit(tplConfig?.footer_text)) || '';
-    const accentColor    = (!finale && bodyAccent) || tplConfig?.color_accent || '#00d4ff';
+    const org            = (clientOverrides && bodyOrg) || presentationDuGabarit(tplConfig?.organization) || 'Heimdall DFIR';
+    const classification = (clientOverrides && bodyClass) || presentationDuGabarit(tplConfig?.classification) || 'CONFIDENTIEL';
+    const footerText     = ((clientOverrides && bodyFooter != null) ? bodyFooter : presentationDuGabarit(tplConfig?.footer_text)) || '';
+    const accentColor    = (clientOverrides && bodyAccent) || tplConfig?.color_accent || '#00d4ff';
     // AI enrichment is on by default when an LLM backend is configured (OLLAMA_URL),
     // unless explicitly disabled via the request body or template.
-    const useAI          = (apercu || finale) ? false : (bodyUseAi != null ? bodyUseAi : (tplConfig?.use_ai !== false));
+    const useAI          = (apercu || finale || requested.targeted) ? false : (bodyUseAi != null ? bodyUseAi : (tplConfig?.use_ai !== false));
 
     if (bodyUseDraft === true && !apercu) {
       reconcilierParDossier(pool, caseId);
@@ -540,143 +583,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (caseResult.rows.length === 0) return res.status(404).json({ error: 'Cas non trouvé' });
     const caseData = caseResult.rows[0];
 
-    const evidenceResult = await pool.query('SELECT * FROM evidence WHERE case_id = $1 ORDER BY created_at', [caseId]);
-    let integrityChecks = new Map();
-    try {
-      integrityChecks = await latestIntegrityChecks(pool, evidenceResult.rows.map(e => e.id));
-    } catch (integrityErr) {
-      logger.warn('[report] integrity checks unavailable, continuing without:', integrityErr.message);
-    }
-    for (const e of evidenceResult.rows) {
-      e.integrity = integrityLabel(e, integrityChecks.get(String(e.id)));
-    }
-
-    // Analyst-flagged events only (bookmarks + pins + noted rows)
-    const bookmarkFlagResult = await pool.query(`
-      SELECT b.id,
-             b.event_timestamp AS event_time,
-             NULL              AS source,
-             b.title,
-             b.description,
-             b.mitre_tactic,
-             b.mitre_technique,
-             b.color,
-             b.significance,
-             b.confidence,
-             b.links_to,
-             u.full_name AS author,
-             'bookmark' AS flag_type
-      FROM timeline_bookmarks b
-      LEFT JOIN users u ON u.id = b.author_id
-      WHERE b.case_id = $1
-      ORDER BY b.event_timestamp NULLS LAST
-    `, [caseId]).catch(() => ({ rows: [] }));
-
-    const pinFlagResult = await pool.query(`
-      SELECT p.event_ts   AS event_time,
-             p.artifact_type AS source,
-             p.description   AS title,
-             p.note          AS description,
-             p.source        AS host_info,
-             u.full_name     AS author,
-             'pin' AS flag_type
-      FROM timeline_pins p
-      LEFT JOIN users u ON u.id = p.author_id
-      WHERE p.case_id = $1
-      ORDER BY p.event_ts NULLS LAST
-    `, [caseId]).catch(() => ({ rows: [] }));
-
-    const notesFlagResult = await pool.query(`
-      SELECT n.artifact_ref,
-             n.note,
-             n.created_at,
-             u.full_name AS author
-      FROM artifact_notes n
-      LEFT JOIN users u ON u.id = n.author_id
-      WHERE n.case_id = $1
-      ORDER BY n.created_at
-    `, [caseId]).catch(() => ({ rows: [] }));
-
-    const stepsResult = await pool.query(
-      'SELECT phase, title, status, position FROM investigation_steps WHERE case_id = $1 ORDER BY phase, position, created_at',
-      [caseId]
-    ).catch(() => ({ rows: [] }));
-
-    const dfiqResult = await pool.query(
-      `SELECT s.title AS scenario_title,
-              q.text AS question_text,
-              a.status,
-              a.note,
-              q.position AS question_position,
-              tb.title AS evidence_title
-         FROM case_dfiq cd
-         JOIN dfiq_scenarios s ON s.id = cd.scenario_id
-         JOIN dfiq_questions q ON q.scenario_id = cd.scenario_id
-         JOIN case_dfiq_answers a ON a.case_dfiq_id = cd.id AND a.question_id = q.id AND a.status = 'answered'
-         LEFT JOIN case_dfiq_evidence e ON e.case_dfiq_answer_id = a.id
-         LEFT JOIN timeline_bookmarks tb ON tb.id = e.bookmark_id
-        WHERE cd.case_id = $1
-        ORDER BY s.title, q.position`,
-      [caseId]
-    ).catch(() => ({ rows: [] }));
-
-    const iocResult = await pool.query('SELECT * FROM iocs WHERE case_id = $1 ORDER BY severity DESC', [caseId]);
-    const networkResult = await pool.query('SELECT * FROM network_connections WHERE case_id = $1', [caseId]);
-    const mitreResult = await pool.query(
-      'SELECT * FROM case_mitre_techniques WHERE case_id = $1 ORDER BY tactic, technique_id',
-      [caseId]
-    ).catch(() => ({ rows: [] }));
-
-    const [yaraResult, correlResult, triageResult, bookmarkResult, hayabusaResult, sigmaResult] = await Promise.all([
-      pool.query(
-        `SELECT y.rule_name, y.scanned_at, e.name as evidence_name,
-                jsonb_array_length(y.matched_strings) as match_count
-         FROM yara_scan_results y
-         LEFT JOIN evidence e ON e.id = y.evidence_id
-         WHERE y.case_id = $1 ORDER BY y.scanned_at DESC LIMIT 200`,
-        [caseId]
-      ).catch(() => ({ rows: [] })),
-      pool.query(
-        `SELECT ioc_value, ioc_type, indicator_name, source_name, matched_at
-         FROM threat_correlations WHERE case_id = $1 ORDER BY matched_at DESC LIMIT 200`,
-        [caseId]
-      ).catch(() => ({ rows: [] })),
-      pool.query(
-        `SELECT hostname, score, risk_level, event_count, computed_at
-         FROM triage_scores WHERE case_id = $1 ORDER BY score DESC LIMIT 50`,
-        [caseId]
-      ).catch(() => ({ rows: [] })),
-      pool.query(
-        `SELECT b.title, b.mitre_tactic, b.mitre_technique, b.description, b.created_at,
-                u.username as author
-         FROM timeline_bookmarks b LEFT JOIN users u ON u.id = b.author_id
-         WHERE b.case_id = $1 ORDER BY b.mitre_tactic, b.created_at`,
-        [caseId]
-      ).catch(() => ({ rows: [] })),
-
-      pool.query(
-        `SELECT timestamp, description, raw, raw->>'mitre_tactics' AS tactics, host_name
-         FROM collection_timeline
-         WHERE case_id = $1 AND artifact_type = 'hayabusa'
-           AND (${HAYABUSA_REPORT_FILTER_SQL})
-         ORDER BY ${HAYABUSA_REPORT_ORDER_SQL}, timestamp
-         LIMIT 200`,
-        [caseId]
-      ).catch(() => ({ rows: [] })),
-
-      pool.query(
-        `SELECT sr.rule_name, sr.matched_at, sr.match_count, sr.sample_events,
-                s.description AS rule_description, s.severity
-         FROM sigma_hunt_results sr LEFT JOIN sigma_rules s ON s.id = sr.rule_id
-         WHERE sr.case_id = $1
-         ORDER BY sr.matched_at DESC LIMIT 100`,
-        [caseId]
-      ).catch(() => ({ rows: [] })),
-    ]);
-
-    const hayabusaRows = hayabusaResult.rows.map((r) => ({
-      ...hayabusaReportRow(r), timestamp: r.timestamp, host_name: r.host_name, tactics: r.tactics,
-    }));
+    const annexData = await loadAnnexData(pool, caseId);
 
     const reportAi = require('../services/reportAi');
     // An analyst-edited narrative (from the code editor) is authoritative — use it as-is.
@@ -686,8 +593,11 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     let miseEnPage = null;
     let brouillonContenu = false;
     let assiste = req.body?.narrative_ai_assisted;
+    let view = null;
     if (useDraft) {
-      const br = await reportDocs.lireBrouillon(pool, caseId);
+      const gele = await reportDocs.geler(pool, caseId);
+      view = filterForExport(gele.ydoc, requested);
+      const br = { ...brouillonDepuisEtat(view.ydoc), modificationsExclues: gele.modificationsExclues === true };
       aiNarrative = narratifRedige(br, SECTIONS_NARRATIF);
       const saturePre = reserverImages(br.blocs);
       if (saturePre) {
@@ -697,7 +607,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       }
       brouillonRetenu = br;
       if (apercu && br.miseEnPage) miseEnPage = br.miseEnPage;
-      brouillonContenu = aiNarrative !== null;
+      brouillonContenu = view.restricted || aiNarrative !== null;
       assiste = br.iaUtilisee;
     } else {
       aiNarrative = reportAi.sanitizeNarrative(bodyAiNarrative);
@@ -705,21 +615,22 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     let narrativeOrigine = origineDuNarratif({ fourni: Boolean(aiNarrative), assiste });
     let narrativeModel = brouillonRetenu && typeof brouillonRetenu.modeleIa === 'string' ? brouillonRetenu.modeleIa : null;
     let aiNarrativeStatus = 'skipped';
-    if (!aiNarrative && useAI) {
+    // The AI writes from the whole case, so it never replaces content the filter removed.
+    if (!aiNarrative && useAI && !view?.restricted) {
       try {
         const binding = await resolveForCase(pool, { caseId, userId: req.user.id, ip: req.ip });
         if (binding.local && !reportAi.isAvailable()) throw new Error('OLLAMA_URL absent');
         const caseCtx = reportAi.buildContext(caseData, {
-          evidence: evidenceResult.rows,
-          iocs: iocResult.rows,
-          mitre: mitreResult.rows,
-          hayabusa: hayabusaRows,
-          sigma: sigmaResult.rows,
-          yara: yaraResult.rows,
-          triage: triageResult.rows,
-          bookmarks: bookmarkFlagResult.rows,
-          pins: pinFlagResult.rows,
-          notes: notesFlagResult.rows,
+          evidence: annexData.evidence,
+          iocs: annexData.iocs,
+          mitre: annexData.mitre,
+          hayabusa: annexData.hayabusa,
+          sigma: annexData.sigma,
+          yara: annexData.yara,
+          triage: annexData.triage,
+          bookmarks: annexData.bookmarks,
+          pins: annexData.pins,
+          notes: annexData.notes,
           analystNote: analystNotes,   // free-text note + analyst observations drive the narrative
           carnet: await lireCarnet(caseId),
         });
@@ -737,11 +648,19 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       }
     }
 
+    const checkAnnexItems = (frozen) => {
+      removal = removalReport(frozen, annexData, activeSections, modeleRetenu.revisionId);
+      if (needsRemovalConfirmation(removal) && annexConfirmation !== removal.annex_items.digest) {
+        throw new templatesStore.ErreurModeleStore(409, 'annex_items_unconfirmed',
+          'Du contenu retiré reste visible dans cet export : confirmation requise', removal);
+      }
+    };
+
     if (useDraft && !apercu) {
       let fige;
       try {
         fige = await figerVersionExport(caseId, req.user.id, req.ip, modeleRetenu.revisionId, {
-          diffusion, contenu: modeleRetenu.contenu, confirmation: confirmationVerification,
+          diffusion, contenu: modeleRetenu.contenu, confirmation: confirmationVerification, target: requested, checkView: checkAnnexItems,
         });
       } catch (refus) {
         await tracerRefusExport(refus, caseId, diffusion);
@@ -759,21 +678,22 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         creeLe: fige.version.created_at,
         modificationsExclues: fige.modificationsExclues === true,
       };
-      const brVersion = brouillonDepuisEtat(fige.ydoc);
-      miseEnPage = reglagesMiseEnPage(fige.ydoc);
+      view = fige.view;
+      const brVersion = brouillonDepuisEtat(view.ydoc);
+      miseEnPage = reglagesMiseEnPage(view.ydoc);
       const texteVersion = narratifRedige(brVersion, SECTIONS_NARRATIF);
       const avecContenu = texteVersion !== null;
       if (avecContenu) {
         aiNarrative = texteVersion;
         narrativeOrigine = origineDuNarratif({ fourni: true, assiste: brVersion.iaUtilisee });
         narrativeModel = typeof brVersion.modeleIa === 'string' ? brVersion.modeleIa : null;
-      } else if (brouillonContenu) {
+      } else if (brouillonContenu || view.restricted) {
         aiNarrative = null;
         narrativeOrigine = origineDuNarratif({ fourni: false, assiste: brVersion.iaUtilisee });
         narrativeModel = null;
       }
       brouillonRetenu = brVersion;
-      brouillonContenu = avecContenu;
+      brouillonContenu = avecContenu || view.restricted;
     }
 
     let blocsNarratif;
@@ -784,6 +704,11 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       blocsNarratif = blocsDepuisNarratif(aiNarrative);
     }
     const noteBlocsBrutes = brouillonRetenu ? (brouillonRetenu.blocs.analyst_note || []) : blocsDepuisNotes(analystNotes);
+    for (const cle of view?.hiddenSections ?? []) {
+      if (cle in blocsNarratif) blocsNarratif[cle] = [];
+      if (cle === 'analyst_note') noteBlocsBrutes.length = 0;
+    }
+    const distribution = view ? distributionFor(view) : null;
     const saturePost = reserverImages({ ...blocsNarratif, analyst_note: noteBlocsBrutes });
     if (saturePost) {
       libererApercu();
@@ -802,7 +727,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const blocsAvecAnalyses = await resoudreAnalysesPourPdf(pool, caseId, blocsAvecImages);
     const { analyst_note: noteBlocs, ...blocsNumerotes } = blocsAvecAnalyses;
 
-    const evidence   = evidenceResult.rows;
+    const evidence   = annexData.evidence;
     const highlighted = evidence.filter(e => e.is_highlighted);
 
     const exportNeutralise = preparerExportNeutralise({
@@ -815,19 +740,19 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       caseData,
       evidence,
       highlighted,
-      iocs: iocResult.rows,
-      network: networkResult.rows,
-      mitre: mitreResult.rows,
-      triage: triageResult.rows,
-      yara: yaraResult.rows,
-      correl: correlResult.rows,
-      hayabusa: hayabusaRows,
-      sigma: sigmaResult.rows,
-      bookmarks: bookmarkFlagResult.rows,
-      pins: pinFlagResult.rows,
-      notes: notesFlagResult.rows,
-      steps: stepsResult.rows,
-      dfiq: buildDfiqReportData(dfiqResult.rows),
+      iocs: annexData.iocs,
+      network: annexData.network,
+      mitre: annexData.mitre,
+      triage: annexData.triage,
+      yara: annexData.yara,
+      correl: annexData.correl,
+      hayabusa: annexData.hayabusa,
+      sigma: annexData.sigma,
+      bookmarks: annexData.bookmarks,
+      pins: annexData.pins,
+      notes: annexData.notes,
+      steps: annexData.steps,
+      dfiq: buildDfiqReportData(annexData.dfiqRows),
       aiNarrative,
       blocs: blocsNumerotes,
       noteBlocs,
@@ -847,6 +772,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       activeSections,
       org, classification, footerText, accentColor,
       generatedBy: req.user.full_name,
+      ...(distribution ? { distribution } : {}),
     }, { confiance });
     const { pdfInfo, ...donneesNeutralisees } = exportNeutralise.donnees;
     neutralisationAudit = {
@@ -885,6 +811,17 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       doc.pipe(stream);
     }
 
+    const targetAudit = () => (view ? {
+      audience: view.target.audience ?? 'full',
+      tlp: view.target.tlp,
+      template_revision_id: modeleRetenu.revisionId,
+      filtered_content_sha256: view.filteredSha256,
+      excluded_sections: view.excludedSections,
+      removed_sections: view.removedSections,
+      emptied_sections: view.emptiedSections,
+      removed_passages: view.removedPassages.length,
+    } : {});
+
     const rendu = renderReport(doc, {
       ...donneesNeutralisees,
       modeleContenu: modeleRetenu.contenu,
@@ -896,7 +833,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (apercu) {
       doc.on('end', async () => {
         try {
-          await auditLog(req.user.id, 'report_preview', 'case', caseId, {}, req.ip);
+          if (distribution) await auditCritical(pool, req.user.id, 'report_preview', 'case', caseId, targetAudit(), req.ip);
+          else await auditLog(req.user.id, 'report_preview', 'case', caseId, {}, req.ip);
           const pdf = Buffer.concat(morceaux);
           res.status(200);
           res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline', 'Cache-Control': 'no-store', 'Content-Length': String(pdf.length) });
@@ -919,26 +857,38 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         case: caseData,
         evidence_count: evidence.length,
         highlighted_count: highlighted.length,
-        analyst_bookmarks: bookmarkFlagResult.rows.length,
-        analyst_pins: pinFlagResult.rows.length,
-        analyst_notes: notesFlagResult.rows.length,
-        ioc_count: iocResult.rows.length,
-        mitre_techniques: mitreResult.rows.length,
+        analyst_bookmarks: annexData.bookmarks.length,
+        analyst_pins: annexData.pins.length,
+        analyst_notes: annexData.notes.length,
+        ioc_count: annexData.iocs.length,
+        mitre_techniques: annexData.mitre.length,
       });
       if (versionExport) {
         const pdfSha256 = empreintePdf.digest('hex');
         const reportResult = await exporterEnTransaction(async (client) => {
           const inseree = await client.query(
-            `INSERT INTO reports (case_id, title, content, generated_by, file_path, report_version_id, pdf_sha256)
-             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-            [caseId, `Rapport - ${caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256]
+            `INSERT INTO reports (case_id, title, content, generated_by, file_path, report_version_id, pdf_sha256,
+                                  audience, tlp, template_revision_id, filtered_content_sha256)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+            [caseId, `Rapport - ${caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256,
+              view.target.audience ?? 'full', view.target.tlp, modeleRetenu.revisionId, view.filteredSha256]
           );
           await auditCritical(client, req.user.id, 'report_export', 'report', inseree.rows[0].id, {
             case_id: caseId,
             report_id: inseree.rows[0].id,
             version_id: versionExport.id,
             version_numero: versionExport.numero,
-            template_revision_id: modeleRetenu.revisionId,
+            ...targetAudit(),
+            ...(removal && needsRemovalConfirmation(removal) ? {
+              annex_items: {
+                total: removal.annex_items.total,
+                digest: removal.annex_items.digest,
+                confirmed: true,
+                ...(removal.annex_items.incomplete ? { incomplete: true } : {}),
+                ids: removal.annex_items.items.map((i) => `${i.type}:${i.id}`),
+                ...(removal.repeated_text.total > 0 ? { repeated_text: removal.repeated_text } : {}),
+              },
+            } : {}),
             diffusion: versionExport.diffusion,
             ...(rendu && rendu.logosIgnores && rendu.logosIgnores.length ? { logos_ignores: rendu.logosIgnores } : {}),
             ...(versionExport.verification ? { verification: versionExport.verification } : {}),
@@ -956,6 +906,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         return res.json({
           report: reportResult.rows[0],
           download_url: `/api/reports/download/${reportResult.rows[0].id}`,
+          filename: nomTelechargement(reportResult.rows[0], caseData.case_number, versionExport.numero),
           ai_narrative_status: aiNarrativeStatus,
           version: { id: versionExport.id, numero: versionExport.numero, content_hash: versionExport.contentHash, diffusion: versionExport.diffusion },
           ...(versionExport.modificationsExclues ? { avertissement: 'modifications_exclues' } : {}),
@@ -984,7 +935,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     libererReservation();
     if (filePath) return abandonner(err);
     await tracerEchecExport(err);
-    if (templatesStore.ErreurModeleStore && err instanceof templatesStore.ErreurModeleStore) {
+    if (err instanceof TlpBelowReportError || (templatesStore.ErreurModeleStore && err instanceof templatesStore.ErreurModeleStore)) {
       if (!res.headersSent) res.status(err.status).json({ error: err.message, code: err.code, ...(err.details ? { details: err.details } : {}) });
       return undefined;
     }
@@ -1032,6 +983,15 @@ router.get('/download/:id', authenticate, async (req, res) => {
       return res.status(404).json({ error: 'Fichier PDF non trouvé' });
     }
 
+    let filename = `${report.title}.pdf`;
+    if (report.tlp || (report.audience && report.audience !== 'full')) {
+      const named = await pool.query(
+        'SELECT c.case_number, v.numero FROM report_versions v JOIN cases c ON c.id = v.case_id WHERE v.id = $1',
+        [report.report_version_id],
+      );
+      filename = nomTelechargement(report, named.rows[0]?.case_number, named.rows[0]?.numero);
+    }
+
     if (report.pdf_sha256) {
       const poignee = await fs.promises.open(cible, 'r');
       try {
@@ -1053,7 +1013,7 @@ router.get('/download/:id', authenticate, async (req, res) => {
         await auditCritical(pool, req.user.id, 'download_report', 'report', req.params.id,
           { title: report.title, case_id: report.case_id, pdf_sha256: empreinte, version_id: report.report_version_id }, req.ip);
         res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Length': String(size) });
-        res.attachment(`${report.title}.pdf`);
+        res.attachment(filename);
         await new Promise((resolve, reject) => {
           const envoi = poignee.createReadStream({ start: 0, end: size - 1, autoClose: false, emitClose: false });
           envoi.on('error', reject);
@@ -1068,7 +1028,7 @@ router.get('/download/:id', authenticate, async (req, res) => {
     }
     await auditCritical(pool, req.user.id, 'download_report', 'report', req.params.id,
       { title: report.title, case_id: report.case_id }, req.ip);
-    res.download(cible, `${report.title}.pdf`);
+    res.download(cible, filename);
   } catch (err) {
     if (res.headersSent) return res.destroy();
     res.status(500).json({ error: 'Erreur téléchargement' });
@@ -1078,8 +1038,9 @@ router.get('/download/:id', authenticate, async (req, res) => {
 router.get('/:caseId', authenticate, async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT r.*, u.full_name as generated_by_name
+      SELECT r.*, u.full_name as generated_by_name, v.diffusion
       FROM reports r LEFT JOIN users u ON r.generated_by = u.id
+      LEFT JOIN report_versions v ON v.id = r.report_version_id AND v.case_id = r.case_id
       WHERE r.case_id = $1 ORDER BY r.created_at DESC
     `, [req.params.caseId]);
     res.json(result.rows);

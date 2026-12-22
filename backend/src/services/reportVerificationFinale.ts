@@ -71,6 +71,9 @@ export const compteurs = (r: ResumeVerification): Compteurs => ({
   commentaires_non_resolus: r.commentaires_non_resolus,
 });
 
+export const targetDigest = (r: ResumeVerification, target: { audience: string | null; tlp: string | null }, templateRevisionId: string | null): string =>
+  condenserCompteurs({ ...compteurs(r), audience: target.audience ?? 'full', tlp: target.tlp, template_revision_id: templateRevisionId });
+
 function refsUniques(refs: Ref[]): Ref[] {
   const vues = new Set<string>();
   const sortie: Ref[] = [];

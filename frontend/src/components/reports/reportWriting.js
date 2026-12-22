@@ -166,9 +166,15 @@ export function validerIa(editor, { toutLaSection = false } = {}) {
   return editor.chain().unsetMark('ia').run();
 }
 
-export function optionsDeGeneration({ aiEnabled, templateId, sections }) {
+export function optionsDeGeneration({ aiEnabled, templateId, sections, audience, tlp }) {
   const opts = templateId ? { templateId } : { sections };
+  if (audience) opts.audience = audience;
+  if (tlp) opts.tlp = tlp;
   opts.use_ai = !!aiEnabled;
   opts.use_draft = true;
   return opts;
+}
+
+export function hasRestrictedContent(doc) {
+  return Boolean(doc) && CLES_NARRATIF.some((key) => fragmentDe(doc, key).toArray().some((n) => n.nodeName === 'restrictedPassage'));
 }

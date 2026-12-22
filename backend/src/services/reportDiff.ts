@@ -1,5 +1,6 @@
 import { neutraliserIoc, neutraliserTexte } from './reportNeutralisation';
 import { assainirLibelle } from './reportMentionsModele';
+import { PASSAGE_NODE } from './reportAudienceModel';
 
 export const LIMITE_CASES = 4_000_000;
 export const LIMITE_CASES_TOTAL = 12_000_000;
@@ -12,7 +13,9 @@ const CANDIDATS_MAX = 20;
 export type OpMot = '=' | '+' | '-';
 export interface Mot { op: OpMot; texte: string; }
 export interface Repere { nature: string | null; confiance: string | null; }
-export interface Unite { type: string; texte: string; cle: string; repere?: Repere; sous?: string; }
+export interface Restriction { audiences: string | null; tlp: string | null; }
+export interface Change<T> { before: T | null; after: T | null; }
+export interface Unite { type: string; texte: string; cle: string; repere?: Repere; sous?: string; restriction?: Restriction; }
 export type Statut = 'identique' | 'ajoute' | 'supprime' | 'modifie' | 'remplace';
 
 export interface UniteDiff {
@@ -24,11 +27,12 @@ export interface UniteDiff {
   mots?: Mot[];
   format?: boolean;
   repere?: { avant: Repere; apres: Repere };
+  restriction?: Change<Restriction>;
 }
 
-export interface SectionDiff { cle: string; modifie: boolean; unites: UniteDiff[]; }
+export interface SectionDiff { cle: string; modifie: boolean; unites: UniteDiff[]; audiences?: Change<string>; }
 export interface ResumeDiff { ajoutes: number; supprimes: number; modifies: number; remplaces: number; }
-export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tronque?: boolean; }
+export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tronque?: boolean; tlp?: Change<string>; }
 
 const LISTES = new Set(['bulletList', 'orderedList', 'taskList']);
 
@@ -133,10 +137,17 @@ function unite(noeud: any): Unite {
   };
 }
 
+function withRestriction(u: Unite, restriction: Restriction): Unite {
+  return { ...u, restriction, cle: JSON.stringify([u.cle, restriction]) };
+}
+
 export function unitesDeSection(noeuds: any[]): Unite[] {
   const sortie: Unite[] = [];
   for (const noeud of Array.isArray(noeuds) ? noeuds : []) {
-    if (noeud && LISTES.has(noeud.n)) {
+    if (noeud && noeud.n === PASSAGE_NODE) {
+      const restriction = { audiences: noeud.a?.audiences ?? null, tlp: noeud.a?.tlp ?? null };
+      for (const u of unitesDeSection(noeud.c)) sortie.push(withRestriction(u, restriction));
+    } else if (noeud && LISTES.has(noeud.n)) {
       for (const item of Array.isArray(noeud.c) ? noeud.c : []) sortie.push(unite(item));
     } else if (noeud && noeud.n === 'table') {
       const legende = noeud.a && typeof noeud.a.legende === 'string' ? noeud.a.legende : '';
@@ -236,18 +247,27 @@ function repereChange(r: Unite, a: Unite): UniteDiff['repere'] | undefined {
   return { avant, apres };
 }
 
+function restrictionChange(before: Restriction | undefined, after: Restriction | undefined): { restriction?: Change<Restriction> } {
+  if ((before?.audiences ?? null) === (after?.audiences ?? null) && (before?.tlp ?? null) === (after?.tlp ?? null)) return {};
+  return { restriction: { before: before ?? null, after: after ?? null } };
+}
+
+const addedUnit = (u: Unite): UniteDiff => ({ statut: 'ajoute', type: u.type, apres: u.texte, ...restrictionChange(undefined, u.restriction) });
+const removedUnit = (u: Unite): UniteDiff => ({ statut: 'supprime', type: u.type, avant: u.texte, ...restrictionChange(u.restriction, undefined) });
+const replacedUnit = (r: Unite, a: Unite): UniteDiff => ({ statut: 'remplace', type: a.type, avant: r.texte, apres: a.texte, ...restrictionChange(r.restriction, a.restriction) });
+
 function tenterPaire(r: Unite, a: Unite): UniteDiff | null {
   if ((a.type === 'blocSource' || a.type === 'blocAnalyse') && r.type === a.type && r.sous !== undefined && r.sous === a.sous) {
     const motsBloc = diffMots(r.texte, a.texte);
-    return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots: motsBloc ?? [{ op: '-', texte: r.texte }, { op: '+', texte: a.texte }], ...(r.texte === a.texte ? { format: true } : {}) };
+    return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots: motsBloc ?? [{ op: '-', texte: r.texte }, { op: '+', texte: a.texte }], ...(r.texte === a.texte ? { format: true } : {}), ...restrictionChange(r.restriction, a.restriction) };
   }
   const repere = repereChange(r, a);
-  const extra = repere ? { repere } : {};
+  const extra = { ...(repere ? { repere } : {}), ...restrictionChange(r.restriction, a.restriction) };
   if (r.texte === a.texte) {
     return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots: [{ op: '=', texte: a.texte }], format: true, ...extra };
   }
   const mots = diffMots(r.texte, a.texte);
-  if (mots === null) return { statut: 'remplace', type: a.type, avant: r.texte, apres: a.texte };
+  if (mots === null) return replacedUnit(r, a);
   if (similarite(mots) < SEUIL_SIMILARITE) return null;
   return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots, ...extra };
 }
@@ -263,14 +283,14 @@ function resoudreEcart(retires: Unite[], ajoutes: Unite[], sortie: UniteDiff[]):
       if (paire) { trouve = k; break; }
     }
     if (paire && trouve >= 0) {
-      for (let k = curseur; k < trouve; k += 1) sortie.push({ statut: 'ajoute', type: ajoutes[k].type, apres: ajoutes[k].texte });
+      for (let k = curseur; k < trouve; k += 1) sortie.push(addedUnit(ajoutes[k]));
       sortie.push(paire);
       curseur = trouve + 1;
     } else {
-      sortie.push({ statut: 'supprime', type: r.type, avant: r.texte });
+      sortie.push(removedUnit(r));
     }
   }
-  for (let k = curseur; k < ajoutes.length; k += 1) sortie.push({ statut: 'ajoute', type: ajoutes[k].type, apres: ajoutes[k].texte });
+  for (let k = curseur; k < ajoutes.length; k += 1) sortie.push(addedUnit(ajoutes[k]));
 }
 
 function diffUnites(avant: Unite[], apres: Unite[]): UniteDiff[] {
@@ -279,17 +299,18 @@ function diffUnites(avant: Unite[], apres: Unite[]): UniteDiff[] {
   if (paires === null) {
     const commun = Math.min(avant.length, apres.length);
     for (let k = 0; k < commun; k += 1) {
-      sortie.push({ statut: 'remplace', type: apres[k].type, avant: avant[k].texte, apres: apres[k].texte });
+      sortie.push(replacedUnit(avant[k], apres[k]));
     }
-    for (let k = commun; k < avant.length; k += 1) sortie.push({ statut: 'supprime', type: avant[k].type, avant: avant[k].texte });
-    for (let k = commun; k < apres.length; k += 1) sortie.push({ statut: 'ajoute', type: apres[k].type, apres: apres[k].texte });
+    for (let k = commun; k < avant.length; k += 1) sortie.push(removedUnit(avant[k]));
+    for (let k = commun; k < apres.length; k += 1) sortie.push(addedUnit(apres[k]));
     return sortie;
   }
   let i = 0;
   let j = 0;
   for (const [pi, pj] of paires) {
     resoudreEcart(avant.slice(i, pi), apres.slice(j, pj), sortie);
-    sortie.push({ statut: 'identique', type: apres[pj].type, texte: apres[pj].texte });
+    const { restriction } = apres[pj];
+    sortie.push({ statut: 'identique', type: apres[pj].type, texte: apres[pj].texte, ...(restriction ? { restriction: { before: restriction, after: restriction } } : {}) });
     i = pi + 1;
     j = pj + 1;
   }
@@ -297,9 +318,14 @@ function diffUnites(avant: Unite[], apres: Unite[]): UniteDiff[] {
   return sortie;
 }
 
-function sectionsDe(contenu: string): Map<string, any[]> {
+function stringChange(before: unknown, after: unknown): Change<string> | null {
+  const a = typeof before === 'string' ? before : null;
+  const b = typeof after === 'string' ? after : null;
+  return a === b ? null : { before: a, after: b };
+}
+
+function sectionsDe(parse: any): Map<string, any[]> {
   const sortie = new Map<string, any[]>();
-  const parse = JSON.parse(contenu);
   for (const entree of Array.isArray(parse?.sections) ? parse.sections : []) {
     if (Array.isArray(entree) && typeof entree[0] === 'string') sortie.set(entree[0], Array.isArray(entree[1]) ? entree[1] : []);
   }
@@ -318,8 +344,10 @@ export function diffContenus(contenuAvant: string, contenuApres: string): Result
 function diffCalcule(contenuAvant: string, contenuApres: string): ResultatDiff {
   let unitesTotal = 0;
   let tronque = false;
-  const avant = sectionsDe(contenuAvant);
-  const apres = sectionsDe(contenuApres);
+  const parseAvant = JSON.parse(contenuAvant);
+  const parseApres = JSON.parse(contenuApres);
+  const avant = sectionsDe(parseAvant);
+  const apres = sectionsDe(parseApres);
   const cles = [...apres.keys(), ...[...avant.keys()].filter((c) => !apres.has(c))];
   const resume: ResumeDiff = { ajoutes: 0, supprimes: 0, modifies: 0, remplaces: 0 };
   const sections: SectionDiff[] = [];
@@ -337,7 +365,9 @@ function diffCalcule(contenuAvant: string, contenuApres: string): ResultatDiff {
       else if (u.statut === 'modifie') resume.modifies += 1;
       else if (u.statut === 'remplace') resume.remplaces += 1;
     }
-    sections.push({ cle, modifie: unites.some((u) => u.statut !== 'identique'), unites });
+    const audiences = stringChange(parseAvant?.meta?.audiences?.[cle], parseApres?.meta?.audiences?.[cle]);
+    sections.push({ cle, modifie: audiences !== null || unites.some((u) => u.statut !== 'identique'), unites, ...(audiences ? { audiences } : {}) });
   }
-  return tronque ? { sections, resume, tronque: true } : { sections, resume };
+  const tlp = stringChange(parseAvant?.meta?.tlp, parseApres?.meta?.tlp);
+  return { sections, resume, ...(tronque ? { tronque: true } : {}), ...(tlp ? { tlp } : {}) };
 }

@@ -15,6 +15,7 @@ const templatesStore = require('../services/reportTemplatesStore');
 const { sectionsDuModele } = require('../services/reportSectionsModele');
 const { planDuModele } = require('../services/reportAi');
 const { relecteurEnRevue } = require('../services/reportRevue');
+const { PASSAGE_NODE } = require('../services/reportAudienceModel');
 
 const TTL_JETON_MS = 10 * 60 * 1000;
 const JETONS_MAX_PAR_UTILISATEUR = 5;
@@ -116,6 +117,10 @@ function sectionVide(fragment) {
   return lireBlocs(fragment).every((b) => b.type === 'paragraph' && b.spans.every((s) => !String(s.text || '').trim()));
 }
 
+function hasRestrictedPassage(fragment) {
+  return fragment.toArray().some((n) => n.nodeName === PASSAGE_NODE);
+}
+
 async function planDuCas(caseId, sections) {
   let contenu;
   try {
@@ -147,6 +152,7 @@ function propositionsDepuis(narratif, sections, ordre) {
 async function ecrireSections(req, caseId, userId, modele, propositions, { forcer }) {
   const remplies = [];
   const ignorees = [];
+  const protectedSections = [];
   let audite = false;
   const taille = Object.values(propositions).reduce((n, t) => n + Buffer.byteLength(t), 0);
   await refuserRelecteurEnRevue(caseId, userId);
@@ -166,6 +172,7 @@ async function ecrireSections(req, caseId, userId, modele, propositions, { force
           modele,
           sections_remplies: remplies,
           sections_conflits: ignorees,
+          ...(protectedSections.length > 0 ? { protected_sections: protectedSections } : {}),
           ...(forcer === undefined ? {} : { forcer }),
           log_seq: ctx.logSeq,
           client_id: ctx.clientId === null ? null : String(ctx.clientId),
@@ -177,6 +184,11 @@ async function ecrireSections(req, caseId, userId, modele, propositions, { force
     (doc) => {
       for (const [cle, texte] of Object.entries(propositions)) {
         const fragment = doc.getXmlFragment(FRAGMENT(cle));
+        // AI text is generated from the whole case, so it must never replace restricted content.
+        if (hasRestrictedPassage(fragment)) {
+          protectedSections.push(cle);
+          continue;
+        }
         if (!forcer && !sectionVide(fragment)) {
           ignorees.push(cle);
           continue;
@@ -191,7 +203,7 @@ async function ecrireSections(req, caseId, userId, modele, propositions, { force
       }
     },
   );
-  return { remplies, ignorees, update, audite };
+  return { remplies, ignorees, protectedSections, update, audite };
 }
 
 function diffuser(req, caseId, update) {
@@ -267,16 +279,19 @@ router.post('/:caseId/ai-fill', enveloppe(async (req, res) => {
     let remplies = [];
     let conflits = [];
     let propositionsConflit = {};
+    let protectedSections = [];
     if (Object.keys(propositions).length > 0) {
       ecrit = await ecrireSections(req, caseId, userId, modele, propositions, { forcer: undefined });
       remplies = ecrit.remplies;
       conflits = ecrit.ignorees;
+      protectedSections = ecrit.protectedSections;
       propositionsConflit = Object.fromEntries(conflits.map((c) => [c, propositions[c]]));
       diffuser(req, caseId, ecrit.update);
     }
     const jeton = conflits.length > 0 ? creerJeton(userId, caseId, modele, propositionsConflit) : null;
-    if (!ecrit || !ecrit.audite) await tracer(req, caseId, { modele, sections_remplies: remplies, sections_conflits: conflits });
-    return res.json({ remplies, conflits, jeton, modele });
+    const protectedDetails = protectedSections.length > 0 ? { protected_sections: protectedSections } : {};
+    if (!ecrit || !ecrit.audite) await tracer(req, caseId, { modele, sections_remplies: remplies, sections_conflits: conflits, ...protectedDetails });
+    return res.json({ remplies, conflits, jeton, modele, ...(protectedSections.length > 0 ? { protectedSections } : {}) });
   } finally {
     generationsEnCours.delete(userId);
   }
@@ -313,12 +328,14 @@ router.post('/:caseId/ai-fill/:jeton', enveloppe(async (req, res) => {
     throw err;
   }
   diffuser(req, caseId, ecrit.update);
+  const protectedDetails = ecrit.protectedSections.length > 0 ? { protected_sections: ecrit.protectedSections } : {};
   if (!ecrit.audite) {
     await tracer(req, caseId, {
-      modele: entree.modele, sections_remplies: ecrit.remplies, sections_conflits: ecrit.ignorees, forcer: corps.forcer,
+      modele: entree.modele, sections_remplies: ecrit.remplies, sections_conflits: ecrit.ignorees, forcer: corps.forcer, ...protectedDetails,
     });
   }
-  return res.json({ remplies: ecrit.remplies, ignorees: ecrit.ignorees });
+  const ignorees = [...ecrit.ignorees, ...ecrit.protectedSections];
+  return res.json({ remplies: ecrit.remplies, ignorees, ...(ecrit.protectedSections.length > 0 ? { protectedSections: ecrit.protectedSections } : {}) });
 }));
 
 router.jetons = jetons;

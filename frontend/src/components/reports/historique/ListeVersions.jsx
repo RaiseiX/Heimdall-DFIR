@@ -1,9 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
+import { libelleSection } from '../editor/sections';
 import { cleErreurServeur, formaterMoment, messageErreur, statutErreur } from './formats';
 
 const NATURES_NOMMEES = new Set(['initiale', 'manuelle', 'export', 'avant_restauration', 'restauration']);
+
+function liftedRestrictions(err) {
+  const data = err?.response?.data;
+  if (statutErreur(err) !== 409 || !data || (data.error !== 'restrictions_lifted' && data.code !== 'restrictions_lifted')) return null;
+  const sections = (Array.isArray(data.sections) ? data.sections : [])
+    .map((s) => (typeof s === 'string' ? s : s?.key || s?.cle))
+    .filter(Boolean);
+  return { sections, tlp: Boolean(data.tlp), digest: data.digest };
+}
+
+function LiftedWarning({ lifted }) {
+  const { t } = useTranslation();
+  const k = (key, o) => t(`casedetail.redaction.${key}`, o);
+  return (
+    <div role="alert">
+      {lifted.sections.length > 0 && <p className="fl-hist-erreur">{k('restriction.restore_lifts', { sections: lifted.sections.map((s) => libelleSection(k, s)).join(', ') })}</p>}
+      {lifted.tlp && <p className="fl-hist-erreur">{k('restriction.restore_lowers_tlp')}</p>}
+    </div>
+  );
+}
 
 function resultatVerification(h, r) {
   if (!r.hash_ok) return { texte: h('verif_echec_empreinte'), ok: false };
@@ -24,6 +45,7 @@ function Ligne({ v, verif, confirmation, restauration, onComparer, onVerifier, o
   const nom = v.libelle || (NATURES_NOMMEES.has(v.nature) ? h(`nature_${v.nature}`) : '');
   const empreinte = typeof v.content_hash === 'string' ? v.content_hash.slice(0, 12) : '';
   const auteur = v.auteur && v.auteur.nom ? v.auteur.nom : '';
+  const lifted = restauration.lifted;
   const detail = auteur ? h('detail_version', { auteur, empreinte }) : h('detail_version_sans_auteur', { empreinte });
   return (
     <li className="fl-hist-entree">
@@ -46,8 +68,11 @@ function Ligne({ v, verif, confirmation, restauration, onComparer, onVerifier, o
         <div className="fl-hist-confirme" role="group" aria-label={h('restaurer_version', { numero: v.numero })}>
           <p>{h('confirmation_restauration', { numero: v.numero })}</p>
           {restauration.erreur && <p className="fl-hist-erreur" role="alert">{restauration.erreur}</p>}
+          {lifted && <LiftedWarning lifted={lifted} />}
           <div className="fl-hist-actions">
-            <button type="button" className="fl-redac-action fl-redac-action-primaire" disabled={restauration.envoi} onClick={() => onRestaurer(v)}>{h('restaurer_version', { numero: v.numero })}</button>
+            <button type="button" className="fl-redac-action fl-redac-action-primaire" disabled={restauration.envoi} onClick={() => onRestaurer(v, lifted ? lifted.digest : null)}>
+              {lifted ? t('casedetail.redaction.restriction.restore_confirm') : h('restaurer_version', { numero: v.numero })}
+            </button>
             <button type="button" className="fl-redac-action" onClick={onFermer}>{h('annuler')}</button>
           </div>
         </div>
@@ -137,15 +162,21 @@ export default function ListeVersions({ caseId, live, onChoisir, onVersions }) {
     setConfirmation((actuel) => (actuel === id ? null : id));
   };
 
-  const restaurer = async (v) => {
+  const restaurer = async (v, digest) => {
     if (restauration.envoi) return;
-    setRestauration({ envoi: true, erreur: '', reussie: '' });
+    setRestauration((previous) => ({ envoi: true, erreur: '', reussie: '', lifted: previous.lifted }));
     try {
-      await reportsAPI.restaurerVersion(caseId, v.id);
+      if (digest) await reportsAPI.restaurerVersion(caseId, v.id, { confirm_restrictions: digest });
+      else await reportsAPI.restaurerVersion(caseId, v.id);
       setConfirmation(null);
       setRestauration({ envoi: false, erreur: '', reussie: h('restauration_reussie', { numero: v.numero }) });
       charger();
     } catch (err) {
+      const lifted = liftedRestrictions(err);
+      if (lifted) {
+        setRestauration({ envoi: false, erreur: '', reussie: '', lifted });
+        return;
+      }
       const erreur = statutErreur(err) === 409 && !cleErreurServeur(err) ? h('restauration_en_cours') : messageErreur(t, err, 'restauration_erreur');
       setRestauration({ envoi: false, erreur, reussie: '' });
     }

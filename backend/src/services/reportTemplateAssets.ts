@@ -122,7 +122,9 @@ export async function purgerLogos(pool: Pool, templateId: number, acteur: Acteur
            WHERE r.template_id = a.template_id
              AND jsonb_path_exists(r.contenu, '$.identite.pages.**.asset ? (@ == $sha)', jsonb_build_object('sha', a.sha256::text))
              AND (EXISTS (SELECT 1 FROM report_versions v WHERE v.template_revision_id = r.id)
-               OR EXISTS (SELECT 1 FROM report_drafts d WHERE d.template_revision_id = r.id)))
+               OR EXISTS (SELECT 1 FROM report_drafts d WHERE d.template_revision_id = r.id)
+               OR EXISTS (SELECT 1 FROM report_approval_templates m WHERE m.template_revision_id = r.id)
+               OR EXISTS (SELECT 1 FROM reports p WHERE p.template_revision_id = r.id)))
        RETURNING a.sha256, a.taille`,
       [templateId]);
     await client.query("SET LOCAL heimdall.purge_logos = 'off'");

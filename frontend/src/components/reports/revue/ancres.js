@@ -65,3 +65,27 @@ export function plageDeAncres(editeur, ancreDebut, ancreFin) {
     return null;
   }
 }
+
+const RELOCATION_MIN = 12;
+
+export function rangeOfExcerpt(editor, excerpt) {
+  if (!editor || editor.isDestroyed || typeof excerpt !== 'string' || Array.from(excerpt).length < RELOCATION_MIN) return null;
+  let text = '';
+  const positions = [];
+  const push = (char, pos) => {
+    if (/\s/.test(char)) {
+      if (text === '' || text.endsWith(' ')) return;
+      text += ' ';
+    } else {
+      text += char;
+    }
+    positions.push(pos);
+  };
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText) for (let i = 0; i < node.text.length; i += 1) push(node.text[i], pos + i);
+    else push(' ', pos);
+  });
+  const first = text.indexOf(excerpt);
+  if (first === -1 || text.indexOf(excerpt, first + 1) !== -1) return null;
+  return { de: positions[first], a: positions[first + excerpt.length - 1] + 1 };
+}
