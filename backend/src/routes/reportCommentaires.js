@@ -6,6 +6,7 @@ const { caseAccessParam } = require('../middleware/caseAccess');
 const logger = require('../config/logger').default;
 const reportDocs = require('../services/reportDocRegistry');
 const service = require('../services/reportCommentaires');
+const mentions = require('../services/reportCommentairesMentions');
 
 const LIMITES = Object.freeze({ lecturesMax: 120, ecrituresMax: 30 });
 const FENETRE_MS = 60 * 1000;
@@ -39,6 +40,8 @@ const MESSAGES = Object.freeze({
   trop_de_fils: 'Trop de fils pour ce dossier',
   plafond_auteur: 'Limite de commentaires atteinte pour cet auteur',
   trop_de_reponses: 'Trop de réponses pour ce fil',
+  mention_invalide: 'Mention invalide : personne sans accès à ce dossier',
+  mention_trop_nombreuses: 'Trop de mentions dans ce commentaire',
 });
 
 function erreur(res, err, contexte) {
@@ -85,6 +88,30 @@ function creerRouteur(options = {}) {
       return res.json({ commentaires: fils });
     } catch (err) {
       return erreur(res, err, 'lecture');
+    }
+  });
+
+  router.get('/:caseId/commentaires/personnes', lecture, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.query.ids !== undefined) {
+      const ids = req.query.q === undefined ? mentions.analyserIds(req.query.ids) : null;
+      if (ids === null) return res.status(400).json({ error: 'Paramètre invalide : ids', code: 'ids' });
+      try {
+        const personnes = await mentions.personnesParIds(pool, req.params.caseId, ids);
+        return res.json({ personnes });
+      } catch (err) {
+        return erreur(res, err, 'personnes');
+      }
+    }
+    const brut = req.query.q;
+    if (brut !== undefined && (typeof brut !== 'string' || brut.length > mentions.RECHERCHE_MAX)) {
+      return res.status(400).json({ error: 'Paramètre invalide : q', code: 'q' });
+    }
+    try {
+      const personnes = await mentions.listerPersonnes(pool, req.params.caseId, brut ?? '');
+      return res.json({ personnes });
+    } catch (err) {
+      return erreur(res, err, 'personnes');
     }
   });
 

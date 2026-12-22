@@ -4,6 +4,8 @@ import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
 import { definirSourceCommentaires } from './reportSuggestions';
 import type { Queryable } from './reportHistoryStore';
+import { extraireMentionsPersonnes, personnesAvecAcces, notifierMentions, MENTIONS_MAX } from './reportCommentairesMentions';
+import type { Notifier, JournalMentions } from './reportCommentairesMentions';
 
 export const FILS_MAX = 2000;
 export const REPONSES_MAX = 200;
@@ -292,7 +294,32 @@ export async function lireFils(db: Queryable, caseId: string, ydoc: Uint8Array, 
   }
 }
 
-export interface Dependances { pool: Pick<Pool, 'connect'>; audit: Audit }
+export interface Dependances { pool: Pick<Pool, 'connect'>; audit: Audit; notifier?: Notifier; logger?: JournalMentions }
+
+function mentionsDuCorps(corps: string): string[] {
+  const ids = extraireMentionsPersonnes(corps);
+  if (ids.length > MENTIONS_MAX) throw new ErreurCommentaire(400, 'mention_trop_nombreuses');
+  return ids;
+}
+
+async function exigerPersonnes(client: PoolClient, caseId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const valides = await personnesAvecAcces(client, caseId, ids);
+  if (ids.some((id) => !valides.has(id))) throw new ErreurCommentaire(400, 'mention_invalide');
+}
+
+async function auditerMentions(deps: Dependances, client: PoolClient, caseId: string, acteur: ActeurCommentaire, filId: string, commentaireId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await deps.audit(client, acteur.id, 'report_commentaire_mention', 'case', caseId, {
+    case_id: caseId, fil_id: filId, commentaire_id: commentaireId, mentionnes_nombre: ids.length, mentionnes_ids: ids,
+  }, acteur.ip);
+}
+
+async function notifierApresCommit(deps: Dependances, args: { caseId: string; filId: string; commentaireId: string; auteurId: string; ids: string[] }): Promise<void> {
+  if (args.ids.length === 0) return;
+  const notifier: Notifier = deps.notifier ?? ((input) => require('./notificationService').notify(input));
+  await notifierMentions(notifier, deps.logger, args);
+}
 
 function memeId(a: unknown, b: unknown): boolean {
   return a != null && b != null && String(a).toLowerCase() === String(b).toLowerCase();
@@ -334,6 +361,7 @@ export async function creerFil(
   args: { caseId: string; acteur: ActeurCommentaire; ydoc: Uint8Array; section: unknown; ancreDebut: unknown; ancreFin: unknown; corps: unknown },
 ): Promise<{ id: string }> {
   const corps = validerCorps(args.corps);
+  const mentions = mentionsDuCorps(corps);
   const ancres = verifierAncres(args.ydoc, args.section, args.ancreDebut, args.ancreFin);
   const { caseId, acteur } = args;
   const resultat = await enTransaction(deps.pool, async (client) => {
@@ -352,13 +380,16 @@ export async function creerFil(
       [caseId, ancres.section, ancres.debut, ancres.fin, ancres.extrait, acteur.id],
     );
     const id = rows[0].id as string;
+    await exigerPersonnes(client, caseId, mentions);
     await ajouterEvenement(client, caseId, id, 'corps', corps, acteur.id);
     await deps.audit(client, acteur.id, 'report_commentaire_cree', 'case', caseId, {
       case_id: caseId, commentaire_id: id, section: ancres.section, corps_longueur: corps.length, extrait_longueur: ancres.extrait.length,
     }, acteur.ip);
+    await auditerMentions(deps, client, caseId, acteur, id, id, mentions);
     return { id };
   });
   emettreCommentaires({ caseId });
+  await notifierApresCommit(deps, { caseId, filId: resultat.id, commentaireId: resultat.id, auteurId: acteur.id, ids: mentions });
   return resultat;
 }
 
@@ -367,6 +398,7 @@ export async function repondre(
   args: { caseId: string; acteur: ActeurCommentaire; parentId: string; corps: unknown },
 ): Promise<{ id: string }> {
   const corps = validerCorps(args.corps);
+  const mentions = mentionsDuCorps(corps);
   const { caseId, acteur, parentId } = args;
   const resultat = await enTransaction(deps.pool, async (client) => {
     await verrouillerDossier(client, caseId);
@@ -386,13 +418,16 @@ export async function repondre(
       [caseId, parentId, acteur.id],
     );
     const id = rows[0].id as string;
+    await exigerPersonnes(client, caseId, mentions);
     await ajouterEvenement(client, caseId, id, 'corps', corps, acteur.id);
     await deps.audit(client, acteur.id, 'report_commentaire_reponse', 'case', caseId, {
       case_id: caseId, commentaire_id: id, parent_id: parentId, corps_longueur: corps.length,
     }, acteur.ip);
+    await auditerMentions(deps, client, caseId, acteur, parentId, id, mentions);
     return { id };
   });
   emettreCommentaires({ caseId });
+  await notifierApresCommit(deps, { caseId, filId: parentId, commentaireId: resultat.id, auteurId: acteur.id, ids: mentions });
   return resultat;
 }
 
@@ -405,7 +440,11 @@ export async function modifier(
   if (!avecCorps && !avecResolu) throw new ErreurCommentaire(400, 'modification_vide');
   if (avecResolu && typeof args.resolu !== 'boolean') throw new ErreurCommentaire(400, 'resolu_invalide');
   const corps = avecCorps ? validerCorps(args.corps) : null;
+  const mentions = corps !== null ? mentionsDuCorps(corps) : [];
   const { caseId, acteur, id } = args;
+  let filId = id;
+  let nouvelles: string[] = [];
+  let racineSupprimee = false;
   const resultat = await enTransaction(deps.pool, async (client) => {
     const ligne = await chargerLigne(client, caseId, id);
     if (avecCorps && !memeId(ligne.auteur_id, acteur.id)) throw new ErreurCommentaire(403, 'non_auteur');
@@ -414,11 +453,32 @@ export async function modifier(
       if (!(await peutResoudre(client, caseId, acteur, ligne.auteur_id))) throw new ErreurCommentaire(403, 'non_autorise');
     }
     let resolu: boolean | null = null;
+    filId = ligne.parent_id ?? id;
     if (avecCorps && corps !== null) {
+      if (mentions.length > 0) {
+        const { rows: anciens } = await client.query(
+          "SELECT e.corps FROM report_commentaire_evenements e WHERE e.case_id = $1 AND e.commentaire_id = $2 AND e.type = 'corps' ORDER BY e.id",
+          [caseId, id],
+        );
+        const connus = new Set<string>();
+        for (const a of anciens as Array<{ corps: string | null }>) {
+          for (const m of extraireMentionsPersonnes(a.corps ?? '')) connus.add(m);
+        }
+        nouvelles = mentions.filter((m) => !connus.has(m));
+        await exigerPersonnes(client, caseId, nouvelles);
+      }
+      if (ligne.parent_id !== null && nouvelles.length > 0) {
+        const { rows: racine } = await client.query(
+          "SELECT EXISTS (SELECT 1 FROM report_commentaire_evenements e WHERE e.case_id = $1 AND e.commentaire_id = $2 AND e.type = 'supprime') AS supprime",
+          [caseId, ligne.parent_id],
+        );
+        racineSupprimee = racine[0]?.supprime === true;
+      }
       await ajouterEvenement(client, caseId, id, 'corps', corps, acteur.id);
       await deps.audit(client, acteur.id, 'report_commentaire_modifie', 'case', caseId, {
         case_id: caseId, commentaire_id: id, corps_longueur: corps.length,
       }, acteur.ip);
+      await auditerMentions(deps, client, caseId, acteur, filId, id, nouvelles);
     }
     if (avecResolu) {
       const voulu = args.resolu === true;
@@ -434,6 +494,7 @@ export async function modifier(
     return { resolu };
   });
   emettreCommentaires({ caseId });
+  await notifierApresCommit(deps, { caseId, filId, commentaireId: id, auteurId: acteur.id, ids: racineSupprimee ? [] : nouvelles });
   return resultat;
 }
 

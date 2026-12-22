@@ -33,7 +33,8 @@ const STATUS_SQL: Record<string, string> = {
 };
 
 const COLUMNS = `n.id, n.type, n.title, n.body, n.link, n.severity, n.case_id, n.read, n.read_at, n.archived_at, n.created_at,
-  CASE WHEN jsonb_typeof(n.payload->'message') = 'string' THEN n.payload->>'message' END AS legacy_message`;
+  CASE WHEN jsonb_typeof(n.payload->'message') = 'string' THEN n.payload->>'message' END AS legacy_message,
+  CASE WHEN jsonb_typeof(n.payload) = 'object' THEN n.payload END AS payload`;
 
 class BadRequest extends Error {}
 
@@ -56,6 +57,25 @@ function fail(res: Response, err: any): Response {
   return res.status(500).json({ error: 'Erreur interne' });
 }
 
+const PAYLOAD_KINDS: Record<string, string[]> = {
+  report_commentaire_mention: ['filId', 'auteurId'],
+};
+
+function sanitizePayload(raw: any): { kind: string; params: Record<string, string> } | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = raw.kind;
+  if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(PAYLOAD_KINDS, kind)) return null;
+  const src = raw.params;
+  if (src === null || typeof src !== 'object' || Array.isArray(src)) return null;
+  const params: Record<string, string> = {};
+  for (const key of PAYLOAD_KINDS[kind]) {
+    const v = Object.prototype.hasOwnProperty.call(src, key) ? src[key] : undefined;
+    if (typeof v !== 'string' || !UUID_RE.test(v)) return null;
+    params[key] = v.toLowerCase();
+  }
+  return { kind, params };
+}
+
 function toNotification(row: any) {
   let title: string | null = row.title ?? null;
   if (title === null && typeof row.legacy_message === 'string') {
@@ -75,6 +95,7 @@ function toNotification(row: any) {
     read_at: iso(row.read_at),
     archived: row.archived_at !== null && row.archived_at !== undefined,
     created_at: iso(row.created_at),
+    payload: row.payload === undefined ? undefined : sanitizePayload(row.payload),
   };
 }
 
