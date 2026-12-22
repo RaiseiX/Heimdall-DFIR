@@ -1,3 +1,4 @@
+import { estBlocSansTexte } from './reportRichText';
 import { RENDU_INTEGRE } from './reportTemplates';
 import { ErreurModeleStore } from './reportTemplatesStore';
 import { geometrie, Geometrie } from './reportGeometrie';
@@ -80,6 +81,7 @@ function aDuTexte(valeur: unknown, profondeur = 0): boolean {
   if (Array.isArray(valeur)) return valeur.some((v) => aDuTexte(v, profondeur + 1));
   const o = objet(valeur);
   if (!o) return false;
+  if (estBlocSansTexte(o.type)) return true;
   for (const [cle, v] of Object.entries(o)) {
     if (cle === 'text' && typeof v === 'string' && v.trim() !== '') return true;
     if (typeof v === 'object' && aDuTexte(v, profondeur + 1)) return true;

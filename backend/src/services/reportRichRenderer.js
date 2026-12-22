@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { nettoyerTexteUnicode } = require('./reportTexte');
 const { validerImage, LIMITES_CAPTURE } = require('./reportIdentite');
 const { estDeConfiance } = require('./reportNeutralisation');
+const { contenuStructureValide } = require('./reportAnalysesModele');
 
 const PAGES_MAX = 200;
 const IMAGES_DESSINEES_MAX = 100;
@@ -542,6 +543,181 @@ function code(doc, bloc, c, style) {
   doc.y += m / 2 + style.espaceBloc;
 }
 
+const TAILLE_SOURCE = 9;
+
+function utcLisible(iso) {
+  if (typeof iso !== 'string') return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : `${d.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+}
+
+function lignesSource(b) {
+  const f = b.fige && typeof b.fige === 'object' ? b.fige : {};
+  const date = (iso) => utcLisible(iso) || 'date inconnue';
+  const lignes = [];
+  switch (b.type) {
+    case 'ioc':
+      lignes.push({ t: `Indicateur · ${f.type}`, g: true }, { t: f.valeur, code: true });
+      if (typeof f.malveillant === 'boolean') lignes.push({ t: f.malveillant ? 'Marqué malveillant' : 'Non marqué malveillant', s: true });
+      break;
+    case 'preuve':
+      lignes.push({ t: 'Preuve', g: true }, { t: f.nom }, { t: `SHA-256 ${f.sha256}`, code: true }, { t: `versée au dossier le ${date(f.verseeLe)}`, s: true });
+      if (Number.isInteger(f.piece)) lignes.push({ t: `pièce ${f.piece}`, s: true });
+      break;
+    case 'evenement':
+      lignes.push({ t: 'Événement', g: true }, { t: utcLisible(f.horodatage) || 'sans horodatage' });
+      if (f.hote) lignes.push({ t: `Hôte : ${f.hote}` });
+      if (f.utilisateur) lignes.push({ t: `Utilisateur : ${f.utilisateur}` });
+      if (f.description) lignes.push({ t: f.description });
+      break;
+    case 'technique':
+      lignes.push({ t: 'Technique ATT&CK', g: true }, { t: `${f.techniqueId} ${f.nom}` }, { t: `Tactique : ${f.tactique}` }, { t: 'confirmée par un analyste', s: true });
+      break;
+    case 'carnet':
+      lignes.push({ t: 'Carnet', g: true }, { t: f.titre, g: true }, { t: f.texte }, { t: `copié du carnet le ${date(f.date)} par ${f.auteur || 'auteur inconnu'}`, s: true });
+      break;
+    default:
+      return [];
+  }
+  lignes.push({ t: `valeur figée le ${date(b.figeLe)}`, s: true });
+  return lignes;
+}
+
+function blocSource(doc, bloc, c, style) {
+  const b = bloc && bloc.bloc && typeof bloc.bloc === 'object' ? bloc.bloc : null;
+  if (!b) return;
+  const lignes = lignesSource(b);
+  if (!lignes.length) return;
+  const m = style.margeCode;
+  const l = c.largeur - m * 2;
+  const mesure = (ln) => {
+    doc.font(ln.code ? style.polices.code : ln.g ? style.polices.gras : style.polices.normal).fontSize(ln.code ? style.tailleCode : TAILLE_SOURCE);
+    return Math.max(doc.currentLineHeight(), doc.heightOfString(propre(ln.t, style) || ' ', { width: l }));
+  };
+  ensure(doc, mesure(lignes[0]) * 2 + m);
+  doc.save().rect(c.x, doc.y, c.largeur, m / 2).fillColor(style.couleurs.fond).fill().restore();
+  doc.y += m / 2;
+  for (const ln of lignes) {
+    const h = mesure(ln);
+    ensure(doc, h);
+    const y = doc.y;
+    doc.save().rect(c.x, y, c.largeur, h).fillColor(style.couleurs.fond).fill().restore();
+    doc.font(ln.code ? style.polices.code : ln.g ? style.polices.gras : style.polices.normal)
+      .fontSize(ln.code ? style.tailleCode : TAILLE_SOURCE)
+      .fillColor(ln.s ? style.couleurs.secondaire : style.couleurs.texte)
+      .text(propre(ln.t, style) || ' ', c.x + m, y, { width: l });
+    doc.y = y + h;
+  }
+  doc.save().rect(c.x, doc.y, c.largeur, m / 2).fillColor(style.couleurs.fond).fill().restore();
+  doc.y += m / 2 + style.espaceBloc;
+}
+
+const TITRES_ANALYSE = {
+  matrice_risque: 'Matrice des risques',
+  attack: 'Techniques ATT&CK',
+  chronologie: 'Chronologie des événements signalés',
+  graphique: 'Niveaux de détection et gravité des IOC',
+};
+const ORIGINES_ANALYSE = { etiquette: 'étiquette', sigma: 'Sigma', hayabusa: 'Hayabusa' };
+const TAILLE_ANALYSE = 9;
+const LARGEUR_LIBELLE_BARRE = 84;
+const LARGEUR_VALEUR_BARRE = 44;
+
+function ligneAnalyse(doc, texte, c, style, { gras = false, secondaire = false } = {}) {
+  ensure(doc, hauteurLigne(doc, style) * 2);
+  ecrireSpans(doc, [{ text: texte, bold: gras }], c.x, doc.y, c.largeur, style, secondaire ? { couleur: style.couleurs.secondaire } : {});
+  doc.y += 2;
+}
+
+function tableAnalyse(doc, entetes, lignes, largeurs, c, style, etat) {
+  const cellule = (t) => [{ text: t === null || t === undefined ? '' : String(t) }];
+  const rows = [{ header: true, cells: entetes.map(cellule) }, ...lignes.map((l) => ({ header: false, cells: l.map(cellule) }))];
+  tableau(doc, { type: 'table', rows, largeurs }, c, style, etat);
+}
+
+function barresAnalyse(doc, titre, precision, lignes, c, style) {
+  const h = hauteurLigne(doc, style, TAILLE_ANALYSE);
+  ensure(doc, h * 4);
+  ligneAnalyse(doc, titre, c, style, { gras: true });
+  if (precision) ligneAnalyse(doc, precision, c, style, { secondaire: true });
+  const max = Math.max(1, ...lignes.map((l) => l.nombre));
+  const zone = Math.max(10, c.largeur - LARGEUR_LIBELLE_BARRE - LARGEUR_VALEUR_BARRE - 8);
+  for (const l of lignes) {
+    ensure(doc, h + 2);
+    const y = doc.y;
+    doc.font(style.polices.normal).fontSize(TAILLE_ANALYSE).fillColor(style.couleurs.texte)
+      .text(propre(l.libelle, style), c.x, y, { width: LARGEUR_LIBELLE_BARRE, lineBreak: false });
+    const longueur = l.nombre > 0 ? Math.max(1, (zone * l.nombre) / max) : 0;
+    const x = c.x + LARGEUR_LIBELLE_BARRE + 4;
+    if (longueur > 0) doc.save().rect(x, y + 1, longueur, Math.max(2, h - 3)).fillColor(style.couleurs.texte).fill().restore();
+    doc.font(style.polices.normal).fontSize(TAILLE_ANALYSE).fillColor(style.couleurs.secondaire)
+      .text(String(l.nombre), x + longueur + 4, y, { width: LARGEUR_VALEUR_BARRE, lineBreak: false });
+    doc.y = y + h + 1;
+  }
+  doc.y += style.espaceBloc;
+}
+
+function corpsMatrice(doc, k, c, style, etat) {
+  tableAnalyse(
+    doc,
+    ['Constat', 'Gravité', 'Impact', 'Score', 'Niveau'],
+    k.constats.map((x) => [x.libelle, x.gravite, x.impact, x.score, x.bande]),
+    [300, 72, 68, 60, 84],
+    c, style, etat,
+  );
+  ligneAnalyse(doc, k.formule, c, style, { secondaire: true });
+  ligneAnalyse(doc, k.mention, c, style, { secondaire: true });
+  ligneAnalyse(doc, `établie par ${k.auteur || 'auteur inconnu'}`, c, style, { secondaire: true });
+}
+
+function corpsAttack(doc, k, c, style, etat) {
+  ligneAnalyse(doc, 'Techniques confirmées par un analyste', c, style, { gras: true });
+  if (k.confirmees.length === 0) ligneAnalyse(doc, 'Aucune technique confirmée par un analyste.', c, style, { secondaire: true });
+  else tableAnalyse(doc, ['Technique', 'Nom', 'Tactique', 'Événements liés'], k.confirmees.map((x) => [x.techniqueId, x.nom, x.tactique, x.evenements]), [84, 220, 130, 100], c, style, etat);
+  ligneAnalyse(doc, 'Détections, non confirmées', c, style, { gras: true });
+  ligneAnalyse(doc, "Étiquettes automatiques par type d'artefact et règles Sigma ou Hayabusa : à confirmer par un analyste.", c, style, { secondaire: true });
+  if (k.detections.length === 0) ligneAnalyse(doc, 'Aucune détection enregistrée.', c, style, { secondaire: true });
+  else tableAnalyse(doc, ['Origine', 'Technique', 'Source', 'Nombre'], k.detections.map((x) => [ORIGINES_ANALYSE[x.origine] || x.origine, x.techniqueId, x.source || '', x.nombre]), [90, 90, 200, 76], c, style, etat);
+  if (k.tronque) ligneAnalyse(doc, 'liste tronquée', c, style, { secondaire: true });
+}
+
+function corpsChronologie(doc, k, c, style, etat) {
+  if (k.lignes.length === 0) {
+    ligneAnalyse(doc, "Aucun événement signalé par l'analyste.", c, style, { secondaire: true });
+    return;
+  }
+  tableAnalyse(
+    doc,
+    ['Horodatage (UTC)', 'Hôte', 'Utilisateur', 'Description', 'Source'],
+    k.lignes.map((l) => [l.horodatage ? (utcLisible(l.horodatage) || 'sans horodatage') : 'sans horodatage', l.hote, l.utilisateur, l.description, l.source]),
+    [130, 90, 96, 250, 80],
+    c, style, etat,
+  );
+  const n = k.affichees;
+  if (k.total > n) ligneAnalyse(doc, `${n} événement${n > 1 ? 's' : ''} affiché${n > 1 ? 's' : ''} sur ${k.total}`, c, style, { secondaire: true });
+  else ligneAnalyse(doc, `${k.total} événement${k.total > 1 ? 's' : ''} signalé${k.total > 1 ? 's' : ''} par l'analyste`, c, style, { secondaire: true });
+}
+
+function corpsGraphique(doc, k, c, style) {
+  barresAnalyse(doc, 'Niveaux Sigma', 'règles ayant au moins une correspondance, par niveau', k.niveaux.sigma.map((l) => ({ libelle: l.niveau, nombre: l.nombre })), c, style);
+  barresAnalyse(doc, 'Niveaux Hayabusa', 'détections par niveau', k.niveaux.hayabusa.map((l) => ({ libelle: l.niveau, nombre: l.nombre })), c, style);
+  barresAnalyse(doc, 'Gravité des IOC (0 à 10)', 'nombre d’indicateurs par gravité attribuée', k.ioc.histogramme.map((l) => ({ libelle: String(l.gravite), nombre: l.nombre })), c, style);
+  ligneAnalyse(doc, 'échelles distinctes, non additionnées', c, style, { secondaire: true });
+}
+
+function blocAnalyse(doc, bloc, c, style, etat) {
+  const a = bloc && bloc.analyse && typeof bloc.analyse === 'object' ? bloc.analyse : null;
+  if (!a || !contenuStructureValide(a.type, a.contenu)) throw new Error("Analyse figée absente ou invalide à l'export");
+  ensure(doc, hauteurLigne(doc, style) * 4);
+  ligneAnalyse(doc, TITRES_ANALYSE[a.type], c, style, { gras: true });
+  if (a.type === 'matrice_risque') corpsMatrice(doc, a.contenu, c, style, etat);
+  else if (a.type === 'attack') corpsAttack(doc, a.contenu, c, style, etat);
+  else if (a.type === 'chronologie') corpsChronologie(doc, a.contenu, c, style, etat);
+  else corpsGraphique(doc, a.contenu, c, style);
+  ligneAnalyse(doc, `relevé le ${utcLisible(a.releveLe) || 'date inconnue'}`, c, style, { secondaire: true });
+  doc.y += style.espaceBloc;
+}
+
 const PX_VERS_PT = 0.75;
 const COLONNES_TABLEAU_MAX = 20;
 const ESPACE_LEGENDE = 3;
@@ -819,6 +995,8 @@ function blocsDans(doc, blocs, c, style, etat) {
       case 'tronque': tronque(doc, c, style); break;
       case 'pageBreak': sautDePage(doc); break;
       case 'image': imageBloc(doc, bloc, c, style, etat); break;
+      case 'blocSource': blocSource(doc, bloc, c, style); break;
+      case 'blocAnalyse': blocAnalyse(doc, bloc, c, style, etat); break;
       default: break;
     }
   }
