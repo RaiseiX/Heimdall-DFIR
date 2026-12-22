@@ -5,6 +5,7 @@ import { assainirLibelle } from './reportMentionsModele';
 import { INVISIBLES_RE } from './reportNeutralisation';
 import { horodatageIso, idEvenementInterrogeable } from './reportLiensVersion';
 import type { Bloc, Span } from './reportRichText';
+import type { BlocSource } from './reportBlocsModele';
 import type { Ref } from './reportLiensModele';
 
 type Base = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
@@ -191,6 +192,7 @@ export function condenserValeurs(valeurs: Record<string, unknown>): string {
 export type VisiteDocument = {
   section: string;
   paragraphe?: Extract<Bloc, { type: 'paragraph' }>;
+  blocSource?: BlocSource;
   spans: Span[];
 };
 
@@ -209,6 +211,9 @@ export function parcourirBlocs(blocs: Bloc[], section: string, visiter: (v: Visi
         break;
       case 'taskList':
         for (const item of b.items) parcourirBlocs(item.blocs, section, visiter);
+        break;
+      case 'blocSource':
+        visiter({ section, spans: [], blocSource: b.bloc });
         break;
       case 'blockquote':
         parcourirBlocs(b.blocs, section, visiter);
@@ -242,6 +247,15 @@ export function lireDocument(ydoc: Uint8Array): LectureDocument {
   const nonSources: { section: string; extrait: string }[] = [];
   for (const section of CLES_SECTIONS) {
     parcourirBlocs(etat.blocs[section] ?? [], section, (v) => {
+      if (v.blocSource) {
+        const b = v.blocSource;
+        if (b.type === 'ioc' && typeof b.ref === 'string') couverts.add(`ioc:${b.ref}`);
+        else if (b.type === 'preuve' && typeof b.ref === 'string') {
+          couverts.add(`preuve:${b.ref}`);
+          preuves.add(b.ref.toLowerCase());
+        } else if (b.type === 'evenement' && b.ref !== null && typeof b.ref === 'object') couverts.add(`evenement:${b.ref.id}`);
+        return;
+      }
       let sourcee = false;
       let texte = '';
       for (const s of v.spans) {

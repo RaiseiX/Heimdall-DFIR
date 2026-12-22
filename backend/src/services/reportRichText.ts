@@ -3,6 +3,10 @@ import { mentionValide, assainirLibelle, CHEMIN_OCTETS_MAX } from './reportMenti
 import type { TypeMention } from './reportMentionsModele';
 import { liensValides, refsDe } from './reportLiensModele';
 import type { Ref } from './reportLiensModele';
+import { blocValide, copieBloc } from './reportBlocsModele';
+import type { BlocSource } from './reportBlocsModele';
+import { blocAnalyseValide, copieBlocAnalyse } from './reportAnalysesModele';
+import type { BlocAnalyse } from './reportAnalysesModele';
 import { trouverIndicateurs, INVISIBLES_RE as INVISIBLES_NEUTRALISATION_RE } from './reportNeutralisation';
 
 export type Span = {
@@ -42,6 +46,8 @@ export type Bloc =
   | { type: 'heading'; level: 1 | 2 | 3; spans: Span[]; alignement?: Alignement }
   | { type: 'pageBreak' }
   | { type: 'image'; sha256: string; largeur?: number | null; alignement?: 'gauche' | 'droite' | null; legende?: string | null }
+  | { type: 'blocSource'; bloc: BlocSource }
+  | { type: 'blocAnalyse'; analyse: BlocAnalyse }
   | { type: 'bulletList' | 'orderedList'; items: Bloc[][] }
   | { type: 'taskList'; items: { checked: boolean; blocs: Bloc[] }[] }
   | { type: 'blockquote'; blocs: Bloc[] }
@@ -362,6 +368,20 @@ function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
         if (attributs) ajouterElement(parent, 'image', attributs);
         break;
       }
+      case 'blocSource': {
+        if (!(parent instanceof Y.XmlFragment) || !blocValide(b.bloc)) break;
+        const el = ajouterElement(parent, 'blocSource');
+        const copie = copieBloc(b.bloc);
+        for (const [k, v] of Object.entries(copie)) (el as Y.XmlElement<any>).setAttribute(k, v as any);
+        break;
+      }
+      case 'blocAnalyse': {
+        if (!(parent instanceof Y.XmlFragment) || !blocAnalyseValide(b.analyse)) break;
+        const el = ajouterElement(parent, 'blocAnalyse');
+        const copie = copieBlocAnalyse(b.analyse);
+        for (const [k, v] of Object.entries(copie)) (el as Y.XmlElement<any>).setAttribute(k, v as any);
+        break;
+      }
       case 'bulletList':
       case 'orderedList':
         ecrireListe(ajouterElement(parent, b.type), b.items, 'listItem');
@@ -580,6 +600,16 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
       const attributs = attributsImage(a.sha256, a.largeur, a.alignement, a.legende);
       return attributs ? { type: 'image', ...attributs } as Bloc : null;
     }
+    case 'blocSource': {
+      if (profondeur !== 1) return null;
+      const a = attributsDe(noeud);
+      return blocValide(a) ? { type: 'blocSource', bloc: copieBloc(a) } : null;
+    }
+    case 'blocAnalyse': {
+      if (profondeur !== 1) return null;
+      const a = attributsDe(noeud);
+      return blocAnalyseValide(a) ? { type: 'blocAnalyse', analyse: copieBlocAnalyse(a) } : null;
+    }
     case 'bulletList':
     case 'orderedList': {
       const items: Bloc[][] = [];
@@ -731,6 +761,30 @@ function texteBloc(b: Bloc): string {
 
 export function blocsVersTexte(blocs: Bloc[]): string {
   return blocs.filter((b) => b.type !== 'pageBreak' && !(b.type === 'image' && !b.legende)).map(texteBloc).join('\n\n');
+}
+
+const BLOCS_SANS_TEXTE = new Set(['image', 'blocSource', 'blocAnalyse']);
+
+export function estBlocSansTexte(type: unknown): boolean {
+  return typeof type === 'string' && BLOCS_SANS_TEXTE.has(type);
+}
+
+export function aDuContenu(blocs: Bloc[] | null | undefined): boolean {
+  if (!Array.isArray(blocs)) return false;
+  return blocs.some((b) => estBlocSansTexte(b.type)) || blocsVersTexte(blocs).trim() !== '';
+}
+
+export function narratifRedige(
+  etat: { texte?: Record<string, unknown>; blocs?: Record<string, Bloc[]> } | null | undefined,
+  cles: readonly string[],
+): Record<string, string> | null {
+  const narratif: Record<string, string> = {};
+  for (const cle of cles) {
+    const brut = etat?.texte?.[cle];
+    const texte = typeof brut === 'string' ? brut : '';
+    if (texte.trim() || (etat?.blocs?.[cle] ?? []).some((b) => estBlocSansTexte(b.type))) narratif[cle] = texte;
+  }
+  return Object.keys(narratif).length ? narratif : null;
 }
 
 function spansContiennentIa(spans: Span[]): boolean {

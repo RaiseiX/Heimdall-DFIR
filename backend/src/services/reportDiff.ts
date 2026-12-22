@@ -1,3 +1,6 @@
+import { neutraliserIoc, neutraliserTexte } from './reportNeutralisation';
+import { assainirLibelle } from './reportMentionsModele';
+
 export const LIMITE_CASES = 4_000_000;
 export const LIMITE_CASES_TOTAL = 12_000_000;
 export const UNITES_MAX = 20000;
@@ -9,7 +12,7 @@ const CANDIDATS_MAX = 20;
 export type OpMot = '=' | '+' | '-';
 export interface Mot { op: OpMot; texte: string; }
 export interface Repere { nature: string | null; confiance: string | null; }
-export interface Unite { type: string; texte: string; cle: string; repere?: Repere; }
+export interface Unite { type: string; texte: string; cle: string; repere?: Repere; sous?: string; }
 export type Statut = 'identique' | 'ajoute' | 'supprime' | 'modifie' | 'remplace';
 
 export interface UniteDiff {
@@ -29,6 +32,63 @@ export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tro
 
 const LISTES = new Set(['bulletList', 'orderedList', 'taskList']);
 
+const LIBELLE_BLOC_MAX = 120;
+const CONTROLES_BLOC_RE = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]', 'g');
+
+function propre(valeur: unknown): string {
+  const brut = typeof valeur === 'string' ? valeur : '';
+  const net = assainirLibelle(brut.replace(CONTROLES_BLOC_RE, ' ')).replace(/\s+/g, ' ').trim();
+  return net.length > LIBELLE_BLOC_MAX ? `${net.slice(0, LIBELLE_BLOC_MAX - 1)}…` : net;
+}
+
+const libre = (valeur: unknown): string => neutraliserTexte(propre(valeur));
+
+function utc(iso: unknown): string {
+  if (typeof iso !== 'string') return 'date inconnue';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? 'date inconnue' : `${d.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+}
+
+const ANALYSES_LIBELLES: Record<string, string> = {
+  matrice_risque: 'matrice de risque',
+  attack: 'ATT&CK',
+  chronologie: 'chronologie',
+  graphique: 'graphiques',
+};
+
+function libelleBlocSource(a: any): string {
+  const fige = a.fige && typeof a.fige === 'object' ? a.fige : {};
+  let sujet: string;
+  switch (a.type) {
+    case 'ioc': {
+      const type = typeof fige.type === 'string' ? fige.type : '';
+      const valeur = neutraliserIoc(type, propre(fige.valeur));
+      sujet = `IOC ${valeur}`;
+      break;
+    }
+    case 'preuve':
+      sujet = `Preuve ${libre(fige.nom)}`;
+      break;
+    case 'evenement':
+      sujet = `Événement ${fige.horodatage ? utc(fige.horodatage) : 'sans horodatage'}${fige.hote ? ` ${libre(fige.hote)}` : ''}`;
+      break;
+    case 'technique':
+      sujet = `Technique ${libre(fige.techniqueId)} ${libre(fige.nom)}`.trim();
+      break;
+    case 'carnet':
+      sujet = `Carnet ${libre(fige.titre)}`;
+      break;
+    default:
+      sujet = 'Source';
+  }
+  return `${sujet} — valeur figée le ${utc(a.figeLe)}`;
+}
+
+function libelleBlocAnalyse(a: any): string {
+  const nom = typeof a.type === 'string' && Object.prototype.hasOwnProperty.call(ANALYSES_LIBELLES, a.type) ? ANALYSES_LIBELLES[a.type] : 'inconnue';
+  return `Analyse ${nom} — relevé le ${utc(a.releveLe)}`;
+}
+
 function texteNoeud(noeud: any): string {
   if (!noeud || typeof noeud !== 'object') return '';
   if (typeof noeud.t === 'string') return noeud.t;
@@ -45,6 +105,8 @@ function texteNoeud(noeud: any): string {
     return (legende ? legende + ' ' : '') + (marque ? `[image ${marque}]` : '[image]');
   }
   if (noeud.n === 'footnote') return typeof noeud.a?.texte === 'string' ? ` [note : ${noeud.a.texte}]` : '';
+  if (noeud.n === 'blocSource') return libelleBlocSource(noeud.a && typeof noeud.a === 'object' ? noeud.a : {});
+  if (noeud.n === 'blocAnalyse') return libelleBlocAnalyse(noeud.a && typeof noeud.a === 'object' ? noeud.a : {});
   if (noeud.n === 'mention') return typeof noeud.a?.libelle === 'string' ? noeud.a.libelle : '';
   const enfants: any[] = Array.isArray(noeud.c) ? noeud.c : [];
   const inline = enfants.every((e) => e && typeof e.t === 'string' || e?.n === 'hardBreak' || e?.n === 'mention' || e?.n === 'footnote');
@@ -61,7 +123,9 @@ function repereDe(noeud: any): Repere | undefined {
 
 function unite(noeud: any): Unite {
   const repere = repereDe(noeud);
+  const bloc = noeud && (noeud.n === 'blocSource' || noeud.n === 'blocAnalyse') && typeof noeud.a?.type === 'string';
   return {
+    ...(bloc ? { sous: noeud.a.type } : {}),
     type: typeof noeud?.n === 'string' ? noeud.n : 'text',
     texte: texteNoeud(noeud),
     cle: JSON.stringify(noeud),
@@ -173,6 +237,10 @@ function repereChange(r: Unite, a: Unite): UniteDiff['repere'] | undefined {
 }
 
 function tenterPaire(r: Unite, a: Unite): UniteDiff | null {
+  if ((a.type === 'blocSource' || a.type === 'blocAnalyse') && r.type === a.type && r.sous !== undefined && r.sous === a.sous) {
+    const motsBloc = diffMots(r.texte, a.texte);
+    return { statut: 'modifie', type: a.type, avant: r.texte, apres: a.texte, mots: motsBloc ?? [{ op: '-', texte: r.texte }, { op: '+', texte: a.texte }], ...(r.texte === a.texte ? { format: true } : {}) };
+  }
   const repere = repereChange(r, a);
   const extra = repere ? { repere } : {};
   if (r.texte === a.texte) {

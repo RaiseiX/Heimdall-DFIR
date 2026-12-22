@@ -10,11 +10,14 @@ const {
   removeAwarenessStates,
 } = require('y-protocols/awareness');
 const { CLES_SECTIONS } = require('../services/reportDraftMigration');
-const { validerUpdateRapport } = require('../services/reportUpdateValidator');
+const { validerUpdateRapport, blocsFusionnesValides } = require('../services/reportUpdateValidator');
 const { teinte } = require('./reportPresence');
 const { lierClient, lireLiaisons, dernierSeq } = require('../services/reportHistoryStore');
 const mentionsResolution = require('../services/reportMentionsResolution');
 const liensResolution = require('../services/reportLiensResolution');
+const blocsFige = require('../services/reportBlocsFige');
+const analysesService = require('../services/reportAnalyses');
+const { identiteActeur } = require('../services/reportBlocsModele');
 const { lectureSeule } = require('../services/reportMentionsRecherche');
 const reportImages = require('../services/reportImages');
 const { appendAuditRow } = require('../services/auditChain');
@@ -40,7 +43,9 @@ const MENTIONS_AUDIT_MAX = 20;
 const IMAGES_AUDIT_MAX = 20;
 const EXCEPTIONS_AUDIT_MAX = 20;
 const LIENS_AUDIT_MAX = 20;
+const AJOUTS_AUDIT_MAX = 500;
 const POSES_SOURCE_PAR_MINUTE_MAX = 60;
+const BLOCS_VERIFIES_PAR_MINUTE_MAX = 120;
 const EXCEPTIONS_PAR_MINUTE_MAX = 30;
 const FENETRE_EXCEPTIONS_MS = 60_000;
 const LIMITES_EXCEPTIONS_NETTOYAGE = 500;
@@ -114,6 +119,33 @@ function reserverPosesSource(caseId, userId, nombre) {
   for (let i = 0; i < nombre; i += 1) instants.push(maintenant);
   limitesLiens.set(cle, instants);
   return true;
+}
+
+const limitesBlocs = new Map();
+
+function reserverBlocsVerifies(caseId, userId, nombre) {
+  const maintenant = Date.now();
+  if (limitesBlocs.size > LIMITES_EXCEPTIONS_NETTOYAGE) {
+    for (const [cle, instants] of limitesBlocs) {
+      while (instants.length > 0 && instants[0] <= maintenant - FENETRE_EXCEPTIONS_MS) instants.shift();
+      if (instants.length === 0) limitesBlocs.delete(cle);
+    }
+  }
+  const cle = cleNonConfirmee(caseId, userId);
+  const instants = limitesBlocs.get(cle) || [];
+  while (instants.length > 0 && instants[0] <= maintenant - FENETRE_EXCEPTIONS_MS) instants.shift();
+  if (instants.length + nombre > BLOCS_VERIFIES_PAR_MINUTE_MAX) {
+    if (instants.length === 0) limitesBlocs.delete(cle);
+    else limitesBlocs.set(cle, instants);
+    return false;
+  }
+  for (let i = 0; i < nombre; i += 1) instants.push(maintenant);
+  limitesBlocs.set(cle, instants);
+  return true;
+}
+
+function reinitialiserLimiteBlocs() {
+  limitesBlocs.clear();
 }
 
 const INTERVALLE_AUDIT_SUGGESTION_MS = 5000;
@@ -262,6 +294,29 @@ function liensPourAudit(liens) {
   return liens.slice(0, LIENS_AUDIT_MAX).map((r) => ({ t: r.t, id: String(r.id).slice(0, 16) }));
 }
 
+function blocsPourAudit(blocs) {
+  return blocs.slice(0, LIENS_AUDIT_MAX).map((b) => ({
+    type: b.type,
+    id: String(b.ref !== null && typeof b.ref === 'object' ? b.ref.id : b.ref ?? '').slice(0, 16),
+  }));
+}
+
+function blocsAjoutesPourAudit(blocs) {
+  return blocs.slice(0, AJOUTS_AUDIT_MAX).map((b) => ({
+    type: b.type,
+    id: String(b.ref !== null && typeof b.ref === 'object' ? b.ref.id : b.ref ?? '').slice(0, 16),
+    empreinte: b.empreinte,
+  }));
+}
+
+function analysesPourAudit(analyses) {
+  return analyses.slice(0, LIENS_AUDIT_MAX).map((a) => ({ type: a.type, id: String(a.instantane).slice(0, 36) }));
+}
+
+function analysesAjoutesPourAudit(analyses) {
+  return analyses.slice(0, AJOUTS_AUDIT_MAX).map((a) => ({ type: a.type, id: String(a.instantane).slice(0, 36), empreinte: a.empreinte }));
+}
+
 function decoderAwareness(update) {
   const decoder = decoding.createDecoder(new Uint8Array(Buffer.from(update, 'base64')));
   const nombre = decoding.readVarUint(decoder);
@@ -293,6 +348,14 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   let refusExceptionsSupprimes = 0;
   let dernierAuditLien = null;
   let refusLiensSupprimes = 0;
+  let dernierAuditBloc = null;
+  let refusBlocsSupprimes = 0;
+  let dernierAuditAjoutBloc = null;
+  let ajoutsBlocsSupprimes = 0;
+  let dernierAuditAnalyse = null;
+  let refusAnalysesSupprimes = 0;
+  let dernierAuditAjoutAnalyse = null;
+  let ajoutsAnalysesSupprimes = 0;
   let fenetre = { debut: 0, compte: 0 };
   const seau = { instant: Date.now(), jetons: UPDATES_MAX_PAR_SECONDE, octets: OCTETS_MAX_PAR_SECONDE };
 
@@ -671,6 +734,102 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         return;
       }
       if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      const refuserBlocs = async (motif) => {
+        const maintenant = Date.now();
+        if (dernierAuditBloc === null || maintenant - dernierAuditBloc >= intervalleAuditMentionsMs) {
+          const details = { case_id: caseId, blocs: blocsPourAudit(verdict.blocs || []), motif };
+          if (refusBlocsSupprimes > 0) details.refus_supprimes = refusBlocsSupprimes;
+          dernierAuditBloc = maintenant;
+          refusBlocsSupprimes = 0;
+          try {
+            await appendAuditRow(pool, {
+              userId: user?.id ?? null,
+              action: 'report_bloc_source_refuse',
+              entityType: 'report',
+              entityId: caseId,
+              details,
+              ipAddress: null,
+            });
+          } catch (errAudit) {
+            if (logger) logger.warn('[report] source block refusal audit failed', { caseId, err: errAudit?.message });
+          }
+        } else {
+          refusBlocsSupprimes += 1;
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+        socket.emit('report:error', { caseId, code: 'update_refusee' });
+      };
+      if (verdict.blocs && verdict.blocs.length > 0) {
+        if (!reserverBlocsVerifies(caseId, user.id, verdict.blocs.length)) {
+          if (logger) logger.warn('[report] source block rate limited', { caseId, userId: user.id });
+          await refuserBlocs('debit');
+          return;
+        }
+        let verdictBlocs;
+        try {
+          verdictBlocs = await lectureSeule(pool, DELAI_APPARTENANCE, (client) => blocsFige.verifierBlocs(client, caseId, verdict.blocs, { auteur: identiteActeur(user) }));
+        } catch (errBlocs) {
+          if (logger) logger.warn('[report] block check failed', { caseId, err: errBlocs?.message });
+          if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) {
+            socket.emit('report:error', { caseId, code: 'update_refusee' });
+          }
+          return;
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+        if (!verdictBlocs || verdictBlocs.ok !== true) {
+          if (logger) logger.warn('[report] source block refused', { caseId, userId: user.id });
+          await refuserBlocs(verdictBlocs?.raison ?? 'verification');
+          return;
+        }
+      }
+      const refuserAnalyses = async (motif) => {
+        const maintenant = Date.now();
+        if (dernierAuditAnalyse === null || maintenant - dernierAuditAnalyse >= intervalleAuditMentionsMs) {
+          const details = { case_id: caseId, analyses: analysesPourAudit(verdict.analyses || []), motif };
+          if (refusAnalysesSupprimes > 0) details.refus_supprimes = refusAnalysesSupprimes;
+          dernierAuditAnalyse = maintenant;
+          refusAnalysesSupprimes = 0;
+          try {
+            await appendAuditRow(pool, {
+              userId: user?.id ?? null,
+              action: 'report_analyse_refusee',
+              entityType: 'report',
+              entityId: caseId,
+              details,
+              ipAddress: null,
+            });
+          } catch (errAudit) {
+            if (logger) logger.warn('[report] analysis refusal audit failed', { caseId, err: errAudit?.message });
+          }
+        } else {
+          refusAnalysesSupprimes += 1;
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+        socket.emit('report:error', { caseId, code: 'update_refusee' });
+      };
+      if (verdict.analyses && verdict.analyses.length > 0) {
+        if (!reserverBlocsVerifies(caseId, user.id, verdict.analyses.length)) {
+          if (logger) logger.warn('[report] analysis rate limited', { caseId, userId: user.id });
+          await refuserAnalyses('debit');
+          return;
+        }
+        let verdictAnalyses;
+        try {
+          verdictAnalyses = await lectureSeule(pool, DELAI_APPARTENANCE, (client) => analysesService.verifierAnalyses(client, caseId, verdict.analyses));
+        } catch (errAnalyses) {
+          if (logger) logger.warn('[report] analysis check failed', { caseId, err: errAnalyses?.message });
+          if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) {
+            socket.emit('report:error', { caseId, code: 'update_refusee' });
+          }
+          return;
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+        if (!verdictAnalyses || verdictAnalyses.ok !== true) {
+          if (logger) logger.warn('[report] analysis refused', { caseId, userId: user.id });
+          await refuserAnalyses(verdictAnalyses?.raison ?? 'verification');
+          return;
+        }
+      }
       if (verdict.exceptions && verdict.exceptions.length > 0) {
         const poses = verdict.exceptions.filter((e) => e.op === 'pose').length;
         if (poses > 0 && !reserverOperationsException(caseId, user.id, poses)) {
@@ -717,6 +876,66 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
             }
             return;
           }
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      }
+      const nouveauxBlocs = !!(verdict.blocs && verdict.blocs.length > 0);
+      const nouvellesAnalyses = !!(verdict.analyses && verdict.analyses.length > 0);
+      if (nouveauxBlocs || nouvellesAnalyses || verdict.blocsTouches === true) {
+        if (!blocsFusionnesValides(doc, octets, nouveauxBlocs || nouvellesAnalyses)) {
+          if (logger) logger.warn('[report] merged source block refused', { caseId, userId: user.id });
+          if (!nouveauxBlocs && nouvellesAnalyses) await refuserAnalyses('fusion');
+          else await refuserBlocs('fusion');
+          return;
+        }
+      }
+      if (nouveauxBlocs) {
+        const maintenantAjout = Date.now();
+        if (dernierAuditAjoutBloc === null || maintenantAjout - dernierAuditAjoutBloc >= intervalleAuditMentionsMs) {
+          const details = { case_id: caseId, blocs: blocsAjoutesPourAudit(verdict.blocs) };
+          if (verdict.blocs.length > AJOUTS_AUDIT_MAX) details.total = verdict.blocs.length;
+          if (ajoutsBlocsSupprimes > 0) details.ajouts_supprimes = ajoutsBlocsSupprimes;
+          dernierAuditAjoutBloc = maintenantAjout;
+          ajoutsBlocsSupprimes = 0;
+          try {
+            await appendAuditRow(pool, {
+              userId: user?.id ?? null,
+              action: 'report_bloc_source_ajoute',
+              entityType: 'report',
+              entityId: caseId,
+              details,
+              ipAddress: null,
+            });
+          } catch (errAudit) {
+            if (logger) logger.warn('[report] source block audit failed', { caseId, err: errAudit?.message });
+          }
+        } else {
+          ajoutsBlocsSupprimes += 1;
+        }
+        if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      }
+      if (nouvellesAnalyses) {
+        const maintenantAjout = Date.now();
+        if (dernierAuditAjoutAnalyse === null || maintenantAjout - dernierAuditAjoutAnalyse >= intervalleAuditMentionsMs) {
+          const details = { case_id: caseId, analyses: analysesAjoutesPourAudit(verdict.analyses) };
+          if (verdict.analyses.length > AJOUTS_AUDIT_MAX) details.total = verdict.analyses.length;
+          if (ajoutsAnalysesSupprimes > 0) details.ajouts_supprimes = ajoutsAnalysesSupprimes;
+          dernierAuditAjoutAnalyse = maintenantAjout;
+          ajoutsAnalysesSupprimes = 0;
+          try {
+            await appendAuditRow(pool, {
+              userId: user?.id ?? null,
+              action: 'report_analyse_ajoutee',
+              entityType: 'report',
+              entityId: caseId,
+              details,
+              ipAddress: null,
+            });
+          } catch (errAudit) {
+            if (logger) logger.warn('[report] analysis audit failed', { caseId, err: errAudit?.message });
+          }
+        } else {
+          ajoutsAnalysesSupprimes += 1;
         }
         if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
       }
@@ -791,4 +1010,4 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   };
 }
 
-module.exports = { brancherRapport, reinitialiserLimiteExceptions, reinitialiserLimiteLiens, reinitialiserLimiteSuggestion, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };
+module.exports = { brancherRapport, reinitialiserLimiteBlocs, reinitialiserLimiteExceptions, reinitialiserLimiteLiens, reinitialiserLimiteSuggestion, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };
