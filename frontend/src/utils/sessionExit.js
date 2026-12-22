@@ -44,7 +44,7 @@ export function purgerSession() {
   });
 }
 
-export function createSessionExit({ local, session, goToLogin }) {
+export function createSessionExit({ local, session, goToLogin, goHome }) {
   let ended = false;
   return {
     end(reason) {
@@ -55,6 +55,15 @@ export function createSessionExit({ local, session, goToLogin }) {
       purgerSession();
       if (reason) session.setItem(SESSION_NOTICE_KEY, reason);
       if (goToLogin() === false) ended = false;
+      return true;
+    },
+    // Another account signed in from this browser: its tokens are shared by all tabs and must survive.
+    handOver() {
+      if (ended) return false;
+      ended = true;
+      purgeCaseData(session);
+      purgerSession();
+      goHome();
       return true;
     },
   };
@@ -86,4 +95,5 @@ export const sessionExit = createSessionExit({
     window.location.href = '/login';
     return true;
   },
+  goHome: () => { window.location.href = '/'; },
 });
