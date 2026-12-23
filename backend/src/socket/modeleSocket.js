@@ -9,6 +9,7 @@ const {
 } = require('y-protocols/awareness');
 const { cleAutorisee } = require('../services/modeleCarte');
 const { teinte } = require('./reportPresence');
+const { createUpdateQueue } = require('./updateQueue');
 
 const PROTOCOLE_MODELE = 1;
 const UPDATE_CARACTERES_MAX = 131072;
@@ -20,6 +21,7 @@ const CHAMP_MAX = 120;
 const ID_MAX = 2147483647;
 const REJOINDRE_PAR_SECONDE = 2;
 const REJOINDRE_RAFALE = 3;
+const updateQueue = createUpdateQueue();
 const reglages = { intervalleDroitsMs: 15000 };
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
@@ -53,6 +55,7 @@ function encoderAwareness(clientId, clock, etat) {
 
 function brancherModele({ socket, io, pool, collab, droits, presence, user, logger = null }) {
   const abonnements = new Set();
+  const awaitingRejoin = new Map();
   const seau = { instant: Date.now(), jetons: UPDATES_MAX_PAR_SECONDE, octets: OCTETS_MAX_PAR_SECONDE };
   let fenetreAwareness = { debut: 0, compte: 0 };
 
@@ -152,7 +155,13 @@ function brancherModele({ socket, io, pool, collab, droits, presence, user, logg
     if (typeof minuterie.unref === 'function') minuterie.unref();
   }
 
+  function requireRejoin(id, templateId, discardQueued = false) {
+    if (abonnements.has(id)) awaitingRejoin.set(id, discardQueued);
+    erreur(templateId, 'debit');
+  }
+
   function quitter(id) {
+    awaitingRejoin.delete(id);
     if (!abonnements.delete(id)) {
       socket.leave(salleModele(id));
       return;
@@ -222,8 +231,12 @@ function brancherModele({ socket, io, pool, collab, droits, presence, user, logg
       return;
     }
     try {
+      await updateQueue.settled(id);
+      if (!actif(id)) return;
+      doc = await collab.registre.getDoc(pool, id);
       const etat = await collab.etatPourRejoindre(pool, id, doc);
       if (!actif(id)) return;
+      awaitingRejoin.delete(id);
       socket.emit('modele:etat', chargeEtat(id, templateId, etat));
     } catch (err) {
       if (logger) logger.warn('[modele] state failed', { id, err: err?.message });
@@ -246,13 +259,30 @@ function brancherModele({ socket, io, pool, collab, droits, presence, user, logg
     const update = payload && payload.update;
     if (!id || typeof update !== 'string') { repondre(false); return; }
     if (!actif(id)) { repondre(false); return; }
-    if (!debitAutorise(update.length)) { erreur(brut, 'debit'); repondre(false); return; }
+    // Later updates depend on the dropped one, so they are ignored until the client joins again.
+    if (awaitingRejoin.has(id)) { repondre(false); return; }
+    if (!debitAutorise(update.length)) { requireRejoin(id, brut); repondre(false); return; }
     if (update.length > UPDATE_CARACTERES_MAX || !BASE64_RE.test(update)) { erreur(brut, 'update_refusee'); repondre(false); return; }
+    const queued = updateQueue.run(id, String(user.id), (slot) => processUpdate({ id, brut, update, repondre }, slot), {
+      bytes: update.length,
+      onExpire: () => {
+        if (logger) logger.warn('[modele] update expired', { id, userId: user.id });
+        requireRejoin(id, brut, true);
+        repondre(false);
+      },
+    });
+    if (!queued) { requireRejoin(id, brut); repondre(false); return; }
+    await queued;
+  });
+
+  async function processUpdate({ id, brut, update, repondre }, slot) {
     try {
+      if (awaitingRejoin.get(id) || !actif(id)) { repondre(false); return; }
       if (!(await exiger(id, brut))) { repondre(false); return; }
       if (!actif(id)) { repondre(false); return; }
       const octets = new Uint8Array(Buffer.from(update, 'base64'));
-      const verdict = await collab.traiterUpdate(pool, id, octets, user.id);
+      const verdict = await collab.traiterUpdate(pool, id, octets, user.id, () => slot.expired);
+      if (slot.expired) return;
       if (!verdict.ok) {
         if (verdict.compacte) await diffuserEtat(id, brut);
         if (verdict.raison === 'compacte') {
@@ -277,11 +307,12 @@ function brancherModele({ socket, io, pool, collab, droits, presence, user, logg
       }
       repondre(true);
     } catch (err) {
+      if (slot.expired) return;
       if (logger) logger.warn('[modele] rejected update', { id, err: err?.message });
       erreur(brut, 'indisponible');
       repondre(false);
     }
-  });
+  }
 
   socket.on('modele:awareness', async (payload) => {
     const brut = payload && payload.templateId;

@@ -23,6 +23,7 @@ const reportImages = require('../services/reportImages');
 const { appendAuditRow } = require('../services/auditChain');
 const { surRevueModifiee, contexteRevue } = require('../services/reportRevue');
 const { surCommentairesModifies } = require('../services/reportCommentaires');
+const { createUpdateQueue } = require('./updateQueue');
 
 const PROTOCOLE_RAPPORT = 4;
 const CLIENTS_MAX_PAR_UPDATE = 8;
@@ -55,6 +56,7 @@ const normaliser = (id) => (typeof id === 'string' ? id.toLowerCase() : id);
 const salle = (caseId) => `case:${caseId}`;
 const enBase64 = (octets) => Buffer.from(octets).toString('base64');
 const tailles = new Map();
+const updateQueue = createUpdateQueue();
 const seqEnCours = new Map();
 const reclamationsEnCours = new Map();
 const nonConfirmeesGlobales = new Map();
@@ -339,6 +341,7 @@ function encoderAwareness(clientId, clock, etat) {
 
 function brancherRapport({ socket, pool, registre, presence, guard, user, logger = null, retirer = null }) {
   const abonnements = new Set();
+  const awaitingRejoin = new Map();
   const nonConfirmees = new Set();
   let dernierAuditMention = null;
   let dernierAuditImage = null;
@@ -477,6 +480,7 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
 
   function quitterDossier(caseId) {
     if (!abonnements.delete(caseId)) return;
+    awaitingRejoin.delete(caseId);
     nettoyerPresence(caseId);
     const dernier = registre.subscriberCount(caseId) <= 1;
     registre.releaseDoc(pool, caseId).catch(() => {});
@@ -520,6 +524,17 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
       socket.emit('report:error', err && err.code === 'historique_indisponible' ? { caseId, code: 'historique' } : { caseId });
       return;
     }
+    await updateQueue.settled(caseId);
+    if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+    try {
+      doc = await registre.getDoc(pool, caseId);
+    } catch (err) {
+      if (logger) logger.warn('[report] state failed', { caseId, err: err?.message });
+      socket.emit('report:error', { caseId });
+      return;
+    }
+    if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+    awaitingRejoin.delete(caseId);
     socket.emit('report:state', {
       caseId,
       update: enBase64(registre.encodeState(doc)),
@@ -532,11 +547,33 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
     const caseId = normaliser((payload || {}).caseId);
     if (!caseId || typeof update !== 'string') return;
     if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
-    if (!debitAutorise(update.length)) {
-      socket.emit('report:error', { caseId, code: 'debit' });
+    // Later updates depend on the dropped one, so they are ignored until the client joins again.
+    if (awaitingRejoin.has(caseId)) return;
+    if (!debitAutorise(update.length)) { requireRejoin(caseId); return; }
+    if (update.length > TAILLE_MAX_UPDATE) {
+      socket.emit('report:error', { caseId, code: 'taille' });
       return;
     }
-    if (update.length > TAILLE_MAX_UPDATE || !BASE64_RE.test(update)) return;
+    if (!BASE64_RE.test(update)) return;
+    const queued = updateQueue.run(caseId, String(user.id), (slot) => processUpdate(caseId, update, slot), {
+      bytes: update.length,
+      onExpire: () => {
+        if (logger) logger.warn('[report] update expired', { caseId, userId: user.id });
+        requireRejoin(caseId, true);
+      },
+    });
+    if (!queued) { requireRejoin(caseId); return; }
+    await queued;
+  });
+
+  function requireRejoin(caseId, discardQueued = false) {
+    if (!abonnements.has(caseId)) return;
+    awaitingRejoin.set(caseId, discardQueued);
+    socket.emit('report:error', { caseId, code: 'debit' });
+  }
+
+  async function processUpdate(caseId, update, slot) {
+    if (awaitingRejoin.get(caseId) || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
     if (!(await guard(caseId))) return;
     if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
     try {
@@ -568,11 +605,13 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         const revue = await contexteRevue(pool, caseId, user.id);
         contexte = { userId: String(user.id).toLowerCase(), suggestionSeule: revue.suggestionSeule === true, demandeurRevue: revue.demandeurRevue ?? null };
       } catch (errRevue) {
+        if (slot.expired) return;
         if (logger) logger.warn('[report] review context failed', { caseId, err: errRevue?.message });
         socket.emit('report:error', { caseId, code: 'update_refusee' });
         return;
       }
       if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
+      if (slot.expired) return;
       const verdict = validerUpdateRapport(doc, octets, contexte);
       if (!verdict.ok) {
         if (logger) logger.warn('[report] update refused', { caseId, userId: user.id, raison: verdict.raison });
@@ -859,6 +898,7 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
           socket.emit('report:error', { caseId, code: 'update_refusee' });
           return;
         }
+        if (slot.expired) return;
         for (const ligne of exceptionsPourAudit(verdict.exceptions)) {
           try {
             await appendAuditRow(pool, {
@@ -889,6 +929,7 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
           return;
         }
       }
+      if (slot.expired) return;
       if (nouveauxBlocs) {
         const maintenantAjout = Date.now();
         if (dernierAuditAjoutBloc === null || maintenantAjout - dernierAuditAjoutBloc >= intervalleAuditMentionsMs) {
@@ -939,6 +980,7 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         }
         if (!socket.connected || !abonnements.has(caseId) || !dansLaSalle(caseId)) return;
       }
+      if (slot.expired) return;
       if (!registre.appliquerUpdateAudite(pool, caseId, octets, { userId: user?.id ?? null })) return;
       for (const id of ids) {
         if ((meta.to.get(id) ?? 0) > (meta.from.get(id) ?? 0)) {
@@ -947,12 +989,13 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
         }
       }
     } catch (err) {
+      if (slot.expired) return;
       if (logger) logger.warn('[report] rejected update', { caseId, err: err?.message });
       if (socket.connected && abonnements.has(caseId) && dansLaSalle(caseId)) socket.emit('report:error', { caseId, code: 'update_refusee' });
       return;
     }
     socket.to(salle(caseId)).emit('report:update', { caseId, update });
-  });
+  }
 
   socket.on('report:awareness', async (payload) => {
     const { update } = payload || {};
@@ -1010,4 +1053,4 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
   };
 }
 
-module.exports = { brancherRapport, reinitialiserLimiteBlocs, reinitialiserLimiteExceptions, reinitialiserLimiteLiens, reinitialiserLimiteSuggestion, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };
+module.exports = { brancherRapport, updateQueue, reinitialiserLimiteBlocs, reinitialiserLimiteExceptions, reinitialiserLimiteLiens, reinitialiserLimiteSuggestion, reinitialiserLiaisonsNonConfirmees, reglerFenetreNonConfirmees, reglerIntervalleAuditMentions };

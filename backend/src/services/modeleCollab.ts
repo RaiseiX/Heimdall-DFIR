@@ -78,7 +78,7 @@ export type ResultatTraitement =
   | { ok: true; cles: string[]; journal: Array<{ u: string; c: string; t: number }> }
   | { ok: false; raison: string; compacte?: boolean };
 
-export async function traiterUpdate(pool: Pool, id: string, octets: Uint8Array, userId: string): Promise<ResultatTraitement> {
+export async function traiterUpdate(pool: Pool, id: string, octets: Uint8Array, userId: string, isExpired: () => boolean = () => false): Promise<ResultatTraitement> {
   if (!registre.isLive(id)) return { ok: false, raison: 'indisponible' };
   const doc = await registre.getDoc(pool, id);
   if (!etats.has(id)) return { ok: false, raison: 'indisponible' };
@@ -97,6 +97,7 @@ export async function traiterUpdate(pool: Pool, id: string, octets: Uint8Array, 
   }
   if (!verdict.ok) return { ok: false, raison: verdict.raison };
   if (!registre.isLive(id) || etats.get(id)?.generation !== generation) return { ok: false, raison: 'compacte' };
+  if (isExpired()) return { ok: false, raison: 'indisponible' };
   registre.applyRemoteUpdate(pool, id, octets, userId);
   const etat = etats.get(id);
   if (etat?.taille) etat.taille.octets += octets.length;
