@@ -71,6 +71,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 
 ### Fixed
 
+- **Text no longer lost when typing fast in the report editor** — the server checked several edits of one report at the same time, so in an empty section the letters could be checked before their paragraph existed, and the editor switched to read-only. Edits of one report, and of one report template, are now handled one at a time in the order they arrive. After a rate limit or a reconnection, the editor resends what is missing instead of closing.
 - **Report PDFs destroyed with their case** — permanently deleting a case removed the evidence and the database rows but left the exported report PDFs in the upload folder. They are now wiped through the same journaled procedure, including PDFs left by an interrupted export, and the audit entry gives their number. PDFs left by cases deleted before this version are not cleaned up.
 - **Signing in from a second tab no longer signs out every tab** — the first tab, whose session had been closed, cleared the tokens shared by all tabs within a minute. It now picks up the new session, or goes back to the home page if another account signed in.
 - **Report sections made only of images or blocks** — a section without any typed text was treated as empty: it was left out of the PDF when no other section had text, AI text could be generated in its place, and a mandatory section blocked the final version. It now counts as written, and the outline shows how many blocks it holds.
