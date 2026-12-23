@@ -4,6 +4,7 @@ import { toB64, fromB64 } from './base64';
 
 export const PROTOCOLE_RAPPORT = 4;
 const DELAI_REJOIN_MS = 1000;
+const JOIN_TIMEOUT_MS = 25000;
 
 export function createCollabProvider(socket, caseId, doc, canal, { onState } = {}) {
   const onLocalUpdate = (update, origin) => {
@@ -52,6 +53,8 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
   const origine = { provider: 'report' };
   let detached = false;
   let minuterie = null;
+  let synced = false;
+  let joinTimer = null;
   const clientsPropres = new Set([doc.clientID]);
 
   const memeDossier = (msg) => msg?.caseId === caseId;
@@ -59,6 +62,8 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
   const onLocalUpdate = (update, origin) => {
     if (origin === origine) return;
     clientsPropres.add(doc.clientID);
+    // Unsent edits are resent in one piece once the server state arrives.
+    if (!synced) return;
     socket.emit('report:update', { caseId, update: toB64(update) });
   };
   const renvoyerManquant = (etatServeur) => {
@@ -84,6 +89,8 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
     if (!memeDossier(msg)) return;
     Y.applyUpdate(doc, fromB64(msg.update), origine);
     renvoyerManquant(msg.update);
+    synced = true;
+    clearTimeout(joinTimer);
     if (typeof msg.awareness === 'string') {
       appliquerAwarenessDistante(awareness, msg.awareness);
     }
@@ -105,7 +112,16 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
     if (!memeDossier(msg)) return;
     if (onRestauration) onRestauration({ caseId: msg.caseId, par: msg.par, numero_source: msg.numero_source });
   };
-  const join = () => socket.emit('report:join', { caseId, v: PROTOCOLE_RAPPORT });
+  const join = () => {
+    synced = false;
+    clearTimeout(joinTimer);
+    joinTimer = setTimeout(() => {
+      if (detached || synced || socket.connected === false) return;
+      join();
+      if (onError) onError();
+    }, JOIN_TIMEOUT_MS);
+    socket.emit('report:join', { caseId, v: PROTOCOLE_RAPPORT });
+  };
   const onConnect = () => {
     join();
     liaison.renvoyer();
@@ -114,6 +130,7 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
   const detach = ({ envoyerRetrait }) => {
     if (detached) return;
     detached = true;
+    clearTimeout(joinTimer);
     if (minuterie) clearTimeout(minuterie);
     minuterie = null;
     doc.off('update', onLocalUpdate);
@@ -135,15 +152,19 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
     detach({ envoyerRetrait: false });
     if (onObsolete) onObsolete();
   }
+  function scheduleRejoin() {
+    if (minuterie) return;
+    minuterie = setTimeout(() => {
+      minuterie = null;
+      if (!detached) join();
+    }, DELAI_REJOIN_MS);
+  }
   function onErrorMsg(msg) {
     if (!memeDossier(msg)) return;
     const code = msg?.code;
     if (code === 'debit') {
-      if (minuterie) return;
-      minuterie = setTimeout(() => {
-        minuterie = null;
-        if (!detached) join();
-      }, DELAI_REJOIN_MS);
+      synced = false;
+      scheduleRejoin();
       return;
     }
     if (code === 'update_refusee' || code === 'taille' || code === 'quota') {
@@ -155,6 +176,7 @@ export function createReportCollabProvider(socket, caseId, doc, { onState, onObs
       if (onError) onError(code);
       return;
     }
+    if (!synced) scheduleRejoin();
     if (onError) onError();
   }
   function onAccessRevoked(msg) {
