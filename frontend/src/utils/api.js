@@ -290,6 +290,13 @@ export const reportsAPI = {
     const params = { ...(target?.audience ? { audience: target.audience } : {}), ...(target?.tlp ? { tlp: target.tlp } : {}) };
     return Object.keys(params).length ? api.get(url, { params }) : api.get(url);
   },
+  pseudonymSummary: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/pseudonyms/summary`),
+  pseudonyms: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/pseudonyms`),
+  pseudonymSuggestions: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/pseudonyms/suggestions`),
+  addPseudonym: (caseId, terms) => api.post(`/reports/${encodeURIComponent(caseId)}/pseudonyms`, { terms }),
+  addPseudonymTerm: (caseId, personId, term) => api.post(`/reports/${encodeURIComponent(caseId)}/pseudonyms/${encodeURIComponent(personId)}/terms`, term),
+  removePseudonymTerm: (caseId, personId, termId) => api.delete(`/reports/${encodeURIComponent(caseId)}/pseudonyms/${encodeURIComponent(personId)}/terms/${encodeURIComponent(termId)}`),
+  dismissPseudonym: (caseId, term) => api.post(`/reports/${encodeURIComponent(caseId)}/pseudonyms/dismissals`, { term }),
   audienceTemplates: (caseId) => api.get(`/reports/templates/cases/${encodeURIComponent(caseId)}/audiences`),
   setAudienceTemplates: (caseId, body) => api.put(`/reports/templates/cases/${encodeURIComponent(caseId)}/audiences`, body),
   revue: (caseId, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/revue`, { signal: opts.signal }),

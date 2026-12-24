@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { AUDIENCES, TLP_LEVELS, TLP_LABELS } from './collab/restriction.js';
 import { audienceLabel, isBelowReportTlp } from './exportTarget';
 import useAudienceTemplates from './useAudienceTemplates';
+import PseudonymOption from './pseudonyms/PseudonymOption';
 import './exportTarget.css';
 
-export default function ExportTargetPicker({ caseId, target, onChange, reportTlp = null, disabled = false }) {
+export default function ExportTargetPicker({ caseId, target, onChange, reportTlp = null, disabled = false, pseudonyms = null }) {
   const { t } = useTranslation();
   const k = (key, o) => t(`casedetail.report_export.${key}`, o);
   const id = useId();
@@ -62,6 +63,7 @@ export default function ExportTargetPicker({ caseId, target, onChange, reportTlp
           )}
         </div>
       )}
+      {pseudonyms && <PseudonymOption pseudonyms={pseudonyms} disabled={disabled} />}
     </div>
   );
 }

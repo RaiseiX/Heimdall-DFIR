@@ -2,9 +2,12 @@ import { planDuModele, titresDuPlan } from './style/planModele';
 import { SECTIONS_EDITEUR } from './editor/sections';
 import { isTargeted, serverFilename } from './exportTarget';
 
-const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale', 'audience_not_approved', 'invalid_target', 'tlp_below_report', 'target_requires_draft', 'invalid_annex_confirmation', 'annex_items_unconfirmed'];
+const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale', 'audience_not_approved', 'invalid_target', 'tlp_below_report', 'target_requires_draft', 'invalid_annex_confirmation', 'annex_items_unconfirmed', 'pseudonyms_empty', 'residual_names', 'pseudonyms_unconfirmed', 'pseudonym_choice_required'];
 
 const listeDeCles = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+
+const readPseudonymRequest = (d) => (/^[0-9a-f]{64}$/.test(d?.digest) && Number.isInteger(d.people) && Number.isInteger(d.images)
+  ? { digest: d.digest, people: d.people, images: d.images } : null);
 
 export async function lancerGeneration(api, caseId, opts, messageDefaut) {
   try {
@@ -38,6 +41,7 @@ export async function lancerGeneration(api, caseId, opts, messageDefaut) {
       diffusion: null,
       ...(corps?.code === 'verification_non_confirmee' && corps.details && typeof corps.details === 'object' ? { verification: corps.details } : {}),
       ...(corps?.code === 'annex_items_unconfirmed' ? { removal: corps.details } : {}),
+      ...(corps?.code === 'pseudonyms_unconfirmed' ? { pseudonyms: readPseudonymRequest(corps.details) } : {}),
     };
   }
 }
@@ -60,11 +64,12 @@ export function messageDiffusion(t, code, sections, libelle) {
   return t(cle, { sections: (sections || []).map(libelle).join(', ') });
 }
 
-export function optionsDiffusion(opts, { diffusion, confirmation, annexConfirmation } = {}) {
+export function optionsDiffusion(opts, { diffusion, confirmation, annexConfirmation, pseudonymConfirmation } = {}) {
   const choix = diffusion === 'finale' ? 'finale' : 'brouillon';
   const sortie = { ...opts, diffusion: choix };
   if (choix === 'finale' && confirmation) sortie.confirmation_verification = confirmation;
   if (annexConfirmation) sortie.annex_items_confirmation = annexConfirmation;
+  if (choix === 'finale' && pseudonymConfirmation) sortie.pseudonym_confirmation = pseudonymConfirmation;
   return sortie;
 }
 

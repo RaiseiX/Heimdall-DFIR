@@ -14,7 +14,10 @@ const { resoudreLiensPourPdf, preuvesCitees } = require('../services/reportLiens
 const { attribuerNumeros } = require('../services/reportPieces');
 const { confianceEffective } = require('../services/reportConfiance');
 const { preparerExportNeutralise } = require('../services/reportExportNeutralisation');
-const { resoudreImagesPourPdf, contientImages } = require('../services/reportImages');
+const exportPseudonyms = require('../services/reportExportPseudonyms');
+const { createReplacer } = require('../services/reportPseudonyms');
+const { readTable, readSummary } = require('../services/reportPseudonymStore');
+const { resoudreImagesPourPdf, contientImages, imageHashes } = require('../services/reportImages');
 const { resoudreAnalysesPourPdf } = require('../services/reportAnalyses');
 const { loadAnnexData } = require('../services/reportExportData');
 const {
@@ -408,6 +411,8 @@ async function modeleDuPublic(caseId, audience) {
 // Reports with a marking are named after it, so that two audiences cannot be confused. No removal count in the name.
 function nomTelechargement(report, caseNumber, version) {
   const marked = Boolean(report.tlp) || (Boolean(report.audience) && report.audience !== 'full');
+  // The case number may hold a name; the stored title already carries the replaced one.
+  if (report.pseudonymized) return exportFilename(report.title.replace(/^Rapport - /, ''), report.audience, report.tlp, version);
   return marked ? exportFilename(caseNumber, report.audience, report.tlp, version) : `${report.title}.pdf`;
 }
 
@@ -462,7 +467,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (!(err instanceof templatesStore.ErreurModeleStore)) return;
     if (err.code !== 'passages_ia_non_valides' && err.code !== 'sections_obligatoires_vides' && err.code !== 'verification_non_confirmee'
       && err.code !== 'revue_non_approuvee' && err.code !== 'suggestions_en_attente'
-      && err.code !== 'audience_not_approved' && err.code !== 'annex_items_unconfirmed') return;
+      && err.code !== 'audience_not_approved' && err.code !== 'annex_items_unconfirmed'
+      && err.code !== 'pseudonyms_unconfirmed' && err.code !== 'residual_names') return;
     try {
       await auditCritical(pool, req.user.id, 'report_export_refused', 'case', caseId, {
         case_id: caseId,
@@ -527,6 +533,16 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (annexConfirmation !== null && !(typeof annexConfirmation === 'string' && /^[0-9a-f]{64}$/.test(annexConfirmation))) {
       return res.status(400).json({ error: 'Confirmation des annexes invalide', code: 'invalid_annex_confirmation' });
     }
+    const pseudonymize = req.body?.pseudonymize ?? false;
+    if (typeof pseudonymize !== 'boolean') return res.status(400).json({ error: 'Option de pseudonymes invalide', code: 'invalid_pseudonymize' });
+    if (pseudonymize && req.body?.use_draft !== true) {
+      return res.status(400).json({ error: 'Les pseudonymes exigent le brouillon', code: 'pseudonyms_require_draft' });
+    }
+    const pseudonymConfirmation = req.body?.pseudonym_confirmation ?? null;
+    if (pseudonymConfirmation !== null && !(typeof pseudonymConfirmation === 'object' && /^[0-9a-f]{64}$/.test(String(pseudonymConfirmation.digest))
+      && Number.isInteger(pseudonymConfirmation.images) && pseudonymConfirmation.images >= 0)) {
+      return res.status(400).json({ error: 'Confirmation des pseudonymes invalide', code: 'invalid_pseudonym_confirmation' });
+    }
     const diffusion = req.body?.use_draft === true && !apercu ? (diffusionDemandee || 'brouillon') : null;
     if (apercu) {
       if (apercusEnCours.has(req.user.id)) return res.status(429).json({ error: 'Aperçu déjà en cours' });
@@ -585,6 +601,20 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
 
     if (caseResult.rows.length === 0) return res.status(404).json({ error: 'Cas non trouvé' });
     const caseData = caseResult.rows[0];
+
+    let pseudonyms = null;
+    if ((req.body?.pseudonymize ?? null) === null && ['executive', 'technical'].includes(requested.audience)) {
+      const { people } = await readSummary(pool, caseId);
+      if (people > 0) {
+        throw new templatesStore.ErreurModeleStore(409, 'pseudonym_choice_required', 'La table des pseudonymes contient des personnes : indiquez si les noms sont remplacés');
+      }
+    }
+    if (pseudonymize) {
+      const { people, entries, digest } = await readTable(pool, caseId);
+      const listed = people.filter((p) => p.terms.length > 0).length;
+      if (listed === 0) throw new templatesStore.ErreurModeleStore(409, 'pseudonyms_empty', 'La table des pseudonymes est vide');
+      pseudonyms = { replacer: createReplacer(entries), audit: { people: listed, digest } };
+    }
 
     const annexData = await loadAnnexData(pool, caseId);
 
@@ -659,11 +689,24 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       }
     };
 
+    const checkPseudonyms = (frozen) => {
+      if (!pseudonyms || !finale) return;
+      const hashes = imageHashes(brouillonDepuisEtat(frozen.ydoc).blocs);
+      const images = hashes.length;
+      const { people } = pseudonyms.audit;
+      const digest = crypto.createHash('sha256').update([pseudonyms.audit.digest, ...hashes.sort()].join('\n')).digest('hex');
+      if (pseudonymConfirmation?.digest !== digest || pseudonymConfirmation.images !== images) {
+        throw new templatesStore.ErreurModeleStore(409, 'pseudonyms_unconfirmed',
+          'Les pseudonymes et les images doivent être vérifiés avant une version finale', { digest, people, images });
+      }
+      pseudonyms.audit.images_confirmed = images;
+    };
+
     if (useDraft && !apercu) {
       let fige;
       try {
         fige = await figerVersionExport(caseId, req.user.id, req.ip, modeleRetenu.revisionId, {
-          diffusion, contenu: modeleRetenu.contenu, confirmation: confirmationVerification, target: requested, checkView: checkAnnexItems,
+          diffusion, contenu: modeleRetenu.contenu, confirmation: confirmationVerification, target: requested, checkView: (frozen) => { checkAnnexItems(frozen); checkPseudonyms(frozen); },
         });
       } catch (refus) {
         await tracerRefusExport(refus, caseId, diffusion);
@@ -734,7 +777,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const evidence   = annexData.evidence;
     const highlighted = evidence.filter(e => e.is_highlighted);
 
-    const exportNeutralise = preparerExportNeutralise({
+    let exportData = {
       pdfInfo: {
         Title: `Rapport Forensique - ${caseData.case_number}`,
         Author: req.user.full_name,
@@ -779,7 +822,17 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       org, classification, footerText, accentColor,
       generatedBy: req.user.full_name,
       ...(distribution ? { distribution } : {}),
-    }, { confiance });
+    };
+    if (pseudonyms) {
+      exportData = { ...exportPseudonyms.pseudonymizeExport(exportData, pseudonyms.replacer), pseudonymized: true };
+      const areas = exportPseudonyms.residualNames(exportData, pseudonyms.replacer);
+      if (areas.length > 0) {
+        const refusal = new templatesStore.ErreurModeleStore(409, 'residual_names', 'Des noms de la table restent dans cet export', { areas });
+        await tracerRefusExport(refusal, caseId, diffusion);
+        throw refusal;
+      }
+    }
+    const exportNeutralise = preparerExportNeutralise(exportData, { confiance, analysesVerified: pseudonyms !== null });
     const { pdfInfo, ...donneesNeutralisees } = exportNeutralise.donnees;
     neutralisationAudit = {
       regle: 'r1',
@@ -822,6 +875,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       tlp: view.target.tlp,
       template_revision_id: modeleRetenu.revisionId,
       filtered_content_sha256: view.filteredSha256,
+      ...(pseudonyms ? { pseudonyms: pseudonyms.audit } : {}),
       excluded_sections: view.excludedSections,
       removed_sections: view.removedSections,
       emptied_sections: view.emptiedSections,
@@ -830,7 +884,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
 
     const rendu = renderReport(doc, {
       ...donneesNeutralisees,
-      modeleContenu: withPageMargins(modeleRetenu.contenu, view ? pageMarginsOf(view.ydoc) : null),
+      modeleContenu: withPageMargins(exportData.modeleContenu, view ? pageMarginsOf(view.ydoc) : null),
       fabriqueDoc: () => ouvrirDocument(modeleRetenu.contenu, { Title: 'mesure' }).doc,
       images,
       styleBlocs: { ...styleBlocs, palette: resoudrePalette(modeleRetenu.contenu) },
@@ -874,10 +928,10 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         const reportResult = await exporterEnTransaction(async (client) => {
           const inseree = await client.query(
             `INSERT INTO reports (case_id, title, content, generated_by, file_path, report_version_id, pdf_sha256,
-                                  audience, tlp, template_revision_id, filtered_content_sha256)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
-            [caseId, `Rapport - ${caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256,
-              view.target.audience ?? 'full', view.target.tlp, modeleRetenu.revisionId, view.filteredSha256]
+                                  audience, tlp, template_revision_id, filtered_content_sha256, pseudonymized, pseudonym_digest)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+            [caseId, `Rapport - ${pseudonyms ? pseudonyms.replacer.replace(caseData.case_number) : caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256,
+              view.target.audience ?? 'full', view.target.tlp, modeleRetenu.revisionId, view.filteredSha256, pseudonyms !== null, pseudonyms?.audit.digest ?? null]
           );
           await auditCritical(client, req.user.id, 'report_export', 'report', inseree.rows[0].id, {
             case_id: caseId,
@@ -990,7 +1044,7 @@ router.get('/download/:id', authenticate, async (req, res) => {
     }
 
     let filename = `${report.title}.pdf`;
-    if (report.tlp || (report.audience && report.audience !== 'full')) {
+    if (report.pseudonymized || report.tlp || (report.audience && report.audience !== 'full')) {
       const named = await pool.query(
         'SELECT c.case_number, v.numero FROM report_versions v JOIN cases c ON c.id = v.case_id WHERE v.id = $1',
         [report.report_version_id],
