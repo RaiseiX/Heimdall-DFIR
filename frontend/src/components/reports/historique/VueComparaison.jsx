@@ -7,6 +7,7 @@ import { restrictionLabel } from '../collab/restriction.js';
 import '../editor/restriction.css';
 import { useChargement } from './useChargement';
 import EtatChargement, { erreurVue } from './EtatChargement';
+import { MARGIN_SIDES } from '../page/pageMargins';
 
 const MARQUES = { identique: '', ajoute: '+', supprime: '−', modifie: '~' };
 
@@ -97,6 +98,15 @@ function MetaChange({ change, name, empty }) {
   );
 }
 
+function MarginsChange({ change }) {
+  const { t } = useTranslation();
+  if (!change) return null;
+  const k = (key, o) => t(`casedetail.redaction.page.${key}`, o);
+  const label = (margins) => MARGIN_SIDES.filter((side) => margins && Number.isFinite(margins[side]))
+    .map((side) => `${k(`side_${side}`)} ${k('value', { value: margins[side] })}`).join(', ') || k('history_template');
+  return <p className="fl-restricted-passage-label">{k('history', { before: label(change.before), after: label(change.after) })}</p>;
+}
+
 function Resume({ resume, restrictionOnly }) {
   const { t } = useTranslation();
   const h = (cle, o) => t(`casedetail.redaction.historique.${cle}`, o);
@@ -129,8 +139,9 @@ export default function VueComparaison({ caseId, de }) {
   return (
     <div className="fl-hist-comparaison">
       {donnees.tronque && <p className="fl-hist-pied" role="status">{h('tronque')}</p>}
-      <Resume resume={resume} restrictionOnly={Boolean(donnees.tlp) || sections.some((s) => s.audiences || (s.unites || []).some((u) => u.restriction && !sameRestriction(u.restriction.before, u.restriction.after)))} />
+      <Resume resume={resume} restrictionOnly={Boolean(donnees.tlp) || Boolean(donnees.page_margins) || sections.some((s) => s.audiences || (s.unites || []).some((u) => u.restriction && !sameRestriction(u.restriction.before, u.restriction.after)))} />
       <MetaChange change={donnees.tlp} name="tlp" empty={k('restriction.tlp_none')} />
+      <MarginsChange change={donnees.page_margins} />
       {sections.map((s) => (
         <section key={s.cle} className="fl-hist-section">
           <h3>{libelleSection(k, s.cle)}</h3>

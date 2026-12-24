@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { reportsAPI } from '../../../utils/api';
 import { chargerPolices, variablesCss } from './styleModele';
+import { safeLayout } from '../page/pageMargins';
 
-const INITIAL = { statut: 'integre', variables: null, modele: null, confiance: null };
+const INITIAL = { statut: 'integre', variables: null, modele: null, confiance: null, layout: null };
 
 const confianceSure = (n) => (n && n.confiance && typeof n.confiance === 'object' ? n.confiance : null);
 
@@ -29,14 +30,15 @@ export default function useStyleModele(caseId) {
       const modele = modeleSur(data && data.modele);
       const confiance = confianceSure(data && data.neutralisation);
       if (!variables) {
-        setEtat({ statut: 'integre', variables: null, modele, confiance });
+        setEtat({ statut: 'integre', variables: null, modele, confiance, layout: null });
         return;
       }
-      setEtat({ statut: 'polices', variables, modele, confiance });
+      const layout = safeLayout(data.page);
+      setEtat({ statut: 'polices', variables, modele, confiance, layout });
       const resultat = await chargerPolices(data.polices, { lire: lirePolice });
-      if (actif) setEtat({ statut: resultat === 'pret' ? 'pret' : 'polices_indisponibles', variables, modele, confiance });
+      if (actif) setEtat({ statut: resultat === 'pret' ? 'pret' : 'polices_indisponibles', variables, modele, confiance, layout });
     }).catch(() => {
-      if (actif) setEtat({ statut: 'erreur', variables: null, modele: null, confiance: null });
+      if (actif) setEtat({ statut: 'erreur', variables: null, modele: null, confiance: null, layout: null });
     });
     return () => { actif = false; };
   }, [caseId, essai]);
