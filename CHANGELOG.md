@@ -72,6 +72,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 
 ### Fixed
 
+- **Long indicators printed in full in report PDFs**: the indicator table cut any value after 59 characters, so a SHA-256 lost its last 5. A SHA-256 now fits on one line at the default margins, and longer values wrap.
 - **Report PDFs follow the margins of their template** — the text written in the editor kept the default width in the PDF, whatever margins the template set. It now stays inside them, so the next PDF of a report whose template has its own margins may be laid out differently.
 - **Text no longer lost when typing fast in the report editor** — the server checked several edits of one report at the same time, so in an empty section the letters could be checked before their paragraph existed, and the editor switched to read-only. Edits of one report, and of one report template, are now handled one at a time in the order they arrive. After a rate limit or a reconnection, the editor resends what is missing instead of closing.
 - **Report PDFs destroyed with their case** — permanently deleting a case removed the evidence and the database rows but left the exported report PDFs in the upload folder. They are now wiped through the same journaled procedure, including PDFs left by an interrupted export, and the audit entry gives their number. PDFs left by cases deleted before this version are not cleaned up.
