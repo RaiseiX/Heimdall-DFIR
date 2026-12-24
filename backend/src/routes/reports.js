@@ -28,6 +28,7 @@ const { SECTIONS_NARRATIF } = require('../services/reportDraftMigration');
 const Y = require('yjs');
 const { brouillonDepuisEtat } = require('../services/reportBrouillonEtat');
 const { reglagesMiseEnPage } = require('../services/reportCanonique');
+const { pageMarginsOf, withPageMargins } = require('../services/reportPageMargins');
 const { creerVersion, hashDepuisYdoc, verrouillerVersions } = require('../services/reportHistoryStore');
 const { HASH_ALGO } = require('../services/reportCanonique');
 const { reserverVersionLourde, reserverRenduImages, repondreLimite } = require('../services/reportRateLimite');
@@ -824,7 +825,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
 
     const rendu = renderReport(doc, {
       ...donneesNeutralisees,
-      modeleContenu: modeleRetenu.contenu,
+      modeleContenu: withPageMargins(modeleRetenu.contenu, view ? pageMarginsOf(view.ydoc) : null),
       fabriqueDoc: () => ouvrirDocument(modeleRetenu.contenu, { Title: 'mesure' }).doc,
       images,
       styleBlocs: { ...styleBlocs, palette: resoudrePalette(modeleRetenu.contenu) },

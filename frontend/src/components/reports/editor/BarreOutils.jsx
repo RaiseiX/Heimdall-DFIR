@@ -32,7 +32,7 @@ const STYLES = [
   { id: 'titre3', niveau: 3, cle: 'style_3' },
 ];
 
-export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onBloc, blocsMasques = false, onEchap, barreRef, onRestrict, reportTlp = null, onReportTlp }) {
+export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onBloc, blocsMasques = false, onEchap, barreRef, onRestrict, reportTlp = null, onReportTlp, onMargins }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
   const maj = usePlus();
@@ -129,6 +129,18 @@ export default function BarreOutils({ editor, doc = null, desactive, onLien, onC
         caseMiseEnPage('table_matieres', k('mise_en_page_table_matieres')),
         caseMiseEnPage('liste_figures', k('mise_en_page_liste_figures')),
         caseMiseEnPage('titres_numerotes', k('mise_en_page_titres_numerotes')),
+        ...(onMargins ? [
+          { sep: true },
+          {
+            id: 'margins',
+            libelle: t('casedetail.redaction.page.menu'),
+            onSelect: () => {
+              const anchor = menu.ancre;
+              setMenu(null);
+              onMargins(anchor);
+            },
+          },
+        ] : []),
         ...(onReportTlp ? [
           { sep: true },
           { groupe: t(`casedetail.redaction.restriction.${blocsMasques ? 'report_tlp_locked' : 'report_tlp'}`) },

@@ -2723,6 +2723,33 @@
       "type_minio": "stockage MinIO"
     },
     "redaction": {
+      "page": {
+        "menu": "Marges et règles…",
+        "history": "Marges de la page : {{before}} → {{after}}",
+        "history_template": "celles du modèle",
+        "title": "Marges de ce rapport",
+        "side_top": "Haut",
+        "side_bottom": "Bas",
+        "side_left": "Gauche",
+        "side_right": "Droite",
+        "margin_top": "Marge du haut",
+        "margin_bottom": "Marge du bas",
+        "margin_left": "Marge de gauche",
+        "margin_right": "Marge de droite",
+        "field": "{{side}} (mm)",
+        "value": "{{value}} mm",
+        "writing_width": "Largeur d'écriture",
+        "show_rulers": "Afficher les règles",
+        "too_narrow": "Règles masquées : la zone de rédaction est trop étroite. Élargissez la fenêtre.",
+        "from_template": "Marges du modèle « {{name}} ».",
+        "customized": "Marges différentes du modèle « {{name}} ».",
+        "adjusted": "{{side}} : {{value}} mm. Valeurs entières, de {{min}} à {{max}} mm.",
+        "reviewer": "Le relecteur ne peut pas modifier les marges.",
+        "unavailable": "Modification impossible tant que le rapport n'est pas synchronisé.",
+        "scope": "Le PDF utilise ces marges pour le rapport complet et pour les trois publics. Le modèle ne change pas.",
+        "reset": "Revenir aux marges du modèle",
+        "close": "Fermer"
+      },
       "plein": {
         "titre": "Rapport en pleine page",
         "retour": "Retour au dossier",

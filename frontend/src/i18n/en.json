@@ -2723,6 +2723,33 @@
       "type_minio": "MinIO storage"
     },
     "redaction": {
+      "page": {
+        "menu": "Margins and rulers…",
+        "history": "Page margins: {{before}} → {{after}}",
+        "history_template": "those of the template",
+        "title": "Margins of this report",
+        "side_top": "Top",
+        "side_bottom": "Bottom",
+        "side_left": "Left",
+        "side_right": "Right",
+        "margin_top": "Top margin",
+        "margin_bottom": "Bottom margin",
+        "margin_left": "Left margin",
+        "margin_right": "Right margin",
+        "field": "{{side}} (mm)",
+        "value": "{{value}} mm",
+        "writing_width": "Writing width",
+        "show_rulers": "Show rulers",
+        "too_narrow": "Rulers hidden: the writing area is too narrow. Widen the window.",
+        "from_template": "Margins of the template “{{name}}”.",
+        "customized": "Margins differ from the template “{{name}}”.",
+        "adjusted": "{{side}}: {{value}} mm. Whole values, from {{min}} to {{max}} mm.",
+        "reviewer": "The reviewer cannot change the margins.",
+        "unavailable": "Margins cannot be changed until the report is synchronised.",
+        "scope": "The PDF uses these margins for the full report and for the three audiences. The template does not change.",
+        "reset": "Restore the template margins",
+        "close": "Close"
+      },
       "plein": {
         "titre": "Full-page report",
         "retour": "Back to case",

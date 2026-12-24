@@ -10,6 +10,7 @@ import type { BlocSource } from './reportBlocsModele';
 import { blocAnalyseValide, copieBlocAnalyse, estTypeAnalyse, ANALYSES_DOC_MAX, ANALYSES_UPDATE_MAX } from './reportAnalysesModele';
 import type { BlocAnalyse } from './reportAnalysesModele';
 import { PASSAGE_NODE, TLP_META_KEY, audienceMetaKey, isValidAudienceList, isTlpLevel, arePassageAttributesValid } from './reportAudienceModel';
+import { PAGE_MARGIN_KEYS, isPageMargin } from './reportPageMargins';
 
 export type OperationException = { section: string; op: 'pose' | 'retrait'; valeur: string; raison?: string };
 
@@ -34,7 +35,7 @@ const LEGENDE_MAX = 300;
 const LIGNES_FUSION_MAX = 100;
 
 const RACINES = new Set(CLES_SECTIONS.map((cle) => FRAGMENT(cle)));
-const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes', TLP_META_KEY, ...CLES_SECTIONS.map(audienceMetaKey)]);
+const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes', TLP_META_KEY, ...PAGE_MARGIN_KEYS, ...CLES_SECTIONS.map(audienceMetaKey)]);
 const RACINE_RELECTURE = 'relecture_ignorees';
 const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
@@ -145,6 +146,7 @@ const VALEURS_META: Record<string, (v: unknown) => boolean> = {
   liste_figures: (v) => typeof v === 'boolean',
   titres_numerotes: (v) => typeof v === 'boolean',
   [TLP_META_KEY]: isTlpLevel,
+  ...Object.fromEntries(PAGE_MARGIN_KEYS.map((key) => [key, isPageMargin])),
   ...Object.fromEntries(CLES_SECTIONS.map((cle) => [audienceMetaKey(cle), isValidAudienceList])),
 };
 

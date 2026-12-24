@@ -4,6 +4,11 @@ import { finsDePage } from './styleModele';
 
 const memes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
+function pagePadding(el) {
+  const style = getComputedStyle(el);
+  return { top: parseFloat(style.paddingTop) || 0, bottom: parseFloat(style.paddingBottom) || 0 };
+}
+
 function Repere({ y, n }) {
   const { t } = useTranslation();
   const ref = useRef(null);
@@ -27,7 +32,8 @@ export default function ReperesPage({ cible, hauteurUtile }) {
       return undefined;
     }
     const mesurer = () => {
-      const suivant = finsDePage(el.scrollHeight, hauteurUtile);
+      const { top, bottom } = pagePadding(el);
+      const suivant = finsDePage(el.scrollHeight - top - bottom, hauteurUtile).map((y) => Math.round(y + top));
       setPositions((p) => (memes(p, suivant) ? p : suivant));
     };
     mesurer();

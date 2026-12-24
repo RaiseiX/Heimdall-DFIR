@@ -1,4 +1,5 @@
 import { neutraliserIoc, neutraliserTexte } from './reportNeutralisation';
+import { MARGIN_SIDES } from './reportPageMargins';
 import { assainirLibelle } from './reportMentionsModele';
 import { PASSAGE_NODE } from './reportAudienceModel';
 
@@ -32,7 +33,7 @@ export interface UniteDiff {
 
 export interface SectionDiff { cle: string; modifie: boolean; unites: UniteDiff[]; audiences?: Change<string>; }
 export interface ResumeDiff { ajoutes: number; supprimes: number; modifies: number; remplaces: number; }
-export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tronque?: boolean; tlp?: Change<string>; }
+export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tronque?: boolean; tlp?: Change<string>; page_margins?: Change<Record<string, number>>; }
 
 const LISTES = new Set(['bulletList', 'orderedList', 'taskList']);
 
@@ -369,5 +370,14 @@ function diffCalcule(contenuAvant: string, contenuApres: string): ResultatDiff {
     sections.push({ cle, modifie: audiences !== null || unites.some((u) => u.statut !== 'identique'), unites, ...(audiences ? { audiences } : {}) });
   }
   const tlp = stringChange(parseAvant?.meta?.tlp, parseApres?.meta?.tlp);
-  return { sections, resume, ...(tronque ? { tronque: true } : {}), ...(tlp ? { tlp } : {}) };
+  const marginsBefore = parseAvant?.meta?.page_margins ?? null;
+  const marginsAfter = parseApres?.meta?.page_margins ?? null;
+  const marginsChanged = MARGIN_SIDES.some((side) => marginsBefore?.[side] !== marginsAfter?.[side]);
+  return {
+    sections,
+    resume,
+    ...(tronque ? { tronque: true } : {}),
+    ...(tlp ? { tlp } : {}),
+    ...(marginsChanged ? { page_margins: { before: marginsBefore, after: marginsAfter } } : {}),
+  };
 }

@@ -24,6 +24,11 @@ import { resumeBloc, TYPES_INSERABLES } from './collab/blocSource';
 import { TYPES_ANALYSE } from './collab/blocAnalyse';
 import { prochainePlageIa, sectionSansContenu } from './editor/etatSection';
 import { contenuInsertion, insererDansSection, preparerEntree } from './reportWriting';
+import PageSheet from './page/PageSheet';
+import MarginsDialog from './page/MarginsDialog';
+import usePageMargins from './page/usePageMargins';
+import useRulersPreference from './page/useRulersPreference';
+import { writingAreaVariables } from './page/pageMargins';
 import useStyleModele from './style/useStyleModele';
 import useSectionsModele from './style/useSectionsModele';
 import EtatModele from './style/EtatModele';
@@ -52,7 +57,19 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   const revue = useRevue({ caseId });
   const blocsMasques = revue.estRelecteur;
   const styleModele = useStyleModele(caseId);
-  const variables = styleModele.variables;
+  const pageMargins = usePageMargins(doc, styleModele.layout);
+  const variables = useMemo(() => (styleModele.variables && styleModele.layout && pageMargins.margins
+    ? { ...styleModele.variables, ...writingAreaVariables(styleModele.layout, pageMargins.margins) }
+    : styleModele.variables), [styleModele.variables, styleModele.layout, pageMargins.margins]);
+  const marginsEditable = actif && !revue.estRelecteur;
+  const [rulers, setRulers] = useRulersPreference();
+  const [paper, setPaper] = useState(false);
+  const [marginsAnchor, setMarginsAnchor] = useState(null);
+  const closeMargins = useCallback((restoreFocus) => {
+    const trigger = barreRef.current && barreRef.current.querySelector('[data-menu="mise_en_page"]');
+    setMarginsAnchor(null);
+    if (restoreFocus && trigger) trigger.focus();
+  }, []);
   const sectionsModele = useSectionsModele(caseId, styleModele.modele, SECTIONS_EDITEUR);
   const plan = sectionsModele.plan;
   const ordreCles = useMemo(() => (plan
@@ -430,7 +447,25 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     <div className="fl-redac-editeur" ref={racineRef} data-style-modele={variables ? '' : undefined}>
       <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
       <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} caseId={caseId} onChange={styleModele.recharger} peutChoisir={peutChoisirModele} />
-      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onBloc={caseId ? ouvrirBloc : undefined} blocsMasques={blocsMasques} onEchap={rendreFocus} barreRef={barreRef} onRestrict={openPassageRestriction} reportTlp={restrictionMeta.tlp} onReportTlp={restrictionMeta.setReportTlp} />
+      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onBloc={caseId ? ouvrirBloc : undefined} blocsMasques={blocsMasques} onEchap={rendreFocus} barreRef={barreRef} onRestrict={openPassageRestriction} reportTlp={restrictionMeta.tlp} onReportTlp={restrictionMeta.setReportTlp} onMargins={pageMargins.margins ? setMarginsAnchor : undefined} />
+      {marginsAnchor && pageMargins.margins && createPortal(
+        <MarginsDialog
+          anchor={marginsAnchor}
+          layout={styleModele.layout}
+          margins={pageMargins.margins}
+          customized={pageMargins.customized}
+          templateName={styleModele.modele ? styleModele.modele.nom : ''}
+          editable={marginsEditable}
+          reviewer={revue.estRelecteur}
+          paper={paper}
+          rulers={rulers}
+          onChange={pageMargins.setMargin}
+          onReset={pageMargins.reset}
+          onRulers={setRulers}
+          onClose={closeMargins}
+        />,
+        document.body,
+      )}
       {restriction && createPortal(
         <RestrictionDialog
           anchor={restriction.anchor}
@@ -493,6 +528,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
         onProchaineVide={prochaineVide}
         onProchainIa={prochainIa}
       />
+      <PageSheet layout={styleModele.layout} margins={pageMargins.margins} editable={marginsEditable} rulers={rulers} onChange={pageMargins.setMargin} onPaper={setPaper} toolbarRef={barreRef}>
       <article className="fl-redac-page" aria-label={ke('page')} ref={pageRef}>
         {variables && <ReperesPage cible={pageRef} hauteurUtile={variables['--rpt-hauteur-utile']} />}
         {sectionsModele.statut === 'erreur' && (
@@ -525,6 +561,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
           </div>
         )}
       </article>
+      </PageSheet>
       </div>
     </div>
   );

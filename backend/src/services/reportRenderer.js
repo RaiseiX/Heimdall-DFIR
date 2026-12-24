@@ -262,8 +262,12 @@ function kpiTile(doc, x, y, w, label, value, color) {
   doc.roundedRect(x, y, w, h, 6).fillColor(PANEL).fill();
   doc.roundedRect(x, y, w, h, 6).lineWidth(0.8).strokeColor(HAIR).stroke();
   doc.rect(x, y + 8, 3, h - 16).fillColor(color || INK).fill();
-  doc.fillColor(FAINT).font(FM).fontSize(7).text(String(label).toUpperCase(), x + 12, y + 10, { width: w - 18, characterSpacing: 0.4, lineBreak: false });
-  doc.fillColor(color || INK).font(FB).fontSize(22).text(String(value), x + 12, y + 22, { width: w - 18, lineBreak: false });
+  const title = String(label).toUpperCase();
+  doc.fillColor(FAINT).font(FM).fontSize(7);
+  const narrow = doc.widthOfString(title, { characterSpacing: 0.4 }) > w - 18;
+  if (narrow) doc.text(title, x + 12, y + 7, { width: w - 16 });
+  else doc.text(title, x + 12, y + 10, { width: w - 18, characterSpacing: 0.4, lineBreak: false });
+  doc.fillColor(color || INK).font(FB).fontSize(narrow ? 18 : 22).text(String(value), x + 12, y + (narrow ? 30 : 22), { width: w - 18, lineBreak: false });
   doc.restore();
 }
 
@@ -435,8 +439,51 @@ function drawExecutive(doc, d, A) {
 
 // ── Generic styled table ─────────────────────────────────────────────────────
 
-function table(doc, cols, rows, { rowH = 18, headerColor } = {}) {
-  const { MX } = geoDe(doc);
+const MIN_COLUMN_WIDTH = 44;
+
+function fitColumns(cols, available) {
+  const fitted = cols.map((c) => ({ ...c, w: Math.max(c.min || MIN_COLUMN_WIDTH / 2, c.w) }));
+  let excess = fitted.reduce((sum, c) => sum + c.w, 0) - available;
+  for (const col of [...fitted].sort((a, b) => b.w - a.w)) {
+    if (excess <= 0) break;
+    const cut = Math.min(excess, col.w - (col.min || MIN_COLUMN_WIDTH));
+    if (cut <= 0) continue;
+    col.w -= cut;
+    excess -= cut;
+  }
+  return fitted;
+}
+
+const WRAPPED_LINE_HEIGHT = 10;
+
+function splitToWidth(doc, value, col) {
+  doc.font(col.mono ? FM : F).fontSize(col.size || 8.5);
+  const lines = [];
+  let line = '';
+  for (const char of String(value)) {
+    if (line && doc.widthOfString(line + char) > col.w - 10) {
+      lines.push(line);
+      line = '';
+    }
+    line += char;
+  }
+  return [...lines, line];
+}
+
+function shrinkToFit(doc, text, size, available) {
+  const width = doc.fontSize(size).widthOfString(text);
+  return width > available ? (size * available) / width : size;
+}
+
+function clip(doc, text, available) {
+  let end = text.length;
+  while (end > 1 && doc.widthOfString(end < text.length ? `${text.slice(0, end)}…` : text) > available) end -= 1;
+  return end < text.length ? `${text.slice(0, end)}…` : text;
+}
+
+function table(doc, columns, rows, { rowH = 18, headerColor } = {}) {
+  const { MX, CW } = geoDe(doc);
+  const cols = fitColumns(columns, CW);
   const total = cols.reduce((a, c) => a + c.w, 0);
   // header
   ensure(doc, rowH + 4);
@@ -452,7 +499,11 @@ function table(doc, cols, rows, { rowH = 18, headerColor } = {}) {
   doc.restore();
   doc.y = y + rowH;
   // rows
+  const headerHeight = rowH;
   rows.forEach((r, i) => {
+    const wrapped = new Map(cols.filter((c) => c.wrap && typeof r[c.key] !== 'function').map((c) => [c.key, splitToWidth(doc, short(r[c.key], c.max || 80), c)]));
+    const lines = Math.max(1, ...[...wrapped.values()].map((l) => l.length));
+    const rowH = headerHeight + (lines - 1) * WRAPPED_LINE_HEIGHT;
     ensure(doc, rowH);
     y = doc.y;
     if (i % 2 === 0) { doc.save().rect(MX, y, total, rowH).fillColor(PANEL).fillOpacity(0.6).fill().restore(); }
@@ -460,6 +511,10 @@ function table(doc, cols, rows, { rowH = 18, headerColor } = {}) {
     for (const c of cols) {
       const cell = r[c.key];
       if (typeof cell === 'function') { cell(doc, x, y, c.w, rowH); }
+      else if (wrapped.has(c.key) && wrapped.get(c.key).length > 1) {
+        doc.fillColor(c.color || INK).font(c.mono ? FM : F).fontSize(c.size || 8.5);
+        wrapped.get(c.key).forEach((line, n) => doc.text(line, x + 6, y + 5.5 + n * WRAPPED_LINE_HEIGHT, { lineBreak: false }));
+      }
       else {
         const fs = c.size || 8.5;
         doc.fillColor(c.color || INK).font(c.mono ? FM : F).fontSize(fs)
@@ -538,7 +593,7 @@ function drawFindings(doc, d, num, A) {
     table(doc, [
       { key: 'rule', label: 'Règle', w: 240, mono: false, max: 52 },
       { key: 'sev', label: 'Sévérité', w: 90 },
-      { key: 'n', label: 'Matches', w: CW - 240 - 90, align: 'right', mono: true },
+      { key: 'n', label: 'Matches', w: CW - 240 - 90, min: 60, align: 'right', mono: true },
     ], sigma.map(s => ({
       rule: s.rule_name,
       sev: (doc, x, y, w) => { chip(doc, x + 6, y + 3, String(s.severity || 'info').toUpperCase(), sevColor(s.severity)); },
@@ -551,7 +606,7 @@ function drawFindings(doc, d, num, A) {
     table(doc, [
       { key: 'rule', label: 'Règle', w: 230, max: 50 },
       { key: 'ev', label: 'Preuve', w: 180, color: SUB, max: 38 },
-      { key: 'n', label: 'Chaînes', w: CW - 230 - 180, align: 'right', mono: true },
+      { key: 'n', label: 'Chaînes', w: CW - 230 - 180, min: 60, align: 'right', mono: true },
     ], yara.slice(0, 60).map(y => ({ rule: y.rule_name, ev: y.evidence_name || '—', n: String(y.match_count || 0) })));
   }
   return true;
@@ -568,8 +623,8 @@ function drawIocs(doc, d, num, A) {
 
   table(doc, [
     { key: 'type', label: 'Type', w: 70, mono: true, color: A, size: 8 },
-    { key: 'value', label: 'Valeur', w: 300, mono: true, size: 8, max: 64 },
-    { key: 'verdict', label: 'Verdict', w: CW - 70 - 300 },
+    { key: 'value', label: 'Valeur', w: 300, mono: true, size: 8, max: 64, wrap: CW < 450 },
+    { key: 'verdict', label: 'Verdict', w: CW - 70 - 300, min: 80 },
   ], iocs.map(i => ({
     type: String(i.ioc_type || i.type || '—').toUpperCase(),
     value: i.value,
@@ -647,7 +702,9 @@ function drawEvidence(doc, d, num, A) {
     const hsh = (lbl, v) => `${lbl} ${v || '—'}`;
     doc.fillColor(SUB).font(FM).fontSize(6.8);
     doc.text(hsh('SHA256', e.hash_sha256), MX + 14, y + 27, { width: CW - 28, lineBreak: false });
-    doc.text(`${hsh('MD5', e.hash_md5)}     ${hsh('SHA1', e.hash_sha1)}`, MX + 14, y + 37, { width: CW - 28, lineBreak: false });
+    const shortHashes = `${hsh('MD5', e.hash_md5)}     ${hsh('SHA1', e.hash_sha1)}`;
+    doc.fontSize(shrinkToFit(doc, shortHashes, 6.8, CW - 28)).text(shortHashes, MX + 14, y + 37, { lineBreak: false });
+    doc.fontSize(6.8);
     const added = `Ajouté ${formatUtcDateTime(e.created_at)}   ·   `;
     const room = Math.max(8, Math.floor((CW - 28 - doc.widthOfString(added)) / doc.widthOfString('M')));
     doc.fillColor(FAINT).font(FM).fontSize(6.8).text(added, MX + 14, y + 47, { continued: true });
@@ -759,7 +816,8 @@ function addChrome(doc, d, A) {
     doc.moveTo(MX, 36).lineTo(PW - MR, 36).lineWidth(0.6).strokeColor(HAIR).stroke();
     // footer
     doc.moveTo(MX, PH - 34).lineTo(PW - MR, PH - 34).lineWidth(0.6).strokeColor(HAIR).stroke();
-    doc.fillColor(FAINT).font(FM).fontSize(7).text(d.footerText || d.org || 'Heimdall DFIR', MX, PH - 26, { width: 280, lineBreak: false });
+    doc.fillColor(FAINT).font(FM).fontSize(7);
+    doc.text(clip(doc, String(d.footerText || d.org || 'Heimdall DFIR'), CW - 130), MX, PH - 26, { lineBreak: false });
     doc.fillColor(FAINT).font(FM).fontSize(7).text(`Page ${pageNo} / ${totalNoCover}`, PW - MR - 120, PH - 26, { width: 120, align: 'right', lineBreak: false });
     if (d.versionExport) {
       doc.fillColor(FAINT).font(FM).fontSize(7).text(`Version v${d.versionExport.numero} · SHA-256 ${String(d.versionExport.contentHash).slice(0, 16)}… · ${d.versionExport.hashAlgo || 'sha256-c1'} · ${d.versionExport.id || ''}`, MX, PH - 16, { width: CW, lineBreak: false });
@@ -1205,6 +1263,7 @@ function renderModele(doc, d, A, contenu, passe) {
 }
 
 function rendreUnePasse(doc, donnees, passe) {
+  if (donnees.modeleContenu?.report_margins_mm) doc.heimdallGeo = geometrie(donnees.modeleContenu);
   const { TOP } = geoDe(doc);
   const mesure = passe.mode === 'mesure';
   const d = { ...donnees, budgetPages: { pages: 0, max: donnees.pagesMax || PAGES_MAX, marque: false } };
@@ -1292,4 +1351,4 @@ function renderReport(doc, donnees) {
   return rendreUnePasse(doc, donnees, { mode: 'final', reglages, reperes: collecteur(true), pagesSommaire });
 }
 
-module.exports = { renderReport, buildDfiqReportData };
+module.exports = { fitColumns, table, renderReport, buildDfiqReportData };

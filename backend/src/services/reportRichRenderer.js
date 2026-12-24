@@ -1023,7 +1023,8 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
   const budget = style.budget || { pages: 0, max: PAGES_MAX, marque: false };
   const pagesMax = style.pagesMax || budget.max;
   const etat = { pages: 0, budget };
-  const c = { x: style.x, largeur: style.largeur };
+  const frame = geoDe(doc);
+  const c = { x: frame.ML, largeur: frame.CW };
   const marquer = () => {
     if (budget.marque) return;
     budget.marque = true;

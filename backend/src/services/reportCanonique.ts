@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
 import { TLP_META_KEY, audienceMetaKey } from './reportAudienceModel';
+import { readPageMargins } from './reportPageMargins';
 
 const { canonicalize } = require('./auditChain');
 
@@ -61,6 +62,7 @@ export function contenuCanonique(doc: Y.Doc): string {
   const meta = doc.getMap('meta');
   const miseEnPage = miseEnPageActive(meta);
   const audiences = sectionAudiences(meta);
+  const pageMargins = readPageMargins(meta);
   const charge = {
     v: 1,
     format: meta.get('format') ?? null,
@@ -70,6 +72,7 @@ export function contenuCanonique(doc: Y.Doc): string {
       ...(miseEnPage ? { mise_en_page: miseEnPage } : {}),
       ...(meta.has(TLP_META_KEY) ? { tlp: meta.get(TLP_META_KEY) } : {}),
       ...(audiences ? { audiences } : {}),
+      ...(pageMargins ? { page_margins: pageMargins } : {}),
     },
     sections: CLES_SECTIONS.map((cle) => [cle, noeudsDe(doc.getXmlFragment(FRAGMENT(cle)).toArray())]),
   };
