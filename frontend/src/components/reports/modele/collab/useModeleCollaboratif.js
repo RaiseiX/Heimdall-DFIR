@@ -11,7 +11,11 @@ const JOURNAL_MAX = 200;
 const META_DEFAUT = { format: 'heimdall-report-template', version: 1 };
 const VIDE = { numero: null, contenu: null };
 
-const egal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// PostgreSQL jsonb does not keep the order of object fields.
+const sortFields = (_, v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1)))
+  : v);
+const egal = (a, b) => JSON.stringify(a, sortFields) === JSON.stringify(b, sortFields);
 
 function metaDe(contenu) {
   const m = { format: contenu?.format ?? META_DEFAUT.format, version: contenu?.version ?? META_DEFAUT.version };
@@ -153,13 +157,13 @@ export default function useModeleCollaboratif(id, { socket, actif }) {
   }, [pret, base, tick]);
   courantRef.current = courant;
 
-  const modifier = useCallback((chemin, valeur, libelle) => {
+  const modifier = useCallback((chemin, valeur, libelle, { typing = false } = {}) => {
     const noyau = noyauRef.current;
     if (!noyau || !noyau.carte || !noyau.provider.connecte() || !Array.isArray(chemin) || chemin.length === 0) return;
     const avant = courantRef.current ? lireChemin(courantRef.current, chemin) : undefined;
     setJournalLocal((j) => [...j, { chemin: chemin.join('.'), avant, apres: valeur, libelle }]);
     const cle = chemin.join('.');
-    if (typeof valeur === 'string' || typeof valeur === 'number') {
+    if (typing || typeof valeur === 'string' || typeof valeur === 'number') {
       noyau.surcouche.set(cle, { chemin, valeur });
       if (noyau.minuteur) clearTimeout(noyau.minuteur);
       noyau.minuteur = setTimeout(() => { noyau.minuteur = null; vider(); }, DELAI_SAISIE_MS);

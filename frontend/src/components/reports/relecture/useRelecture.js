@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SECTIONS_EDITEUR } from '../editor/sections';
+import { sectionKeys } from '../sections/sectionPlan';
 import { analyser, contexteDepuisDoc } from './moteur';
 import { REGLES_COMPLETES } from './regles';
 import { termesUniques } from './regles/candidatsTermes';
@@ -77,7 +77,7 @@ export default function useRelecture({
       return;
     }
     const contextes = [];
-    SECTIONS_EDITEUR.forEach((cle) => {
+    sectionKeys(doc).forEach((cle) => {
       const ed = editeurs[cle];
       if (!ed || ed.isDestroyed) return;
       contextes.push(contexteDepuisDoc(ed.state.doc, { section: cle, langue }));

@@ -1,5 +1,5 @@
 const RE_CLE_SECTION = /^[a-z0-9_]{1,40}$/;
-const CHAMPS_SECTION = ['titre', 'texte_fixe', 'obligatoire'];
+const CHAMPS_SECTION = ['titre', 'texte_fixe', 'obligatoire', 'editable', 'starter_text'];
 const RACINES = ['structure', 'style', 'identite', 'neutralisation'];
 const INTERDITS = new Set(['__proto__', 'prototype', 'constructor']);
 const PREFIXE_SECTION = 'structure.section.';
@@ -9,6 +9,7 @@ const V = '(?:garde|corps|annexes)';
 const B = '(?:entete|pied)';
 const ATOMIQUES = [
   /^structure\.sections_donnees$/,
+  /^structure\.blocks$/,
   /^style\.palette$/,
   /^neutralisation\.confiance\.(?:domaines|plages)$/,
   new RegExp(`^identite\\.pages\\.${V}\\.logos$`),
@@ -18,6 +19,7 @@ const ATOMIQUES = [
 const FEUILLES = [
   /^structure\.sections$/,
   /^structure\.sections_donnees$/,
+  /^structure\.blocks$/,
   /^style\.page\.format$/,
   /^style\.page\.marges_mm\.(?:haut|bas|gauche|droite)$/,
   /^style\.polices\.(?:corps|titres|mono)$/,
@@ -69,6 +71,7 @@ function aplatirStructure(structure, sortie) {
     sortie[CLE_ORDRE] = ordre;
   }
   if (structure.sections_donnees !== undefined) sortie['structure.sections_donnees'] = copie(structure.sections_donnees);
+  if (structure.blocks !== undefined) sortie['structure.blocks'] = copie(structure.blocks);
 }
 
 function visiter(valeur, segments, sortie) {

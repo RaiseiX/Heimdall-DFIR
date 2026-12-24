@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { libelleSection as libelleDefaut } from './editor/sections';
+import { useSectionLabel } from './sections/sectionTitles';
 import { isTargeted, targetLabel } from './exportTarget';
 import './VerificationFinale.css';
 
@@ -31,8 +31,9 @@ export default function VerificationFinale({
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const tk = (cle, o) => t(`casedetail.redaction.verification.${cle}`, o);
-  const libelle = libelleSection || ((cle) => libelleDefaut(k, cle));
+  const libelle = libelleSection || sectionLabel;
   const identifiant = useId();
   const racine = useRef(null);
   const case_ = useRef(null);

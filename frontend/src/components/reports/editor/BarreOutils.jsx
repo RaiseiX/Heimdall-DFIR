@@ -32,7 +32,7 @@ const STYLES = [
   { id: 'titre3', niveau: 3, cle: 'style_3' },
 ];
 
-export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onBloc, blocsMasques = false, onEchap, barreRef, onRestrict, reportTlp = null, onReportTlp, onMargins }) {
+export default function BarreOutils({ editor, doc = null, desactive, onLien, onCarnet, onNote, onBloc, blocsMasques = false, blocks = [], onCallout, onEchap, barreRef, onRestrict, reportTlp = null, onReportTlp, onMargins }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
   const maj = usePlus();
@@ -185,6 +185,16 @@ export default function BarreOutils({ editor, doc = null, desactive, onLien, onC
         { sep: true },
         { id: 'carnet', libelle: k('carnet_entree'), onSelect: () => { setMenu(null); if (onCarnet) onCarnet(null); } },
         { id: 'source', libelle: k('source'), onSelect: () => { setMenu(null); if (onLien) onLien(null); } },
+        ...(onCallout && !blocsMasques
+          ? [
+            { sep: true },
+            { groupe: t('casedetail.redaction.callout.group') },
+            ...blocks.map((block) => ({
+              id: `callout-${block.id}`, libelle: block.title || t('casedetail.redaction.callout.untitled'), onSelect: () => { setMenu(null); onCallout(block); },
+            })),
+            { id: 'callout', libelle: t('casedetail.redaction.callout.empty'), onSelect: () => { setMenu(null); onCallout(null); } },
+          ]
+          : []),
         ...(onBloc && !blocsMasques
           ? [
             { sep: true },

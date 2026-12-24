@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
-import { SECTIONS_EDITEUR, libelleSection } from '../editor/sections';
+import { SECTIONS_EDITEUR } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { NATURES_JOURNAL, NATURES_AVEC_SECTIONS, JOUR_MS, formaterPlage, messageErreur } from './formats';
 
 const FILTRES_VIDES = { utilisateur: '', section: '', action: '', periode: '' };
@@ -28,7 +29,8 @@ function Entree({ entree, onChoisir }) {
   const { t, i18n } = useTranslation();
   const h = (cle, o) => t(`casedetail.redaction.historique.${cle}`, o);
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
-  const sections = (Array.isArray(entree.sections) ? entree.sections : []).map((s) => libelleSection(k, s)).join(', ');
+  const sectionLabel = useSectionLabel();
+  const sections = (Array.isArray(entree.sections) ? entree.sections : []).map((s) => sectionLabel(s)).join(', ');
   const ajoutes = Number(entree.car_ajoutes) || 0;
   const supprimes = Number(entree.car_supprimes) || 0;
   const validation = entree.nature === 'validation_ia';
@@ -74,6 +76,7 @@ export default function JournalHistorique({ caseId, live, onChoisir }) {
   const { t } = useTranslation();
   const h = (cle, o) => t(`casedetail.redaction.historique.${cle}`, o);
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const [filtres, setFiltres] = useState(FILTRES_VIDES);
   const [etat, setEtat] = useState({ statut: 'chargement', entrees: [], curseur: null, erreur: '' });
   const [auteurs, setAuteurs] = useState(() => new Map());
@@ -139,7 +142,7 @@ export default function JournalHistorique({ caseId, live, onChoisir }) {
     <div className="fl-hist-journal">
       <div className="fl-hist-filtres" role="group" aria-label={h('filtres')}>
         <Filtre nom={h('filtre_utilisateur')} valeur={filtres.utilisateur} onChange={maj('utilisateur')} tous={h('tous_utilisateurs')} options={[...auteurs.entries()]} />
-        <Filtre nom={h('filtre_section')} valeur={filtres.section} onChange={maj('section')} tous={h('toutes_sections')} options={SECTIONS_EDITEUR.map((s) => [s, libelleSection(k, s)])} />
+        <Filtre nom={h('filtre_section')} valeur={filtres.section} onChange={maj('section')} tous={h('toutes_sections')} options={[...SECTIONS_EDITEUR, ...sectionLabel.extraKeys].map((s) => [s, sectionLabel(s)])} />
         <Filtre nom={h('filtre_action')} valeur={filtres.action} onChange={maj('action')} tous={h('toutes_actions')} options={NATURES_JOURNAL.map((n) => [n, h(`action_${n}`)])} />
         <Filtre nom={h('filtre_periode')} valeur={filtres.periode} onChange={maj('periode')} tous={h('periode_tout')} options={[['1', h('periode_jour')], ['7', h('periode_semaine')], ['30', h('periode_mois')]]} />
       </div>

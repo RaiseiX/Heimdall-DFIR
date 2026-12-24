@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { reportsAPI } from '../../../utils/api';
-import { planDuModele } from './planModele';
+import { blocksOfTemplate, planDuModele } from './planModele';
 
-const AUCUN = { statut: 'aucun', plan: null };
+const NO_BLOCKS = [];
+const AUCUN = { statut: 'aucun', plan: null, blocks: NO_BLOCKS };
 
 export default function useSectionsModele(caseId, modele, clesReliees) {
   const [etat, setEtat] = useState(AUCUN);
@@ -15,11 +16,11 @@ export default function useSectionsModele(caseId, modele, clesReliees) {
       return undefined;
     }
     let actif = true;
-    setEtat({ statut: 'chargement', plan: null });
+    setEtat({ statut: 'chargement', plan: null, blocks: NO_BLOCKS });
     Promise.resolve().then(() => reportsAPI.modeleResolu(caseId)).then(({ data }) => {
-      if (actif) setEtat({ statut: 'pret', plan: planDuModele(data && data.contenu, clesReliees) });
+      if (actif) setEtat({ statut: 'pret', plan: planDuModele(data && data.contenu, clesReliees), blocks: blocksOfTemplate(data && data.contenu) });
     }).catch(() => {
-      if (actif) setEtat({ statut: 'erreur', plan: null });
+      if (actif) setEtat({ statut: 'erreur', plan: null, blocks: NO_BLOCKS });
     });
     return () => { actif = false; };
   }, [caseId, identifiant, essai, clesReliees]);

@@ -572,7 +572,7 @@ function nodeView(options) {
 export const RestrictedPassage = Node.create({
   name: PASSAGE_NODE,
   priority: 1000,
-  content: '(paragraph|heading|bulletList|orderedList|taskList|blockquote|codeBlock|table|pageBreak|image|blocSource|blocAnalyse)+',
+  content: '(paragraph|heading|bulletList|orderedList|taskList|blockquote|codeBlock|table|pageBreak|image|blocSource|blocAnalyse|callout)+',
   isolating: true,
   defining: true,
   selectable: false,

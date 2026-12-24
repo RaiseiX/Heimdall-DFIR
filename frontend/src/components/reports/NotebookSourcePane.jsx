@@ -5,10 +5,12 @@ import { notebookAPI } from '../../utils/api';
 import { extraireSources } from '../../utils/notebookSource';
 import { Button, Spinner, Alert, EmptyState } from '../ui';
 import { decouperEntrees, insererDansSection, preparerEntree, sectionVide, TYPE_ENTREE } from './reportWriting';
-import { SECTIONS_EDITEUR, libelleSection } from './editor/sections';
+import { sectionKeys } from './sections/sectionPlan';
+import { useSectionLabel } from './sections/sectionTitles';
 import Menu from './editor/Menu';
 
 function Entree({ entree, doc, etat, k }) {
+  const sectionLabel = useSectionLabel();
   const { t } = useTranslation();
   const ke = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
   const [menu, setMenu] = useState(null);
@@ -69,15 +71,15 @@ function Entree({ entree, doc, etat, k }) {
           nom={ke('inserer_dans_menu')}
           ancre={menu.ancre}
           onFermer={fermer}
-          items={SECTIONS_EDITEUR.map((cle) => ({
+          items={sectionKeys(doc).map((cle) => ({
             id: cle,
-            libelle: libelleSection(k, cle),
+            libelle: sectionLabel(cle),
             note: sectionVide(doc, cle) ? ke('section_vide_note') : '',
             onSelect: () => { setMenu(null); inserer(cle); },
           }))}
         />
       )}
-      {insere && <span className="fl-redac-confirme" role="status">{k('insere', { section: libelleSection(k, insere) })}</span>}
+      {insere && <span className="fl-redac-confirme" role="status">{k('insere', { section: sectionLabel(insere) })}</span>}
       {echec && <span className="fl-redac-echec" role="status">{k('insertion_impossible')}</span>}
     </div>
   );

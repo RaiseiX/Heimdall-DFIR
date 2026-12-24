@@ -14,10 +14,11 @@ export function lireChemin(objet, chemin) {
 function ecrireChemin(objet, chemin, valeur) {
   const racine = copie(objet);
   let v = racine;
-  for (const k of chemin.slice(0, -1)) {
-    if (v[k] === null || typeof v[k] !== 'object' || Array.isArray(v[k]) !== Number.isInteger(k)) v[k] = Number.isInteger(k) ? [] : {};
+  chemin.slice(0, -1).forEach((k, i) => {
+    const isList = Number.isInteger(chemin[i + 1]);
+    if (v[k] === null || typeof v[k] !== 'object' || Array.isArray(v[k]) !== isList) v[k] = isList ? [] : {};
     v = v[k];
-  }
+  });
   v[chemin[chemin.length - 1]] = copie(valeur);
   return racine;
 }

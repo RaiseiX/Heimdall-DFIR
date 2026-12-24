@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import './relecture.css';
 
 export const LIGNES_MAX = 20;
@@ -8,6 +8,7 @@ export const LIGNES_MAX = 20;
 export default function ExportRelecture({ remarques, onRevenir, onAnnuler, onExporter }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const ke = (cle, o) => t(`casedetail.redaction.relecture.export.${cle}`, o);
   const identifiant = useId();
   const racine = useRef(null);
@@ -68,7 +69,7 @@ export default function ExportRelecture({ remarques, onRevenir, onAnnuler, onExp
             {visibles.map((r) => (
               <li key={r.empreinte} className="fl-export-ligne">
                 <span className="fl-export-regle">{t(`casedetail.redaction.relecture.regle_${r.regle}`)}</span>
-                <span className="fl-export-section">{libelleSection(k, r.section)}</span>
+                <span className="fl-export-section">{sectionLabel(r.section)}</span>
               </li>
             ))}
           </ul>

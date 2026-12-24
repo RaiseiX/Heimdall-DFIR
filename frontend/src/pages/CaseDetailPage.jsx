@@ -40,7 +40,7 @@ import ExportedReports from '../components/reports/ExportedReports';
 import useReportTlp from '../components/reports/useReportTlp';
 import { FULL_TARGET, isTargeted, loadRemovalReport, readRemovalReport, removesContent, matchesTarget, saveBlob } from '../components/reports/exportTarget';
 import PleinePageRapport from '../components/reports/PleinePageRapport';
-import { libelleSection } from '../components/reports/editor/sections';
+import { SectionTitlesProvider, readSectionTitles, sectionLabelFor } from '../components/reports/sections/sectionTitles';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
 import { avisRestauration } from '../components/reports/historique/avisRestauration';
 import GlobalNetworkMapPage from './GlobalNetworkMapPage';
@@ -823,7 +823,7 @@ export default function CaseDetailPage({ user }) {
 
   const showProtectedSections = (keys) => {
     if (!keys.length) return;
-    const names = keys.map((key) => libelleSection((c) => t(`casedetail.redaction.${c}`), key)).join(', ');
+    const names = keys.map((key) => sectionLabelFor(t, reportDocRef.current)(key)).join(', ');
     setAiError(t('casedetail.ai_fill_protected', { sections: names }));
   };
 
@@ -871,8 +871,8 @@ export default function CaseDetailPage({ user }) {
   });
 
   const libelleurFinale = async (rAPI) => {
-    const libelleDefaut = (cle) => libelleSection((c) => t(`casedetail.redaction.${c}`), cle);
-    return libelleurDuModele(rAPI, c.id, libelleDefaut);
+    const libelleDefaut = sectionLabelFor(t, reportDocRef.current);
+    return libelleurDuModele(rAPI, c.id, libelleDefaut, readSectionTitles(reportDocRef.current));
   };
 
   const ouvrirVerificationFinale = async (rAPI, run, resume, { changement }) => {
@@ -924,8 +924,8 @@ export default function CaseDetailPage({ user }) {
       setReportFilename(res.filename ?? null);
       setReportDone(res.termine);
       const cleIa = cleAvertissementIa(res.aiStatus);
-      const libelleDefaut = (cle) => libelleSection((c) => t(`casedetail.redaction.${c}`), cle);
-      const libelle = res.sections.length || res.obligatoiresVides.length ? await libelleurDuModele(rAPI, c.id, libelleDefaut) : libelleDefaut;
+      const libelleDefaut = sectionLabelFor(t, reportDocRef.current);
+      const libelle = res.sections.length || res.obligatoiresVides.length ? await libelleurDuModele(rAPI, c.id, libelleDefaut, readSectionTitles(reportDocRef.current)) : libelleDefaut;
       if (run.ticket !== exportTicket.current) return;
       const avertissementVides = res.obligatoiresVides.length
         ? t('casedetail.report_diffusion.avertissement_vides', { sections: res.obligatoiresVides.map(libelle).join(', ') })
@@ -2204,12 +2204,14 @@ export default function CaseDetailPage({ user }) {
                     <FileDown size={13} />
                     {generating || checkingExport ? t('casedetail.generating') : exportLabel(parsedCount)}
                   </button>
-                  <DiffusionRapport
-                    valeur={reportDiffusion}
-                    onChange={setReportDiffusion}
-                    desactive={generating || checkingExport}
-                    refusedAudience={refusedAudience && refusedAudience === exportTarget.audience ? refusedAudience : null}
-                  />
+                  <SectionTitlesProvider doc={reportDoc}>
+                    <DiffusionRapport
+                      valeur={reportDiffusion}
+                      onChange={setReportDiffusion}
+                      desactive={generating || checkingExport}
+                      refusedAudience={refusedAudience && refusedAudience === exportTarget.audience ? refusedAudience : null}
+                    />
+                  </SectionTitlesProvider>
                   {reportDone && (
                     <button
                       onClick={downloadReport}
@@ -2262,12 +2264,14 @@ export default function CaseDetailPage({ user }) {
       )}
 
       {exportRelecture && (
-        <ExportRelecture
-          remarques={remarquesRelecture}
-          onRevenir={() => { setExportRelecture(null); setOuvrirRelecture((n) => n + 1); ouvrirRapport(); }}
-          onAnnuler={() => setExportRelecture(null)}
-          onExporter={() => { setExportRelecture(null); generateReport(exportRelecture); }}
-        />
+        <SectionTitlesProvider doc={reportDoc}>
+          <ExportRelecture
+            remarques={remarquesRelecture}
+            onRevenir={() => { setExportRelecture(null); setOuvrirRelecture((n) => n + 1); ouvrirRapport(); }}
+            onAnnuler={() => setExportRelecture(null)}
+            onExporter={() => { setExportRelecture(null); generateReport(exportRelecture); }}
+          />
+        </SectionTitlesProvider>
       )}
 
       {removalDialog && (

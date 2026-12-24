@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../utils/api';
-import { libelleSection } from './editor/sections';
+import { useSectionLabel } from './sections/sectionTitles';
 import { isTargeted, loadRemovalReport, needsAnnexConfirmation, targetKey } from './exportTarget';
 import './exportTarget.css';
 
 export default function PreviewAnnexNotice({ caseId, target }) {
   const { t } = useTranslation();
   const k = (key, o) => t(`casedetail.report_export.${key}`, o);
+  const sectionLabel = useSectionLabel();
   const key = `${caseId}:${targetKey(target)}`;
   const [result, setResult] = useState({ key: null });
   const [attempt, setAttempt] = useState(0);
@@ -33,7 +34,7 @@ export default function PreviewAnnexNotice({ caseId, target }) {
   }
   if (!needsAnnexConfirmation(result.report)) return null;
   const { annex, repeated } = result.report;
-  const titles = repeated.sections.map((section) => libelleSection((key) => t(`casedetail.redaction.${key}`), section)).join(', ');
+  const titles = repeated.sections.map((section) => sectionLabel(section)).join(', ');
   return (
     <div role="status">
       {annex.total > 0 && <p className="fl-export-target-warning">{k('preview_annex', { count: annex.total })}</p>}
