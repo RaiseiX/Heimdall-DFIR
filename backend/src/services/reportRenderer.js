@@ -21,11 +21,13 @@ const {
 } = require('./reportPdfTheme');
 const {
   rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE,
-  ensure, configurerStructure, definirSection, repererDoc, dessinerNotes, indexPage,
+  ensure, configurerStructure, definirSection, repererDoc, dessinerNotes, indexPage, propre,
 } = require('./reportRichRenderer');
 const { nettoyerTexteUnicode } = require('./reportTexte');
 const { sectionsDuModele } = require('./reportSectionsModele');
 const { CLES_SECTIONS } = require('./reportDraftMigration');
+const { EXTRA_KEYS, UNTITLED_SECTION, orderSections } = require('./reportCustomSections');
+const { aDuContenu } = require('./reportRichText');
 const { estPersonnalise, ouvrirRapport, fermerRapport, sectionsVides } = require('./reportRenduModele');
 const { geometrie } = require('./reportGeometrie');
 const { neutraliserModeleContenu } = require('./reportExportNeutralisation');
@@ -58,18 +60,24 @@ function chip(doc, x, y, text, color, { fill = true } = {}) {
   return w;
 }
 
-function sectionTitle(doc, num, title, A) {
+// Headings chosen by the analyst can be long, so they wrap instead of running off the page.
+function sectionTitle(doc, num, title, A, { wrap = false } = {}) {
   const { MX, CW } = geoDe(doc);
-  ensure(doc, 46);
+  let extra = 0;
+  if (wrap) {
+    doc.font(FB).fontSize(14);
+    extra = Math.max(0, doc.heightOfString(title, { width: CW - 32 }) - doc.currentLineHeight());
+  }
+  ensure(doc, 46 + extra);
   definirSection(doc, num);
   repererDoc(doc, { type: 'section', numero: num, texte: String(title), y: doc.y });
   const y = doc.y;
   doc.save();
   doc.roundedRect(MX, y, 22, 22, 4).fillColor(A).fillOpacity(0.12).fill();
   doc.fillOpacity(1).fillColor(A).font(FB).fontSize(11).text(String(num), MX, y + 5.5, { width: 22, align: 'center' });
-  doc.fillColor(INK).font(FB).fontSize(14).text(title, MX + 32, y + 3.5, { width: CW - 32, lineBreak: false });
+  doc.fillColor(INK).font(FB).fontSize(14).text(title, MX + 32, y + 3.5, { width: CW - 32, ...(wrap ? {} : { lineBreak: false }) });
   doc.restore();
-  doc.y = y + 30;
+  doc.y = y + 30 + extra;
   doc.save().moveTo(MX, doc.y).lineTo(MX + CW, doc.y).lineWidth(0.8).strokeColor(HAIR).stroke().restore();
   doc.y += 12;
 }
@@ -122,20 +130,49 @@ function blocsDe(d, cle) {
   return Array.isArray(b) && b.length ? b : null;
 }
 
-function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14, repere = false } = {}) {
+function blocEtiquette(doc, d, cle, label, blocs, A, { gap = 14, repere = false, wrap = false } = {}) {
   const { MX } = geoDe(doc);
   const nonValide = !!(d.iaNonValidee && d.iaNonValidee[cle]);
   ensure(doc, 40);
   if (repere) repererDoc(doc, { type: 'section', numero: null, texte: String(label), y: doc.y });
-  const ly = doc.y;
-  doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
-  doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
-  doc.y = ly + 15;
+  if (label !== null) drawLabel(doc, label, A, wrap);
   const style = { ...(d.styleBlocs || STYLE_BLOCS), budget: d.budgetPages };
   if (nonValide) style.iaItalique = true;
   rendreBlocs(doc, blocs, style);
   if (nonValide) para(doc, NOTE_IA, { color: SUB, size: 8, gap: 6 });
   doc.y += gap;
+}
+
+function drawLabel(doc, label, A, wrap) {
+  const { MX, CW } = geoDe(doc);
+  const ly = doc.y;
+  doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
+  const options = wrap ? { characterSpacing: 0.5, width: CW - 9 } : { characterSpacing: 0.5, lineBreak: false };
+  doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, options);
+  doc.y = wrap ? Math.max(ly + 15, doc.y + 5) : ly + 15;
+}
+
+const isHiddenSection = (d, cle) => Boolean(d.distribution?.hiddenSections.includes(cle));
+
+// Untitled sections are printed only for their content, so that no written text stays invisible.
+function extraBlocks(d, cle) {
+  const blocs = blocsDeCle(d, cle);
+  if (!blocs || isHiddenSection(d, cle)) return null;
+  if (d.sectionTitles?.[cle] || aDuContenu(blocs) || blocs.some((b) => b.type === 'removedPassage')) return blocs;
+  return null;
+}
+
+function drawExtraSections(doc, d, num, A) {
+  const present = [...CLES_SECTIONS, ...EXTRA_KEYS.filter((cle) => extraBlocks(d, cle))];
+  let n = num;
+  for (const cle of orderSections(d.sectionOrder, present).filter((k) => EXTRA_KEYS.includes(k))) {
+    doc.addPage(); doc.y = geoDe(doc).TOP;
+    sectionTitle(doc, n, propre(d.sectionTitles?.[cle] || UNTITLED_SECTION, d.styleBlocs), A, { wrap: true });
+    blocEtiquette(doc, d, cle, null, extraBlocks(d, cle), A);
+    avertissementIa(doc, d);
+    n++;
+  }
+  return n;
 }
 
 // AI / highlight callout box.
@@ -1049,15 +1086,25 @@ function drawSectionsModele(doc, d, sections, A, num) {
     doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
     doc.y = ly + 15;
   };
+  const written = EXTRA_KEYS.filter((cle) => !dansModele.has(cle) && extraBlocks(d, cle))
+    .map((cle) => ({ cle, titre: '', obligatoire: false, reliee: true }));
+  let entries = [...sections, ...written];
+  if (d.sectionOrder) {
+    const byKey = new Map(entries.map((s) => [s.cle, s]));
+    const fixed = new Set(entries.filter((s) => !s.reliee).map((s) => s.cle));
+    entries = orderSections(d.sectionOrder, [...byKey.keys()], fixed).map((cle) => byKey.get(cle));
+  }
   let ia = false;
-  for (const s of sections) {
-    const titre = nettoyerTexteUnicode(s.titre);
-    if (s.reliee && d.distribution?.hiddenSections.includes(s.cle)) {
-      if (isRemovedSection(d, s.cle)) removedSectionLine(doc);
+  for (const s of entries) {
+    const extra = s.reliee && EXTRA_KEYS.includes(s.cle);
+    const titre = nettoyerTexteUnicode(extra ? (d.sectionTitles?.[s.cle] || s.titre || UNTITLED_SECTION) : s.titre);
+    if (s.reliee && isHiddenSection(d, s.cle)) {
+      // A withheld added section leaves neither its title nor its place.
+      if (!extra && isRemovedSection(d, s.cle)) removedSectionLine(doc);
     } else if (s.reliee) {
       const blocs = blocsDeCle(d, s.cle);
       if (blocs) {
-        blocEtiquette(doc, d, s.cle, titre, blocs, A, { repere: true });
+        blocEtiquette(doc, d, s.cle, titre, blocs, A, { repere: true, wrap: extra });
         ia = true;
       } else if (s.obligatoire) {
         etiquette(titre);
@@ -1273,7 +1320,7 @@ function rendreUnePasse(doc, donnees, passe) {
   const sec = d.activeSections || new Set();
   if (d.neutralisation) d.styleBlocs = { ...(d.styleBlocs || STYLE_BLOCS), confiance: d.neutralisation.confiance || { domaines: [], plages: [] } };
   d.suggestionsEnAttente = compterSuggestionsRendues(d);
-  d.styleBlocs = { ...(d.styleBlocs || STYLE_BLOCS), diffusion: d.diffusion === 'finale' ? 'finale' : 'brouillon' };
+  d.styleBlocs = { ...(d.styleBlocs || STYLE_BLOCS), diffusion: d.diffusion === 'finale' ? 'finale' : 'brouillon', accent: A };
 
   if (d.neutralisation && d.modeleContenu) d.modeleContenu = neutraliserModeleContenu(d.modeleContenu, d.neutralisation.confiance);
 
@@ -1296,6 +1343,7 @@ function rendreUnePasse(doc, donnees, passe) {
   let n = 2;
   if (drawAiAnalysis(doc, d, n, A)) n++;   // consolidated AI narrative — ties every generated part together
   if (drawNotes(doc, d, n, A)) n++;        // explicit analyst notes — printed "on top", not gated by sections
+  n = drawExtraSections(doc, d, n, A);
   if (sec.has('mitre') && drawMitre(doc, d, n, A)) n++;
   if (sec.has('killchain') && drawKillChain(doc, d, n, A)) n++;
   if (sec.has('workflow') && drawWorkflow(doc, d, n, A)) n++;

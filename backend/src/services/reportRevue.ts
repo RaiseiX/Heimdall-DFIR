@@ -5,6 +5,9 @@ import { contenuCanonique, hashContenu } from './reportCanonique';
 import { creerVersion, verrouillerVersions } from './reportHistoryStore';
 import type { Queryable } from './reportHistoryStore';
 import { resoudreModele } from './reportTemplatesStore';
+import { readSectionTitles } from './reportCustomSections';
+import { sectionTitleConflicts } from './reportSectionsModele';
+import type { SectionTitleConflict } from './reportSectionsModele';
 import { freezeApprovalTemplates, hasStaleApprovalTemplates, resolveAudienceTemplate } from './reportAudienceTemplates';
 import type { ApprovalAudience } from './reportAudienceTemplates';
 import { filterReportDoc } from './reportAudienceFilter';
@@ -267,12 +270,13 @@ async function relecteurAccesEtIndependance(db: Queryable, caseId: string, relec
   return { acces, independant };
 }
 
-function reportTlp(ydoc: Uint8Array): TlpLevel | null {
+function reportSettings(ydoc: Uint8Array): { tlp: TlpLevel | null; titles: Record<string, string> } {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, ydoc);
-    const value = doc.getMap('meta').get(TLP_META_KEY);
-    return isTlpLevel(value) ? value : null;
+    const meta = doc.getMap('meta');
+    const value = meta.get(TLP_META_KEY);
+    return { tlp: isTlpLevel(value) ? value : null, titles: readSectionTitles(meta) };
   } finally {
     doc.destroy();
   }
@@ -284,13 +288,18 @@ async function checkApprovalTemplates(db: Queryable, caseId: string, ydoc: Uint8
   const revisions = { full: full.revision_id ?? null } as Record<ApprovalAudience, string>;
   const emptyInFull = emptySections(full.contenu, ydoc);
   const refused: Array<{ audience: ApprovalAudience; sections: string[] }> = emptyInFull.length ? [{ audience: 'full', sections: emptyInFull }] : [];
-  const tlp = reportTlp(ydoc);
+  const { tlp, titles } = reportSettings(ydoc);
+  const conflicts: Array<SectionTitleConflict & { audience: ApprovalAudience }> = [];
   for (const audience of AUDIENCES) {
     const template = await resolveAudienceTemplate(db, caseId, audience);
     revisions[audience] = template.revision_id;
     if (!template.dedicated) continue;
+    conflicts.push(...sectionTitleConflicts(full.contenu, template.contenu, titles).map((c) => ({ audience, ...c })));
     const empty = emptySections(template.contenu, filterReportDoc(ydoc, { audience, tlp }).ydoc);
     if (empty.length) refused.push({ audience, sections: empty });
+  }
+  if (conflicts.length) {
+    throw new ErreurRevue(409, 'section_titles_conflict', 'Des modèles donnent des titres différents à la même section', { conflicts });
   }
   if (refused.length) {
     throw new ErreurRevue(409, 'sections_obligatoires_vides', 'Des sections obligatoires sont vides', {

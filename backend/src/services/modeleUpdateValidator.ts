@@ -101,11 +101,14 @@ export function validerUpdateModele(doc: Y.Doc, octets: Uint8Array, options: { a
     if (!cleAutorisee(position.sub)) return { ok: false, raison: 'cle' };
     if (contenu instanceof Y.ContentDeleted) continue;
     if (!(contenu instanceof Y.ContentAny)) return { ok: false, raison: 'contenu' };
-    if (!Array.isArray(contenu.arr) || contenu.arr.length !== 1 || contenu.arr[0] === undefined) return { ok: false, raison: 'contenu' };
+    if (!Array.isArray(contenu.arr) || contenu.arr.length === 0) return { ok: false, raison: 'contenu' };
     cles.add(position.sub);
     if (cles.size > CLES_UPDATE_MAX) return { ok: false, raison: 'cles' };
-    const verdict = validerFeuille(position.sub, contenu.arr[0], options);
-    if (!verdict.ok) return { ok: false, raison: 'valeur' };
+    // Yjs groups successive values of one key when a client resends its missing edits.
+    for (const valeur of contenu.arr) {
+      if (valeur === undefined) return { ok: false, raison: 'contenu' };
+      if (!validerFeuille(position.sub, valeur, options).ok) return { ok: false, raison: 'valeur' };
+    }
   }
 
   const carte = doc.getMap(RACINE_MODELE);

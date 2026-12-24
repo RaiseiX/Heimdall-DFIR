@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { Queryable, lireLiaisons } from './reportHistoryStore';
 import { FRAGMENT } from './reportRichText';
+import { EXTRA_KEYS } from './reportCustomSections';
 import { CLES_SECTIONS } from './reportDraftMigration';
 
 export const SEQ_MAX = '9223372036854775807';
@@ -232,7 +233,8 @@ export async function attribuerBorne(
   doc: Y.Doc,
   segmentsMax: number = SEGMENTS_MAX,
 ): Promise<{ sections: SectionAttribuee[]; tronque: boolean }> {
-  const brutes = CLES_SECTIONS.map((cle) => {
+  const extras = EXTRA_KEYS.filter((cle) => doc.getXmlFragment(FRAGMENT(cle)).length > 0);
+  const brutes = [...CLES_SECTIONS, ...extras].map((cle) => {
     const blocs: Array<{ type: string; bruts: Brut[] }> = [];
     collecter(doc.getXmlFragment(FRAGMENT(cle)), blocs);
     return { cle, blocs: blocs.filter((b) => b.bruts.length > 0) };

@@ -1,3 +1,4 @@
+import { TEMPLATE_KEYS } from './reportCustomSections';
 import { jsonCanonique, validerContenu } from './reportTemplates';
 import type { ErreurModele } from './reportTemplates';
 
@@ -16,11 +17,13 @@ export const CLE_MAX = 120;
 const VARIANTES = '(?:garde|corps|annexes)';
 const RE_ATOMIQUES = [
   /^structure\.sections_donnees$/,
+  /^structure\.blocks$/,
   /^style\.palette$/,
   /^neutralisation\.confiance\.(?:domaines|plages)$/,
   new RegExp(`^identite\\.pages\\.${VARIANTES}\\.(?:logos|(?:entete|pied)\\.(?:fond|texte)|garde\\.fond)$`),
 ];
-const RE_SECTION = /^structure\.section\.([a-z0-9_]{1,40})\.(titre|texte_fixe|obligatoire)$/;
+const RE_SECTION = /^structure\.section\.([a-z0-9_]{1,40})\.(titre|texte_fixe|obligatoire|editable|starter_text)$/;
+const SECTION_FIELDS = ['titre', 'texte_fixe', 'obligatoire', 'editable', 'starter_text'];
 const RE_SCALAIRES = [
   /^structure\.sections$/,
   /^style\.page\.format$/,
@@ -73,7 +76,7 @@ export function aplatir(contenu: any): Carte {
         for (const e of s.sections) {
           if (!estObjet(e) || typeof e.cle !== 'string') continue;
           ordre.push(e.cle);
-          for (const f of ['titre', 'texte_fixe', 'obligatoire']) {
+          for (const f of SECTION_FIELDS) {
             if (aCle(e, f) && e[f] !== undefined) sortie[`structure.section.${e.cle}.${f}`] = copie(e[f]);
           }
         }
@@ -108,7 +111,7 @@ export function reconstituer(carte: Carte, meta: Meta): any {
       if (typeof cle !== 'string' || vues.has(cle)) continue;
       vues.add(cle);
       const s: Record<string, any> = { cle };
-      for (const f of ['titre', 'texte_fixe', 'obligatoire']) {
+      for (const f of SECTION_FIELDS) {
         const k = `structure.section.${cle}.${f}`;
         if (aCle(carte, k) && carte[k] !== undefined) s[f] = copie(carte[k]);
       }
@@ -147,7 +150,7 @@ function ecrireCle(carte: CarteEcriture, cle: string, valeur: any): void {
 
 function ecrireSection(carte: CarteEcriture, cle: string, valeur: any): void {
   const s = estObjet(valeur) ? valeur : {};
-  for (const f of ['titre', 'texte_fixe', 'obligatoire']) ecrireCle(carte, `structure.section.${cle}.${f}`, aCle(s, f) ? s[f] : undefined);
+  for (const f of SECTION_FIELDS) ecrireCle(carte, `structure.section.${cle}.${f}`, aCle(s, f) ? s[f] : undefined);
 }
 
 function lireOrdre(carte: CarteEcriture): string[] {
@@ -229,18 +232,27 @@ export function validerFeuille(
 ): { ok: boolean; erreurs: ErreurModele[] } {
   if (!cleAutorisee(cle)) return { ok: false, erreurs: [{ chemin: String(cle), message: 'cle non autorisee' }] };
   const carte: Carte = { [cle]: valeur };
+  // Leaves arrive one by one, so a reserved key is checked as the editable section it has to be.
+  const markEditable = (section: string) => {
+    const leaf = `structure.section.${section}.editable`;
+    if (TEMPLATE_KEYS.includes(section) && leaf !== cle) carte[leaf] = true;
+  };
   if (cle === 'structure.sections') {
     const liste = Array.isArray(valeur) ? valeur : null;
     const valide = liste !== null && liste.length <= 50
       && liste.every((c) => typeof c === 'string' && /^[a-z0-9_]{1,40}$/.test(c))
       && new Set(liste).size === liste.length;
     if (!valide) return { ok: false, erreurs: [{ chemin: cle, message: 'liste de cles de section uniques attendue' }] };
-    for (const c of liste as string[]) carte[`structure.section.${c}.titre`] = 'x';
+    for (const c of liste as string[]) {
+      carte[`structure.section.${c}.titre`] = 'x';
+      markEditable(c);
+    }
   }
   const m = RE_SECTION.exec(cle);
   if (m) {
     carte['structure.sections'] = [m[1]];
     if (m[2] !== 'titre') carte[`structure.section.${m[1]}.titre`] = 'x';
+    markEditable(m[1]);
   }
   const contenu = normaliserHauteurs(reconstituer(carte, { format: 'heimdall-report-template', version: 1 }));
   return validerContenu(contenu, options);

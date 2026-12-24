@@ -2,6 +2,7 @@ import { neutraliserIoc, neutraliserTexte } from './reportNeutralisation';
 import { MARGIN_SIDES } from './reportPageMargins';
 import { assainirLibelle } from './reportMentionsModele';
 import { PASSAGE_NODE } from './reportAudienceModel';
+import { CALLOUT_NODE, orderSections, readSectionOrder } from './reportCustomSections';
 
 export const LIMITE_CASES = 4_000_000;
 export const LIMITE_CASES_TOTAL = 12_000_000;
@@ -31,9 +32,9 @@ export interface UniteDiff {
   restriction?: Change<Restriction>;
 }
 
-export interface SectionDiff { cle: string; modifie: boolean; unites: UniteDiff[]; audiences?: Change<string>; }
+export interface SectionDiff { cle: string; modifie: boolean; unites: UniteDiff[]; audiences?: Change<string>; title?: Change<string>; }
 export interface ResumeDiff { ajoutes: number; supprimes: number; modifies: number; remplaces: number; }
-export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tronque?: boolean; tlp?: Change<string>; page_margins?: Change<Record<string, number>>; }
+export interface ResultatDiff { sections: SectionDiff[]; resume: ResumeDiff; tronque?: boolean; tlp?: Change<string>; page_margins?: Change<Record<string, number>>; section_order?: Change<string>; }
 
 const LISTES = new Set(['bulletList', 'orderedList', 'taskList']);
 
@@ -148,6 +149,10 @@ export function unitesDeSection(noeuds: any[]): Unite[] {
     if (noeud && noeud.n === PASSAGE_NODE) {
       const restriction = { audiences: noeud.a?.audiences ?? null, tlp: noeud.a?.tlp ?? null };
       for (const u of unitesDeSection(noeud.c)) sortie.push(withRestriction(u, restriction));
+    } else if (noeud && noeud.n === CALLOUT_NODE) {
+      sortie.push({ type: CALLOUT_NODE, texte: typeof noeud.a?.title === 'string' ? noeud.a.title : '', cle: JSON.stringify({ callout: noeud.a ?? {} }) });
+      // Moving a block into or out of a callout must show, even when its text is unchanged.
+      for (const u of unitesDeSection(noeud.c)) sortie.push({ ...u, cle: JSON.stringify([CALLOUT_NODE, u.cle]) });
     } else if (noeud && LISTES.has(noeud.n)) {
       for (const item of Array.isArray(noeud.c) ? noeud.c : []) sortie.push(unite(item));
     } else if (noeud && noeud.n === 'table') {
@@ -349,7 +354,7 @@ function diffCalcule(contenuAvant: string, contenuApres: string): ResultatDiff {
   const parseApres = JSON.parse(contenuApres);
   const avant = sectionsDe(parseAvant);
   const apres = sectionsDe(parseApres);
-  const cles = [...apres.keys(), ...[...avant.keys()].filter((c) => !apres.has(c))];
+  const cles = orderSections(readSectionOrder(parseApres?.meta?.section_order), [...apres.keys(), ...[...avant.keys()].filter((c) => !apres.has(c))]);
   const resume: ResumeDiff = { ajoutes: 0, supprimes: 0, modifies: 0, remplaces: 0 };
   const sections: SectionDiff[] = [];
   for (const cle of cles) {
@@ -367,9 +372,17 @@ function diffCalcule(contenuAvant: string, contenuApres: string): ResultatDiff {
       else if (u.statut === 'remplace') resume.remplaces += 1;
     }
     const audiences = stringChange(parseAvant?.meta?.audiences?.[cle], parseApres?.meta?.audiences?.[cle]);
-    sections.push({ cle, modifie: audiences !== null || unites.some((u) => u.statut !== 'identique'), unites, ...(audiences ? { audiences } : {}) });
+    const title = stringChange(parseAvant?.meta?.section_titles?.[cle], parseApres?.meta?.section_titles?.[cle]);
+    sections.push({
+      cle,
+      modifie: audiences !== null || title !== null || unites.some((u) => u.statut !== 'identique'),
+      unites,
+      ...(audiences ? { audiences } : {}),
+      ...(title ? { title } : {}),
+    });
   }
   const tlp = stringChange(parseAvant?.meta?.tlp, parseApres?.meta?.tlp);
+  const order = stringChange(parseAvant?.meta?.section_order, parseApres?.meta?.section_order);
   const marginsBefore = parseAvant?.meta?.page_margins ?? null;
   const marginsAfter = parseApres?.meta?.page_margins ?? null;
   const marginsChanged = MARGIN_SIDES.some((side) => marginsBefore?.[side] !== marginsAfter?.[side]);
@@ -378,6 +391,7 @@ function diffCalcule(contenuAvant: string, contenuApres: string): ResultatDiff {
     resume,
     ...(tronque ? { tronque: true } : {}),
     ...(tlp ? { tlp } : {}),
+    ...(order ? { section_order: order } : {}),
     ...(marginsChanged ? { page_margins: { before: marginsBefore, after: marginsAfter } } : {}),
   };
 }

@@ -65,6 +65,7 @@ function numeroterBlocs(blocs, etat) {
       case 'taskList':
         return { ...b, items: Array.isArray(b.items) ? b.items.map((it) => ({ ...it, blocs: numeroterBlocs(it.blocs, etat) })) : b.items };
       case 'blockquote':
+      case 'callout':
         return { ...b, blocs: numeroterBlocs(b.blocs, etat) };
       case 'table':
         return {

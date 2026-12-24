@@ -1,5 +1,7 @@
 import * as Y from 'yjs';
-import { CLES_SECTIONS } from './reportDraftMigration';
+import {
+  ALL_SECTION_KEYS, CALLOUTS_MAX, CALLOUT_NODE, EXTRA_KEYS, SECTION_ORDER_META, isCalloutTone, isValidLabel, isValidSectionOrder, sectionTitleKey,
+} from './reportCustomSections';
 import { FRAGMENT, INVISIBLES_RE, exceptionValide } from './reportRichText';
 import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, CHEMIN_OCTETS_MAX as MENTION_LONGUEUR_MAX, copieMention } from './reportMentionsModele';
 import type { Mention } from './reportMentionsModele';
@@ -34,20 +36,21 @@ const COLONNES_MAX = 20;
 const LEGENDE_MAX = 300;
 const LIGNES_FUSION_MAX = 100;
 
-const RACINES = new Set(CLES_SECTIONS.map((cle) => FRAGMENT(cle)));
-const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes', TLP_META_KEY, ...PAGE_MARGIN_KEYS, ...CLES_SECTIONS.map(audienceMetaKey)]);
+const RACINES = new Set(ALL_SECTION_KEYS.map((cle) => FRAGMENT(cle)));
+const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes', TLP_META_KEY, ...PAGE_MARGIN_KEYS, ...ALL_SECTION_KEYS.map(audienceMetaKey), SECTION_ORDER_META, ...EXTRA_KEYS.map(sectionTitleKey)]);
 const RACINE_RELECTURE = 'relecture_ignorees';
 const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
 const NOEUDS = new Set([
   'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
-  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse', PASSAGE_NODE,
+  'blockquote', 'codeBlock', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse', PASSAGE_NODE, CALLOUT_NODE,
 ]);
 const FEUILLES = new Set(['mention', 'pageBreak', 'image', 'footnote', 'blocSource', 'blocAnalyse']);
-const RACINE_SEULE = new Set(['pageBreak', 'image', 'blocSource', 'blocAnalyse']);
+const RACINE_SEULE = new Set(['pageBreak', 'image', 'blocSource', 'blocAnalyse', CALLOUT_NODE]);
 const PASSAGE_BLOCKS = new Set([
-  'paragraph', 'heading', 'bulletList', 'orderedList', 'taskList', 'blockquote', 'codeBlock', 'table', 'pageBreak', 'image', 'blocSource', 'blocAnalyse',
+  'paragraph', 'heading', 'bulletList', 'orderedList', 'taskList', 'blockquote', 'codeBlock', 'table', 'pageBreak', 'image', 'blocSource', 'blocAnalyse', CALLOUT_NODE,
 ]);
+const CALLOUT_BLOCKS = new Set([...PASSAGE_BLOCKS].filter((name) => name !== 'pageBreak' && name !== CALLOUT_NODE));
 const ALIGNEMENTS = new Set(['centre', 'droite', 'justifie']);
 const COULEURS_PALETTE = 12;
 const PARENTS_MENTION = new Set(['paragraph', 'heading']);
@@ -122,6 +125,11 @@ ATTRIBUTS[PASSAGE_NODE] = {
   tlp: isTlpLevel,
 };
 
+ATTRIBUTS[CALLOUT_NODE] = {
+  title: isValidLabel,
+  tone: isCalloutTone,
+};
+
 ATTRIBUTS.blocSource = {
   type: (v) => estTypeBloc(v),
   ref: (v) => v === null || typeof v === 'string' || objetSimple(v),
@@ -147,7 +155,9 @@ const VALEURS_META: Record<string, (v: unknown) => boolean> = {
   titres_numerotes: (v) => typeof v === 'boolean',
   [TLP_META_KEY]: isTlpLevel,
   ...Object.fromEntries(PAGE_MARGIN_KEYS.map((key) => [key, isPageMargin])),
-  ...Object.fromEntries(CLES_SECTIONS.map((cle) => [audienceMetaKey(cle), isValidAudienceList])),
+  ...Object.fromEntries(ALL_SECTION_KEYS.map((cle) => [audienceMetaKey(cle), isValidAudienceList])),
+  [SECTION_ORDER_META]: isValidSectionOrder,
+  ...Object.fromEntries(EXTRA_KEYS.map((cle) => [sectionTitleKey(cle), isValidLabel])),
 };
 
 function valeurMarqueValide(cle: string, valeur: unknown): boolean {
@@ -287,6 +297,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
   let blocsDansUpdate = 0;
   const analysesTouchees = new Map<string, { client: number; clock: number }>();
   let analysesDansUpdate = 0;
+  let calloutsInUpdate = 0;
   const suggestionsTouchees = new Map<string, { client: number; clock: number }>();
   const sourcesDansUpdate = new Set<string>();
   let formatsException = 0;
@@ -502,7 +513,11 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
       if (parentType instanceof Y.XmlElement && parentType.nodeName === PASSAGE_NODE && !PASSAGE_BLOCKS.has(type.nodeName)) {
         return { ok: false, raison: 'passage' };
       }
-      if (RACINE_SEULE.has(type.nodeName) && info.pere && !isRootPassage(info.pere)) return { ok: false, raison: 'racine_seule' };
+      const inCallout = parentType instanceof Y.XmlElement && parentType.nodeName === CALLOUT_NODE;
+      if (inCallout && !CALLOUT_BLOCKS.has(type.nodeName)) return { ok: false, raison: 'callout' };
+      // A callout is itself limited to the root or a passage, so its own blocks count as root blocks.
+      if (RACINE_SEULE.has(type.nodeName) && info.pere && !inCallout && !isRootPassage(info.pere)) return { ok: false, raison: 'racine_seule' };
+      if (type.nodeName === CALLOUT_NODE) calloutsInUpdate += 1;
       if (type.nodeName === 'image') {
         toucherImage(s);
         imagesDansUpdate += 1;
@@ -540,6 +555,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     } else if (type instanceof Y.XmlText) {
       if (!info.pere) return { ok: false, raison: 'noeud' };
       if (parentType instanceof Y.XmlElement && parentType.nodeName === PASSAGE_NODE) return { ok: false, raison: 'passage' };
+      if (parentType instanceof Y.XmlElement && parentType.nodeName === CALLOUT_NODE) return { ok: false, raison: 'callout' };
     } else {
       return { ok: false, raison: 'type' };
     }
@@ -600,6 +616,11 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
   if (contientSuppressions(suppressions)) {
     const protegees = verifierSuppressionsMarquees(doc, octets, utilisateur);
     if (!protegees.ok) return protegees;
+  }
+
+  if (calloutsInUpdate > 0) {
+    const verdict = checkCalloutCap(doc, octets);
+    if (!verdict.ok) return verdict;
   }
 
   if (mentionsTouchees.size === 0 && imagesTouchees.size === 0 && exceptionsTouchees.size === 0 && liensTouchees.size === 0 && suggestionsTouchees.size === 0 && blocsTouches.size === 0 && analysesTouchees.size === 0 && touchedPassages.size === 0) return { ok: true };
@@ -1077,6 +1098,40 @@ function arePassagesValidOnClone(doc: Y.Doc, update: Uint8Array, touched: Map<st
     return true;
   } catch {
     return false;
+  } finally {
+    clone.destroy();
+  }
+}
+
+function countCallouts(doc: Y.Doc): number {
+  let total = 0;
+  const visit = (type: any, depth: number): void => {
+    if (depth > PROFONDEUR_MAX + 2) return;
+    for (let item = type._start; item; item = item.right) {
+      if (item.deleted || !(item.content instanceof Y.ContentType)) continue;
+      const child: any = item.content.type;
+      if (child instanceof Y.XmlElement && child.nodeName === CALLOUT_NODE) total += 1;
+      visit(child, depth + 1);
+    }
+  };
+  for (const root of RACINES) {
+    const type: any = doc.share.get(root);
+    if (type) visit(type, 0);
+  }
+  return total;
+}
+
+// The cap applies to the merged document, not to the update alone.
+function checkCalloutCap(doc: Y.Doc, update: Uint8Array): ResultatValidation {
+  const clone = new Y.Doc({ gc: false });
+  try {
+    Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc));
+    const pendingBefore = clone.store.pendingStructs !== null || clone.store.pendingDs !== null;
+    Y.applyUpdate(clone, update);
+    if (!pendingBefore && (clone.store.pendingStructs !== null || clone.store.pendingDs !== null)) return { ok: false, raison: 'callout' };
+    return countCallouts(clone) > CALLOUTS_MAX ? { ok: false, raison: 'callouts' } : { ok: true };
+  } catch {
+    return { ok: false, raison: 'callout' };
   } finally {
     clone.destroy();
   }
