@@ -364,6 +364,9 @@ export function contientImages(blocs: Record<string, any[]> | null | undefined):
 // Images are only allowed at the root or directly inside a callout.
 const allBlocks = (liste: any[]): any[] => liste.flatMap((b) => (b?.type === 'callout' && Array.isArray(b.blocs) ? [b, ...b.blocs] : [b]));
 
+export const imageHashes = (blocs: Record<string, any[]>): string[] =>
+  Object.values(blocs).flatMap((liste) => (Array.isArray(liste) ? allBlocks(liste) : [])).filter((b) => b?.type === 'image').map((b) => String(b.sha256));
+
 export interface OptionsImagesPdf {
   auditer?: (action: string, details: Record<string, unknown>) => Promise<unknown> | unknown;
 }

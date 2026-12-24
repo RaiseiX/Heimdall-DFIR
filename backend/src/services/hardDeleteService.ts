@@ -330,12 +330,19 @@ async function deleteLockedCase(
     const instantanesRes = await client.query('SELECT count(*)::int AS n FROM report_instantanes WHERE case_id = $1', [caseId]);
     reportInstantanesDeleted = Number(instantanesRes.rows[0]?.n ?? 0);
   }
+  const pseudonymsPresent = await client.query("SELECT to_regclass('report_pseudonym_terms') IS NOT NULL AS present");
+  let pseudonymTermsDeleted = 0;
+  if (pseudonymsPresent.rows[0]?.present === true) {
+    const termsRes = await client.query('SELECT count(*)::int AS n FROM report_pseudonym_terms WHERE case_id = $1', [caseId]);
+    pseudonymTermsDeleted = Number(termsRes.rows[0]?.n ?? 0);
+  }
   await client.query('DELETE FROM cases WHERE id = $1', [caseId]);
   await markDeletionOperation(client, operation.id, 'completed', null, {
     files_destroyed: filesDestroyed,
     files_already_absent: filesAlreadyAbsent,
     report_images_deleted: reportImagesDeleted,
     report_instantanes_deleted: reportInstantanesDeleted,
+    report_pseudonym_terms_deleted: pseudonymTermsDeleted,
   });
 
   await auditCritical(client, userId, options.auditAction || 'hard_delete_case', 'case', caseId, {
@@ -350,6 +357,7 @@ async function deleteLockedCase(
     report_files: reportTargets.length,
     report_images_deleted: reportImagesDeleted,
     report_instantanes_deleted: reportInstantanesDeleted,
+    report_pseudonym_terms_deleted: pseudonymTermsDeleted,
   }, ip);
 
   return { caseId, caseNumber: case_number, filesDestroyed, filesAlreadyAbsent, filesErrors, operationId: operation.id };

@@ -227,7 +227,7 @@ function traiterBlocSource(bloc, ctx) {
 
 function traiterBlocAnalyse(bloc, ctx) {
   const a = bloc && estSimple(bloc.analyse) ? bloc.analyse : null;
-  if (!a || !estTypeAnalyse(a.type) || !estSimple(a.contenu) || !contenuValide(a.type, a.contenu)) {
+  if (!a || !estTypeAnalyse(a.type) || !estSimple(a.contenu) || (!ctx.analysesVerified && !contenuValide(a.type, a.contenu))) {
     throw new Error("Analyse figée absente ou invalide à l'export");
   }
   const contenu = JSON.parse(JSON.stringify(a.contenu));
@@ -369,6 +369,7 @@ function traiterInfo(info, ctx) {
 function preparerExportNeutralise(donnees, options = {}) {
   const confiance = options.confiance && typeof options.confiance === 'object' ? options.confiance : confianceVide();
   const ctx = creerContexte(confiance, options.exceptions !== false);
+  ctx.analysesVerified = options.analysesVerified === true;
   const source = donnees && typeof donnees === 'object' ? donnees : {};
   const sortie = {};
   for (const [cle, valeur] of Object.entries(source)) {
@@ -390,4 +391,4 @@ function preparerExportNeutralise(donnees, options = {}) {
   return { donnees: sortie, stats: ctx.stats };
 }
 
-module.exports = { preparerExportNeutralise, neutraliserModeleContenu, CLES_EXCLUES };
+module.exports = { preparerExportNeutralise, neutraliserModeleContenu, CLES_EXCLUES, CLES_TEXTE_MODELE };

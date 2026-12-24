@@ -358,6 +358,7 @@ function removedSectionLine(doc) {
 }
 
 function distributionNotice(doc, d) {
+  if (d.pseudonymized) para(doc, 'Les noms de personnes recensés sont remplacés par des pseudonymes (« Utilisateur A »).', { color: INK, size: 8.5, gap: 8 });
   const dist = d.distribution;
   if (!dist) return;
   if (dist.removalNotice) {
