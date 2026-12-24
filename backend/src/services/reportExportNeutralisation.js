@@ -278,6 +278,10 @@ function traiterBlocs(blocs, ctx) {
       case 'blockquote':
         sortie.blocs = traiterBlocs(b.blocs, ctx);
         break;
+      case 'callout':
+        sortie.title = ctx.texte(b.title);
+        sortie.blocs = traiterBlocs(b.blocs, ctx);
+        break;
       case 'codeBlock':
         sortie.text = ctx.texte(b.text);
         break;

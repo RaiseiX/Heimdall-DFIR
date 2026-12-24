@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { TOUT_DECIDER_MAX } from './useSuggestions';
 import './revue.css';
 
 function Ligne({ suggestion, occupe, k, kr, onVoir, onDecider }) {
+  const sectionLabel = useSectionLabel();
   const { auteurAffiche: auteur } = suggestion;
   let nom = k('auteur_autre');
   if (auteur.role === 'moi') nom = k('auteur_vous');
   else if (auteur.role === 'nom') nom = auteur.nom;
   return (
     <li className="fl-revue-ligne" data-suggestion-id={suggestion.id}>
-      <span className="fl-revue-meta">{`${k(`type_${suggestion.type}`)} · ${nom} · ${libelleSection(kr, suggestion.section)}`}</span>
+      <span className="fl-revue-meta">{`${k(`type_${suggestion.type}`)} · ${nom} · ${sectionLabel(suggestion.section)}`}</span>
       <span className={suggestion.type === 'retrait' ? 'fl-revue-extrait fl-revue-extrait-retrait' : 'fl-revue-extrait fl-revue-extrait-ajout'}>{k('extrait', { extrait: suggestion.extrait })}</span>
       {suggestion.ambigue && <span className="fl-revue-meta">{k('ambigue')}</span>}
       <span className="fl-revue-actions">

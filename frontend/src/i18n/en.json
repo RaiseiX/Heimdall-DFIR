@@ -3389,7 +3389,8 @@
           "err_transition_interdite": "This action is no longer possible in the current review state.",
           "err_livraison_sans_export_final": "No final export matches the approved version.",
           "err_limite": "Too many requests. Try again in a moment.",
-          "err_erreur": "The action could not be saved."
+          "err_erreur": "The action could not be saved.",
+          "err_section_titles_conflict": "Approval refused: two templates give different titles to the same section. Align the titles in the templates."
         },
         "demande": {
           "titre": "Request a review",
@@ -3744,6 +3745,49 @@
           "restricted": "Passage restricted.",
           "lifted": "Restriction lifted."
         }
+      },
+      "sections": {
+        "add": "Add a section",
+        "added": "Section added at the end. Give it a title, then place it with Move up and Move down.",
+        "limit": "This report already has 10 sections created here, which is the maximum.",
+        "removed": "Section deleted. The report history keeps its content.",
+        "untitled": "Untitled section",
+        "title": "Section title",
+        "title_of": "Section title: {{section}}",
+        "placeholder": "Write here.",
+        "created_here": "created here",
+        "up": "Move up",
+        "down": "Move down",
+        "remove": "Delete",
+        "confirm_question": "Delete the section {{section}}?",
+        "confirm_short": "Delete the section and its text?",
+        "confirm_remove": "Confirm deletion",
+        "keep": "Keep",
+        "use_starter": "Use this text",
+        "title_change": "Section title: {{before}} → {{after}}",
+        "order_change": "Section order: {{before}} → {{after}}",
+        "no_title": "untitled",
+        "default_order": "default order",
+        "default_template_note": "With the Heimdall template, the PDF prints your sections after the built-in ones, in their order.",
+        "deleted": "Deleted section",
+        "title_conflict": "{{audience}}: “{{own}}” in its template, “{{main}}” in the main template",
+        "template_title": "This text keeps the title it was written under. Template title: {{title}}.",
+        "use_template_title": "Use the template title"
+      },
+      "callout": {
+        "group": "Blocks",
+        "empty": "Empty block to customize",
+        "untitled": "Untitled block",
+        "title": "Block title",
+        "customize": "Customize",
+        "close": "Close",
+        "unwrap": "Remove the frame",
+        "delete": "Delete the block",
+        "tone_neutral": "Neutral",
+        "tone_accent": "Template color",
+        "tone_red": "Red",
+        "tone_orange": "Orange",
+        "tone_green": "Green"
       }
     },
     "report_aucune_preuve": "No evidence analyzed: run a parse to generate the report.",

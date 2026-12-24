@@ -4,6 +4,7 @@ import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
 import { TLP_META_KEY, audienceMetaKey } from './reportAudienceModel';
 import { readPageMargins } from './reportPageMargins';
+import { ALL_SECTION_KEYS, EXTRA_KEYS, SECTION_ORDER_META, sectionTitleKey } from './reportCustomSections';
 
 const { canonicalize } = require('./auditChain');
 
@@ -54,7 +55,13 @@ export function reglagesMiseEnPage(ydoc: Uint8Array): Record<string, boolean> {
 
 function sectionAudiences(meta: Y.Map<unknown>): Record<string, unknown> | null {
   const entries: Record<string, unknown> = {};
-  for (const cle of CLES_SECTIONS) if (meta.has(audienceMetaKey(cle))) entries[cle] = meta.get(audienceMetaKey(cle));
+  for (const cle of ALL_SECTION_KEYS) if (meta.has(audienceMetaKey(cle))) entries[cle] = meta.get(audienceMetaKey(cle));
+  return Object.keys(entries).length > 0 ? entries : null;
+}
+
+function sectionTitles(meta: Y.Map<unknown>): Record<string, unknown> | null {
+  const entries: Record<string, unknown> = {};
+  for (const key of EXTRA_KEYS) if (meta.has(sectionTitleKey(key))) entries[key] = meta.get(sectionTitleKey(key));
   return Object.keys(entries).length > 0 ? entries : null;
 }
 
@@ -63,6 +70,9 @@ export function contenuCanonique(doc: Y.Doc): string {
   const miseEnPage = miseEnPageActive(meta);
   const audiences = sectionAudiences(meta);
   const pageMargins = readPageMargins(meta);
+  const titles = sectionTitles(meta);
+  // Any content counts, titled or not, so that nothing can stay outside the fingerprint.
+  const extras = EXTRA_KEYS.filter((key) => titles?.[key] !== undefined || doc.getXmlFragment(FRAGMENT(key)).length > 0);
   const charge = {
     v: 1,
     format: meta.get('format') ?? null,
@@ -73,8 +83,10 @@ export function contenuCanonique(doc: Y.Doc): string {
       ...(meta.has(TLP_META_KEY) ? { tlp: meta.get(TLP_META_KEY) } : {}),
       ...(audiences ? { audiences } : {}),
       ...(pageMargins ? { page_margins: pageMargins } : {}),
+      ...(titles ? { section_titles: titles } : {}),
+      ...(meta.has(SECTION_ORDER_META) ? { section_order: meta.get(SECTION_ORDER_META) } : {}),
     },
-    sections: CLES_SECTIONS.map((cle) => [cle, noeudsDe(doc.getXmlFragment(FRAGMENT(cle)).toArray())]),
+    sections: [...CLES_SECTIONS, ...extras].map((cle) => [cle, noeudsDe(doc.getXmlFragment(FRAGMENT(cle)).toArray())]),
   };
   return JSON.stringify(canonicalize(charge));
 }

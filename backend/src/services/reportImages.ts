@@ -358,8 +358,11 @@ function pixelsDe(octets: Buffer): number | null {
 
 export function contientImages(blocs: Record<string, any[]> | null | undefined): boolean {
   if (!blocs || typeof blocs !== 'object') return false;
-  return Object.values(blocs).some((liste) => Array.isArray(liste) && liste.some((b) => !!b && typeof b === 'object' && b.type === 'image'));
+  return Object.values(blocs).some((liste) => Array.isArray(liste) && allBlocks(liste).some((b) => !!b && typeof b === 'object' && b.type === 'image'));
 }
+
+// Images are only allowed at the root or directly inside a callout.
+const allBlocks = (liste: any[]): any[] => liste.flatMap((b) => (b?.type === 'callout' && Array.isArray(b.blocs) ? [b, ...b.blocs] : [b]));
 
 export interface OptionsImagesPdf {
   auditer?: (action: string, details: Record<string, unknown>) => Promise<unknown> | unknown;
@@ -370,20 +373,20 @@ export async function resoudreImagesPourPdf<T extends Record<string, any[]>>(
 ): Promise<T> {
   const entrees = Object.entries(blocs);
   const estImage = (b: any): boolean => !!b && typeof b === 'object' && b.type === 'image';
-  if (!entrees.some(([, liste]) => Array.isArray(liste) && liste.some(estImage))) return blocs;
+  if (!contientImages(blocs)) return blocs;
 
   const lues = new Map<string, Buffer | null>();
   const audites = new Set<string>();
   let vues = 0;
   let pixels = 0;
   const sortie: Record<string, any[]> = {};
-  for (const [nom, liste] of entrees) {
-    if (!Array.isArray(liste)) {
-      sortie[nom] = liste;
-      continue;
-    }
+  const resolve = async (liste: any[]): Promise<any[]> => {
     const resultat: any[] = [];
     for (const bloc of liste) {
+      if (bloc?.type === 'callout' && Array.isArray(bloc.blocs)) {
+        resultat.push({ ...bloc, blocs: await resolve(bloc.blocs) });
+        continue;
+      }
       if (!estImage(bloc)) {
         resultat.push(bloc);
         continue;
@@ -426,16 +429,17 @@ export async function resoudreImagesPourPdf<T extends Record<string, any[]>>(
       if (lue === LIMITE) resultat.push({ ...propre, etat: 'limite' });
       else resultat.push(lue ? { ...propre, octets: lue } : { ...propre, etat: 'indisponible' });
     }
-    sortie[nom] = resultat;
-  }
+    return resultat;
+  };
+  for (const [nom, liste] of entrees) sortie[nom] = Array.isArray(liste) ? await resolve(liste) : liste;
   const compte = new Map<string, number>();
   for (const liste of Object.values(sortie)) {
     if (!Array.isArray(liste)) continue;
-    for (const b of liste) if (estImage(b) && Buffer.isBuffer(b.octets)) compte.set(b.sha256, (compte.get(b.sha256) ?? 0) + 1);
+    for (const b of allBlocks(liste)) if (estImage(b) && Buffer.isBuffer(b.octets)) compte.set(b.sha256, (compte.get(b.sha256) ?? 0) + 1);
   }
   for (const liste of Object.values(sortie)) {
     if (!Array.isArray(liste)) continue;
-    for (const b of liste) if (estImage(b) && Buffer.isBuffer(b.octets)) b.usages = compte.get(b.sha256);
+    for (const b of allBlocks(liste)) if (estImage(b) && Buffer.isBuffer(b.octets)) b.usages = compte.get(b.sha256);
   }
   return sortie as T;
 }

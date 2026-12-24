@@ -160,11 +160,14 @@ export async function telechargerRapport(api, reportId, messageDefaut) {
   }
 }
 
-export async function libelleurDuModele(api, caseId, libelleDefaut) {
+export async function libelleurDuModele(api, caseId, libelleDefaut, stored = {}) {
   try {
     const { data } = await api.modeleResolu(caseId);
     const titres = titresDuPlan(planDuModele(data && data.contenu, SECTIONS_EDITEUR));
-    return (cle) => (Object.prototype.hasOwnProperty.call(titres, cle) ? titres[cle] : libelleDefaut(cle));
+    return (cle) => {
+      if (stored[cle]) return stored[cle];
+      return Object.prototype.hasOwnProperty.call(titres, cle) ? titres[cle] : libelleDefaut(cle);
+    };
   } catch {
     return libelleDefaut;
   }

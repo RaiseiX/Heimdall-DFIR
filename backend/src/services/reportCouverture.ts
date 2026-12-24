@@ -1,5 +1,5 @@
 import { brouillonDepuisEtat } from './reportBrouillonEtat';
-import { CLES_SECTIONS } from './reportDraftMigration';
+import { ALL_SECTION_KEYS } from './reportCustomSections';
 import { createHash } from 'crypto';
 import { assainirLibelle } from './reportMentionsModele';
 import { INVISIBLES_RE } from './reportNeutralisation';
@@ -218,6 +218,10 @@ export function parcourirBlocs(blocs: Bloc[], section: string, visiter: (v: Visi
       case 'blockquote':
         parcourirBlocs(b.blocs, section, visiter);
         break;
+      case 'callout':
+        visiter({ section, spans: [{ text: b.title }] });
+        parcourirBlocs(b.blocs, section, visiter);
+        break;
       case 'table':
         for (const ligne of b.rows) for (const cellule of ligne.cells) visiter({ section, spans: cellule });
         break;
@@ -245,7 +249,8 @@ export function lireDocument(ydoc: Uint8Array): LectureDocument {
   const refs: Ref[] = [];
   const morceaux: string[] = [];
   const nonSources: { section: string; extrait: string }[] = [];
-  for (const section of CLES_SECTIONS) {
+  for (const section of ALL_SECTION_KEYS) {
+    if (etat.titres?.[section]) morceaux.push(etat.titres[section]);
     parcourirBlocs(etat.blocs[section] ?? [], section, (v) => {
       if (v.blocSource) {
         const b = v.blocSource;
@@ -281,7 +286,7 @@ export function lireDocument(ydoc: Uint8Array): LectureDocument {
       }
     });
   }
-  const iaNonValidee = CLES_SECTIONS.filter((s) => etat.iaNonValidee[s] === true);
+  const iaNonValidee = ALL_SECTION_KEYS.filter((s) => etat.iaNonValidee[s] === true);
   return { couverts, refs, texte: morceaux.join('\n'), iaNonValidee, nonSources, preuvesCitees: preuves.size };
 }
 

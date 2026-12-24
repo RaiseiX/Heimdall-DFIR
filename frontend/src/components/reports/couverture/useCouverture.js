@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { reportsAPI } from '../../../utils/api';
-import { SECTIONS_EDITEUR } from '../editor/sections';
 import {
   NOM_SOURCE, ajouterRefs, horodatageUtc, liensValides, plagesSource, poserSource, refValide,
 } from '../collab/lienSource';
@@ -67,7 +66,7 @@ function positionSure(ed, pos) {
 function trouverOccurrence(editeurs, element) {
   const aiguille = element.libelle.toLowerCase();
   if (!aiguille) return null;
-  const cles = SECTIONS_EDITEUR.filter((c) => editeurs[c]);
+  const cles = Object.keys(editeurs);
   for (let i = 0; i < cles.length; i += 1) {
     const ed = editeurs[cles[i]];
     if (!ed || ed.isDestroyed || !ed.isEditable) continue;
@@ -173,7 +172,7 @@ export default function useCouverture({ caseId, actif, editeurs, aller }) {
 
   const inserer = useCallback(async (element) => {
     const eds = editeursRef.current || {};
-    const cle = derniere.current && eds[derniere.current] && !eds[derniere.current].isDestroyed ? derniere.current : SECTIONS_EDITEUR.find((c) => eds[c] && !eds[c].isDestroyed && eds[c].isEditable);
+    const cle = derniere.current && eds[derniere.current] && !eds[derniere.current].isDestroyed ? derniere.current : Object.keys(eds).find((c) => eds[c] && !eds[c].isDestroyed && eds[c].isEditable);
     if (!cle) return { ok: false, code: 'editeur_indisponible' };
     const trouve = await chercherRef(caseId, element);
     if (!trouve || !liensValides({ refs: [trouve.ref] })) return { ok: false, code: 'source_introuvable' };

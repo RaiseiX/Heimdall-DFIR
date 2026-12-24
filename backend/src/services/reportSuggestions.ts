@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { CLES_SECTIONS } from './reportDraftMigration';
+import { ALL_SECTION_KEYS } from './reportCustomSections';
 import { FRAGMENT } from './reportRichText';
 import type { Queryable, ApresJournal } from './reportHistoryStore';
 import type { OptionsEditionAuditee, EtatGele } from './yDocRegistry';
@@ -23,7 +23,7 @@ function collecter(parent: any, ids: Set<string>, profondeur: number): void {
 
 export function compterSuggestions(doc: Y.Doc): number {
   const ids = new Set<string>();
-  for (const cle of CLES_SECTIONS) collecter(doc.getXmlFragment(FRAGMENT(cle)), ids, 0);
+  for (const cle of ALL_SECTION_KEYS) collecter(doc.getXmlFragment(FRAGMENT(cle)), ids, 0);
   return ids.size;
 }
 
@@ -118,7 +118,7 @@ function collecterPassages(parent: any, section: string, sortie: PassageMarque[]
 
 function passagesDe(doc: Y.Doc): PassageMarque[] {
   const sortie: PassageMarque[] = [];
-  for (const cle of CLES_SECTIONS) collecterPassages(doc.getXmlFragment(FRAGMENT(cle)), cle, sortie, 0);
+  for (const cle of ALL_SECTION_KEYS) collecterPassages(doc.getXmlFragment(FRAGMENT(cle)), cle, sortie, 0);
   return sortie;
 }
 

@@ -6,7 +6,7 @@ import ApercuPdf from './editor/ApercuPdf';
 import ExportTargetPicker from './ExportTargetPicker';
 import PreviewAnnexNotice from './PreviewAnnexNotice';
 import { FULL_TARGET, targetKey } from './exportTarget';
-import { libelleSection } from './editor/sections';
+import { SectionTitlesProvider, useSectionLabel } from './sections/sectionTitles';
 import PanneauRelecture from './relecture/PanneauRelecture';
 import useRelecture from './relecture/useRelecture';
 import PanneauCouverture from './couverture/PanneauCouverture';
@@ -29,13 +29,18 @@ const LIVE_VIDE = { historique: 0, version: 0 };
 
 const verifierTermesServeur = (caseId, termes, opts) => reportsAPI.verifierTermes(caseId, termes, opts);
 
-export default function ReportWritingPane({
+export default function ReportWritingPane(props) {
+  return <SectionTitlesProvider doc={props.doc}><WritingPane {...props} /></SectionTitlesProvider>;
+}
+
+function WritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
   conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false, onRemarques = null, ouvrirRelecture = 0, socket = null, userId = null, filCible = null,
   exportTarget = FULL_TARGET, onTargetChange = null, reportTlp = null,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const synchro = etat === 'synchro';
   const ke = (cle) => t(`casedetail.redaction.editeur.${cle}`);
   const [carnetOuvert, setCarnetOuvert] = useState(true);
@@ -195,7 +200,7 @@ export default function ReportWritingPane({
                 variant="warn"
                 message={(
                   <>
-                    {k('prefill_conflit', { count: conflits.length, sections: conflits.map((c) => libelleSection(k, c)).join(', ') })}
+                    {k('prefill_conflit', { count: conflits.length, sections: conflits.map((c) => sectionLabel(c)).join(', ') })}
                     {' '}
                     <Button size="sm" variant="ghost" onClick={onRemplacer} disabled={!synchro}>{k('prefill_remplacer')}</Button>
                     <Button size="sm" variant="ghost" onClick={onIgnorer} disabled={!synchro}>{k('prefill_garder')}</Button>

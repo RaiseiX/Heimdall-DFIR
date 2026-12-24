@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { createHash, randomUUID } from 'crypto';
+import { ALL_SECTION_KEYS, EXTRA_KEYS, hasCalloutTitle, sectionTitleKey } from './reportCustomSections';
 import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT, INVISIBLES_RE } from './reportRichText';
 import {
@@ -60,14 +61,14 @@ function hasContent(node: any, depth = 0): boolean {
     return (node.toDelta() as { insert?: unknown }[]).some((op) => typeof op.insert === 'string' && op.insert.replace(INVISIBLES_RE, '').trim() !== '');
   }
   if (!(node instanceof Y.XmlElement)) return false;
-  return ATOM_NODES.has(node.nodeName) || node.toArray().some((child) => hasContent(child, depth + 1));
+  return ATOM_NODES.has(node.nodeName) || hasCalloutTitle(node) || node.toArray().some((child) => hasContent(child, depth + 1));
 }
 
 function inventory(doc: Y.Doc): { blocks: Unit[]; passages: Unit[] } {
   const meta = doc.getMap('meta');
   const blocks: Unit[] = [];
   const passages: Unit[] = [];
-  for (const section of CLES_SECTIONS) {
+  for (const section of ALL_SECTION_KEYS) {
     const ofSection: Restriction = { audiences: audiencesOf(meta.get(audienceMetaKey(section))), tlp: -1 };
     const visit = (node: any, restriction: Restriction, depth: number): void => {
       if (depth > MAX_DEPTH || !(node instanceof Y.XmlElement)) return;
@@ -123,7 +124,8 @@ function liftedPassageSections(current: Unit[], source: Unit[]): Set<string> {
 export function restrictionDigest(current: Y.Doc, lifted: LiftedRestrictions): string {
   const meta = current.getMap('meta');
   const units = inventory(current).blocks.filter(isRestricted).map((u) => [u.section, u.audiences, u.tlp, u.key]);
-  const sections = CLES_SECTIONS.map((section) => meta.get(audienceMetaKey(section)) ?? null);
+  const sections: unknown[] = CLES_SECTIONS.map((section) => meta.get(audienceMetaKey(section)) ?? null);
+  for (const key of EXTRA_KEYS) if (meta.has(audienceMetaKey(key))) sections.push([key, meta.get(audienceMetaKey(key))]);
   return createHash('sha256').update(JSON.stringify([lifted, meta.get(TLP_META_KEY) ?? null, sections, units]), 'utf8').digest('hex');
 }
 
@@ -134,7 +136,9 @@ export function liftedRestrictions(current: Y.Doc, source: Y.Doc): LiftedRestric
   const after = inventory(source);
   const sections = liftedPassageSections(before.passages, after.passages);
 
-  for (const section of CLES_SECTIONS) {
+  for (const section of ALL_SECTION_KEYS) {
+    // A removed section keeps its restriction; there is nothing to disclose unless the source brings the section back.
+    if (EXTRA_KEYS.includes(section) && !sourceMeta.has(sectionTitleKey(section)) && source.getXmlFragment(FRAGMENT(section)).length === 0) continue;
     const allowed = audiencesOf(currentMeta.get(audienceMetaKey(section)));
     if (!audiencesOf(sourceMeta.get(audienceMetaKey(section))).every((a) => allowed.includes(a))) sections.add(section);
   }
@@ -152,5 +156,5 @@ export function liftedRestrictions(current: Y.Doc, source: Y.Doc): LiftedRestric
   const tlp = currentMeta.has(TLP_META_KEY) && sourceTlp !== currentTlp
     && !(isTlpLevel(currentTlp) && isTlpLevel(sourceTlp) && TLP_LEVELS.indexOf(sourceTlp) >= TLP_LEVELS.indexOf(currentTlp));
 
-  return { sections: CLES_SECTIONS.filter((section) => sections.has(section)), tlp };
+  return { sections: ALL_SECTION_KEYS.filter((section) => sections.has(section)), tlp };
 }

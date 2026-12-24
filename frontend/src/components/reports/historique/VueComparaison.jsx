@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { libelleRepere } from '../editor/repere';
 import { restrictionLabel } from '../collab/restriction.js';
 import '../editor/restriction.css';
@@ -107,6 +107,11 @@ function MarginsChange({ change }) {
   return <p className="fl-restricted-passage-label">{k('history', { before: label(change.before), after: label(change.after) })}</p>;
 }
 
+function TextChange({ name, before, after }) {
+  const { t } = useTranslation();
+  return <p className="fl-restricted-passage-label">{t(`casedetail.redaction.sections.${name}`, { before, after })}</p>;
+}
+
 function Resume({ resume, restrictionOnly }) {
   const { t } = useTranslation();
   const h = (cle, o) => t(`casedetail.redaction.historique.${cle}`, o);
@@ -125,6 +130,7 @@ export default function VueComparaison({ caseId, de }) {
   const { t } = useTranslation();
   const h = (cle) => t(`casedetail.redaction.historique.${cle}`);
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const etat = useChargement(
     () => (de && de !== 'courant' ? reportsAPI.comparerVersions(caseId, de, 'courant').then((r) => r.data) : null),
     [caseId, de],
@@ -134,17 +140,20 @@ export default function VueComparaison({ caseId, de }) {
     return <EtatChargement etat={etat} erreur={erreurVue(h, etat)} />;
   }
   const donnees = etat.donnees || {};
+  const orderLabel = (order) => (order ? order.split(',').map((key) => sectionLabel(key)).join(', ') : k('sections.default_order'));
   const resume = donnees.resume || { ajoutes: 0, supprimes: 0, modifies: 0, remplaces: 0 };
   const sections = (Array.isArray(donnees.sections) ? donnees.sections : []).filter((s) => s.modifie);
   return (
     <div className="fl-hist-comparaison">
       {donnees.tronque && <p className="fl-hist-pied" role="status">{h('tronque')}</p>}
-      <Resume resume={resume} restrictionOnly={Boolean(donnees.tlp) || Boolean(donnees.page_margins) || sections.some((s) => s.audiences || (s.unites || []).some((u) => u.restriction && !sameRestriction(u.restriction.before, u.restriction.after)))} />
+      <Resume resume={resume} restrictionOnly={Boolean(donnees.tlp) || Boolean(donnees.page_margins) || Boolean(donnees.section_order) || sections.some((s) => s.audiences || s.title || (s.unites || []).some((u) => u.restriction && !sameRestriction(u.restriction.before, u.restriction.after)))} />
       <MetaChange change={donnees.tlp} name="tlp" empty={k('restriction.tlp_none')} />
       <MarginsChange change={donnees.page_margins} />
+      {donnees.section_order && <TextChange name="order_change" before={orderLabel(donnees.section_order.before)} after={orderLabel(donnees.section_order.after)} />}
       {sections.map((s) => (
         <section key={s.cle} className="fl-hist-section">
-          <h3>{libelleSection(k, s.cle)}</h3>
+          <h3>{sectionLabel(s.cle, s.title ? { [s.cle]: s.title.after || s.title.before } : null)}</h3>
+          {s.title && <TextChange name="title_change" before={s.title.before || k('sections.no_title')} after={s.title.after || k('sections.no_title')} />}
           <MetaChange change={s.audiences} name="audiences" empty={k('restriction.all_audiences')} />
           {(Array.isArray(s.unites) ? s.unites : []).map((u, i) => (
             <Fragment key={i}>

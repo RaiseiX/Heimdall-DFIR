@@ -4,6 +4,7 @@ import { loadDraft, saveDraft } from './reportDraftStore';
 import { createDocRegistry } from './yDocRegistry';
 import { brancherRetourBrouillon } from './reportRevue';
 import { CLES_MISE_EN_PAGE } from './reportCanonique';
+import { draftLayout, keysWithContent } from './reportCustomSections';
 import { CLES_SECTIONS, migrerBrouillon } from './reportDraftMigration';
 import { assurerVersionInitiale, dernierSeq, sauvegarderAvecJournal, EntreeJournal } from './reportHistoryStore';
 import logger from '../config/logger';
@@ -12,7 +13,7 @@ import { Bloc, FRAGMENT, blocsVersTexte, contientIa, lireBlocs } from './reportR
 
 function instantane(doc: Y.Doc): Record<string, string> {
   const snap: Record<string, string> = {};
-  for (const cle of CLES_SECTIONS) snap[cle] = blocsVersTexte(lireBlocs(doc.getXmlFragment(FRAGMENT(cle))));
+  for (const cle of keysWithContent(doc, CLES_SECTIONS, FRAGMENT)) snap[cle] = blocsVersTexte(lireBlocs(doc.getXmlFragment(FRAGMENT(cle))));
   return snap;
 }
 
@@ -101,7 +102,7 @@ function premierModele(blocs: Bloc[]): string | null {
       for (const s of spans.flat()) if (s.ia) { trouve = s.ia; return; }
       if (b.type === 'bulletList' || b.type === 'orderedList') b.items.forEach(parcourir);
       else if (b.type === 'taskList') b.items.forEach((it) => parcourir(it.blocs));
-      else if (b.type === 'blockquote') parcourir(b.blocs);
+      else if (b.type === 'blockquote' || b.type === 'callout') parcourir(b.blocs);
     }
   };
   parcourir(blocs);
@@ -128,7 +129,7 @@ export async function lireBrouillon(pool: Pool, caseIdBrut: string): Promise<Bro
     const texte: Record<string, string> = {};
     const iaNonValidee: Record<string, boolean> = {};
     let modeleIa: string | null = null;
-    for (const cle of CLES_SECTIONS) {
+    for (const cle of keysWithContent(doc, CLES_SECTIONS, FRAGMENT)) {
       const lus = lireBlocs(doc.getXmlFragment(FRAGMENT(cle)));
       blocs[cle] = lus;
       texte[cle] = blocsVersTexte(lus);
@@ -142,7 +143,7 @@ export async function lireBrouillon(pool: Pool, caseIdBrut: string): Promise<Bro
     }
     const miseEnPage: Record<string, boolean> = {};
     for (const cle of CLES_MISE_EN_PAGE) miseEnPage[cle] = meta.get(cle) === true;
-    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa, miseEnPage, ...(modificationsExclues ? { modificationsExclues } : {}) };
+    return { blocs, texte, iaUtilisee: meta.get('ia_utilisee') === true, iaNonValidee, modeleIa, miseEnPage, ...draftLayout(meta), ...(modificationsExclues ? { modificationsExclues } : {}) };
   } finally {
     doc.destroy();
   }

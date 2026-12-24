@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import useDialogue from './useDialogue';
 import ApprovalTemplates from './ApprovalTemplates';
 import { audienceLabel } from '../exportTarget';
@@ -13,6 +13,7 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
   const k = (cle, o) => t(`casedetail.redaction.revue.approbation.${cle}`, o);
   const ke = (cle, o) => t(`casedetail.redaction.revue.barre.${cle}`, o);
   const kr = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const identifiant = useId();
   const { racine, circuler } = useDialogue(onAnnuler);
   const [ouverts, setOuverts] = useState({ statut: 'chargement', n: 0 });
@@ -53,14 +54,14 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
     setErreur(r);
   };
 
-  const titles = (sections) => sections.map((s) => libelleSection(kr, s)).join(', ');
+  const titles = (sections) => sections.map((s) => sectionLabel(s)).join(', ');
   const perAudience = erreur?.code === 'sections_obligatoires_vides' ? erreur.audiences || [] : [];
   let messageErreur = '';
   if (perAudience.length) {
     messageErreur = t('casedetail.report_export.empty_by_audience');
   } else if (erreur) {
     messageErreur = erreur.code === 'sections_obligatoires_vides' && erreur.sections.length > 0
-      ? k('sections_vides', { sections: erreur.sections.map((s) => libelleSection(kr, s)).join(', ') })
+      ? k('sections_vides', { sections: erreur.sections.map((s) => sectionLabel(s)).join(', ') })
       : ke(`err_${erreur.code}`);
   }
 
@@ -109,6 +110,11 @@ export default function DialogueApprobation({ caseId, revue, onAnnuler, onFait, 
           {messageErreur && (
             <div className="fl-revue-erreur" role="alert">
               <p className="fl-revue-erreur">{messageErreur}</p>
+              {(erreur?.conflicts || []).map((c) => (
+                <p key={`${c.audience}-${c.section}`} className="fl-revue-erreur">
+                  {t('casedetail.redaction.sections.title_conflict', { audience: audienceLabel(t, c.audience), own: c.audience_title, main: c.main_title })}
+                </p>
+              ))}
               {perAudience.map((a) => (
                 <p key={a.audience} className="fl-revue-erreur">{t('casedetail.report_export.empty_for', { audience: audienceLabel(t, a.audience), sections: titles(a.sections) })}</p>
               ))}

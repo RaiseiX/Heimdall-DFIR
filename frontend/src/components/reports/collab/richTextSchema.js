@@ -1,3 +1,4 @@
+import { FRAGMENT } from './fragment.js';
 import { getSchema, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table';
@@ -24,8 +25,9 @@ import { BlocAnalyse } from './blocAnalyse.js';
 import { TitresNumerotes } from './titresNumerotes.js';
 import { compterFragment } from './compteursDocument.js';
 import { RestrictedPassage } from './restrictedPassage.js';
+import { Callout } from './callout.js';
 
-export const FRAGMENT = (cle) => 'riche:' + cle;
+export { FRAGMENT };
 
 const DECALAGE_TITRE = 3;
 const SANS_RACCOURCI = new Set(['paragraph', 'strike']);
@@ -41,7 +43,7 @@ function adapter(ext) {
     return ext.extend({ addKeyboardShortcuts: () => ({}) }).configure(ext.options);
   }
   if (ext.name === 'doc') {
-    return ext.extend({ content: '(block|pageBreak|image|blocSource|blocAnalyse|restrictedPassage)+' }).configure(ext.options);
+    return ext.extend({ content: '(block|pageBreak|image|blocSource|blocAnalyse|callout|restrictedPassage)+' }).configure(ext.options);
   }
   if (ext.name === 'codeBlock') {
     return ext.extend({
@@ -76,7 +78,7 @@ const StarterKitRapport = StarterKit.extend({
   },
 });
 
-export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, libelleTableau, libelleFigure, vueImage, caseId, decalageFigures, decalageTableaux, libelleNote, decalageNotes, surNote, titresNumerotes, vueBloc, vueAnalyse, blocModifiable, restrictedPassage } = {}) {
+export function extensionsRapport({ fragment, doc, awareness, renderCaret, placeholder, libelleRepere, libelleSautPage, libelleTableau, libelleFigure, vueImage, caseId, decalageFigures, decalageTableaux, libelleNote, decalageNotes, surNote, titresNumerotes, vueBloc, vueAnalyse, blocModifiable, restrictedPassage, callout } = {}) {
   const extensions = [
     StarterKitRapport.configure({
       undoRedo: false,
@@ -107,6 +109,7 @@ export function extensionsRapport({ fragment, doc, awareness, renderCaret, place
     NoteBasPage.configure({ libelle: libelleNote || '', decalage: decalageNotes || null, onOuvrir: surNote || null }),
     TitresNumerotes.configure({ actif: titresNumerotes || null }),
     RestrictedPassage.configure(restrictedPassage || {}),
+    Callout.configure(callout || {}),
     TableRow,
     TableHeader,
     TableCell,

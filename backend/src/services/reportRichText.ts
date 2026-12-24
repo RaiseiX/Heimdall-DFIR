@@ -8,6 +8,8 @@ import type { BlocSource } from './reportBlocsModele';
 import { blocAnalyseValide, copieBlocAnalyse } from './reportAnalysesModele';
 import type { BlocAnalyse } from './reportAnalysesModele';
 import { PASSAGE_NODE, REMOVED_PASSAGE_NODE } from './reportAudienceModel';
+import { CALLOUT_NODE, cleanLabel, isCalloutTone } from './reportCallouts';
+import type { CalloutTone } from './reportCallouts';
 import { trouverIndicateurs, INVISIBLES_RE as INVISIBLES_NEUTRALISATION_RE } from './reportNeutralisation';
 
 export type Span = {
@@ -52,6 +54,7 @@ export type Bloc =
   | { type: 'bulletList' | 'orderedList'; items: Bloc[][] }
   | { type: 'taskList'; items: { checked: boolean; blocs: Bloc[] }[] }
   | { type: 'blockquote'; blocs: Bloc[] }
+  | { type: 'callout'; title: string; tone: CalloutTone; blocs: Bloc[] }
   | { type: 'codeBlock'; text: string }
   | { type: 'table'; rows: LigneTableau[]; largeurs?: number[]; legende?: string; tronque?: true }
   | { type: 'removedPassage' }
@@ -399,6 +402,11 @@ function ecrireBlocsDans(parent: Parent, blocs: Bloc[]): void {
       case 'blockquote':
         ecrireBlocsDans(ajouterElement(parent, 'blockquote'), b.blocs);
         break;
+      case 'callout': {
+        if (parent instanceof Y.XmlElement) break;
+        ecrireBlocsDans(ajouterElement(parent, CALLOUT_NODE, { title: cleanLabel(b.title), tone: isCalloutTone(b.tone) ? b.tone : 'neutral' }), b.blocs);
+        break;
+      }
       case 'codeBlock': {
         const code = ajouterElement(parent, 'codeBlock');
         if (b.text) {
@@ -566,6 +574,8 @@ function lireEnfants(parent: Parent, profondeur: number, etat: Etat): Bloc[] {
   for (const enfant of enfants) {
     if (etat.tronque) break;
     if (!(enfant instanceof Y.XmlElement)) continue;
+    // Nested callouts and page breaks cannot be framed; the validator refuses them.
+    if (parent instanceof Y.XmlElement && parent.nodeName === CALLOUT_NODE && (enfant.nodeName === CALLOUT_NODE || enfant.nodeName === 'pageBreak')) continue;
     const bloc = lireBloc(enfant, profondeur, etat);
     if (!bloc) continue;
     if (etat.blocs >= BLOCS_MAX && !etat.tronque) {
@@ -644,6 +654,11 @@ function lireBloc(noeud: Y.XmlElement, profondeur: number, etat: Etat): Bloc | n
     }
     case 'blockquote':
       return { type: 'blockquote', blocs: lireEnfants(noeud, profondeur + 1, etat) };
+    case CALLOUT_NODE: {
+      if (profondeur !== 1) return null;
+      const { title, tone } = attributsDe(noeud);
+      return { type: 'callout', title: cleanLabel(title), tone: isCalloutTone(tone) ? tone : 'neutral', blocs: lireEnfants(noeud, profondeur, etat) };
+    }
     case 'codeBlock':
       return { type: 'codeBlock', text: prendre(etat, texteBrut(noeud)) };
     case 'table': {
@@ -751,6 +766,8 @@ function texteBloc(b: Bloc): string {
       return b.items.map((it) => prefixer(blocsVersTexte(it.blocs), it.checked ? '- [x] ' : '- [ ] ', '  ')).join('\n');
     case 'blockquote':
       return prefixer(blocsVersTexte(b.blocs), '> ', '> ');
+    case 'callout':
+      return [b.title, blocsVersTexte(b.blocs)].filter(Boolean).join('\n');
     case 'codeBlock':
       return '```\n' + b.text + '\n```';
     case 'table':
@@ -779,8 +796,11 @@ export function estBlocSansTexte(type: unknown): boolean {
 
 export function aDuContenu(blocs: Bloc[] | null | undefined): boolean {
   if (!Array.isArray(blocs)) return false;
-  return blocs.some((b) => estBlocSansTexte(b.type)) || blocsVersTexte(blocs).trim() !== '';
+  return hasTextlessBlock(blocs) || blocsVersTexte(blocs).trim() !== '';
 }
+
+const hasTextlessBlock = (blocs: Bloc[]): boolean =>
+  blocs.some((b) => estBlocSansTexte(b.type) || (b.type === 'callout' && hasTextlessBlock(b.blocs)));
 
 export function narratifRedige(
   etat: { texte?: Record<string, unknown>; blocs?: Record<string, Bloc[]> } | null | undefined,
@@ -790,7 +810,7 @@ export function narratifRedige(
   for (const cle of cles) {
     const brut = etat?.texte?.[cle];
     const texte = typeof brut === 'string' ? brut : '';
-    if (texte.trim() || (etat?.blocs?.[cle] ?? []).some((b) => estBlocSansTexte(b.type))) narratif[cle] = texte;
+    if (texte.trim() || hasTextlessBlock(etat?.blocs?.[cle] ?? [])) narratif[cle] = texte;
   }
   return Object.keys(narratif).length ? narratif : null;
 }
@@ -811,6 +831,7 @@ export function contientIa(blocs: Bloc[]): boolean {
       case 'taskList':
         return b.items.some((it) => contientIa(it.blocs));
       case 'blockquote':
+      case 'callout':
         return contientIa(b.blocs);
       case 'table':
         return b.rows.some((r) => r.cells.some(spansContiennentIa));

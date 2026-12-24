@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { normaliserConfianceStricte } from './reportConfiance';
+import { CALLOUT_TONES, CUSTOM_KEYS, TEMPLATE_KEYS, isValidLabel } from './reportCustomSections';
 
 export const FORMAT_MODELE = 'heimdall-report-template';
 export const VERSION_MODELE = 1;
@@ -27,6 +28,8 @@ export interface OptionsValidation { assets: Set<string> }
 const RE_COULEUR = /^#[0-9a-fA-F]{6}$/;
 const RE_SHA256 = /^[0-9a-f]{64}$/;
 const RE_CLE_SECTION = /^[a-z0-9_]{1,40}$/;
+const BLOCKS_MAX = 30;
+const BLOCK_KEYS = ['id', 'title', 'tone', 'text'];
 const RE_INTERDIT_LIGNE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/;
 const RE_INTERDIT_MULTI = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/;
 const RE_SUBSTITUT_ISOLE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
@@ -100,15 +103,45 @@ class Validation {
   }
 }
 
+function validateEditable(c: Validation, o: Record<string, any>, p: string) {
+  // The report stores analyst text under these keys; a fixed text would hide it from the PDF.
+  if (CUSTOM_KEYS.includes(o.cle) || (TEMPLATE_KEYS.includes(o.cle) && o.editable !== true)) c.err(`${p}.cle`, 'cle reservee aux sections a rediger');
+  if (aCle(o, 'editable') && typeof o.editable !== 'boolean') c.err(`${p}.editable`, 'booleen attendu');
+  if (aCle(o, 'starter_text')) {
+    if (o.editable !== true) c.err(`${p}.starter_text`, 'reserve a une section a rediger');
+    c.texte(o.starter_text, `${p}.starter_text`, 5000, { multiligne: true });
+  }
+  if (o.editable !== true) return;
+  if (!TEMPLATE_KEYS.includes(o.cle)) c.err(`${p}.cle`, 'une section a rediger attend une cle template_01 a template_10');
+  if (aCle(o, 'texte_fixe')) c.err(`${p}.texte_fixe`, 'incompatible avec une section a rediger');
+  if (typeof o.titre === 'string' && !isValidLabel(o.titre)) c.err(`${p}.titre`, 'caractere interdit', 'caractere_interdit');
+}
+
+function validateBlocks(c: Validation, v: unknown) {
+  const seen = new Set<string>();
+  c.tableau(v, 'structure.blocks', BLOCKS_MAX)?.forEach((e, i) => {
+    const p = `structure.blocks[${i}]`;
+    const o = c.objet(e, p, BLOCK_KEYS);
+    if (!o) return;
+    if (typeof o.id !== 'string' || !RE_CLE_SECTION.test(o.id)) c.err(`${p}.id`, 'identifiant [a-z0-9_] de 1 a 40 caracteres attendu');
+    else if (seen.has(o.id)) c.err(`${p}.id`, 'identifiant duplique');
+    else seen.add(o.id);
+    if (!isValidLabel(o.title)) c.err(`${p}.title`, 'titre de 0 a 120 caracteres sans caractere invisible attendu', 'caractere_interdit');
+    c.enumere(o.tone, `${p}.tone`, CALLOUT_TONES);
+    c.texte(o.text, `${p}.text`, 5000, { multiligne: true });
+  });
+}
+
 function validerStructure(c: Validation, v: unknown) {
-  const s = c.objet(v, 'structure', ['sections', 'sections_donnees']);
+  const s = c.objet(v, 'structure', ['sections', 'sections_donnees', 'blocks']);
+  if (s && aCle(s, 'blocks')) validateBlocks(c, s.blocks);
   if (!s) return;
   if (aCle(s, 'sections')) {
     const liste = c.tableau(s.sections, 'structure.sections', 50);
     const vues = new Set<string>();
     liste?.forEach((e, i) => {
       const p = `structure.sections[${i}]`;
-      const o = c.objet(e, p, ['cle', 'titre', 'texte_fixe', 'obligatoire']);
+      const o = c.objet(e, p, ['cle', 'titre', 'texte_fixe', 'obligatoire', 'editable', 'starter_text']);
       if (!o) return;
       if (typeof o.cle !== 'string' || !RE_CLE_SECTION.test(o.cle)) c.err(`${p}.cle`, 'cle [a-z0-9_] de 1 a 40 caracteres attendue');
       else if (vues.has(o.cle)) c.err(`${p}.cle`, 'cle dupliquee');
@@ -116,6 +149,7 @@ function validerStructure(c: Validation, v: unknown) {
       c.texte(o.titre, `${p}.titre`, 120, { min: 1 });
       if (aCle(o, 'texte_fixe')) c.texte(o.texte_fixe, `${p}.texte_fixe`, 5000, { multiligne: true });
       if (aCle(o, 'obligatoire') && typeof o.obligatoire !== 'boolean') c.err(`${p}.obligatoire`, 'booleen attendu');
+      validateEditable(c, o, p);
     });
   }
   if (aCle(s, 'sections_donnees')) {

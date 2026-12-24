@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { SECTIONS_EDITEUR, libelleSection } from './editor/sections';
+import { SECTIONS_EDITEUR } from './editor/sections';
 import { FRAGMENT } from './collab/richTextSchema';
 import { compteursDocument } from './collab/compteursDocument';
 import { noteDeSelection } from './collab/noteBasPage';
@@ -33,9 +33,14 @@ import useStyleModele from './style/useStyleModele';
 import useSectionsModele from './style/useSectionsModele';
 import EtatModele from './style/EtatModele';
 import ReperesPage from './style/ReperesPage';
+import { addSection, moveSection, removeSection, renameSection, setTemplateTitle, titleKey, cleanTitle, REPORT_KEYS, TEMPLATE_KEYS } from './sections/customSections';
+import { buildPlan, movableKeys } from './sections/sectionPlan';
+import { usePublishTemplateTitles, useSectionLabel } from './sections/sectionTitles';
+import './sections/sections.css';
 import './style/modeleRapport.css';
 
 const DUREE_MESSAGE_MS = 7000;
+const ALL_KEYS = [...SECTIONS_EDITEUR, ...REPORT_KEYS, ...TEMPLATE_KEYS];
 
 export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry, peutChoisirModele = false, onEditeurs = null, apiRef = null }) {
   const { t } = useTranslation();
@@ -71,14 +76,18 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     if (restoreFocus && trigger) trigger.focus();
   }, []);
   const sectionsModele = useSectionsModele(caseId, styleModele.modele, SECTIONS_EDITEUR);
-  const plan = sectionsModele.plan;
+  const [structure, setStructure] = useState(0);
+  const [added, setAdded] = useState(null);
+  const plan = useMemo(() => buildPlan(sectionsModele.plan, doc, SECTIONS_EDITEUR), [sectionsModele.plan, doc, structure]);
+  const sectionLabel = useSectionLabel();
+  usePublishTemplateTitles(sectionsModele.plan);
   const ordreCles = useMemo(() => (plan
     ? [...plan.ordre.filter((entree) => entree.type !== 'fixe').map((entree) => entree.cle), ...plan.autres]
     : SECTIONS_EDITEUR), [plan]);
   const [decalages, setDecalages] = useState({});
   const [note, setNote] = useState(null);
   const miseEnPage = useMiseEnPage(doc);
-  const restrictionMeta = useRestrictionMeta(doc, SECTIONS_EDITEUR);
+  const restrictionMeta = useRestrictionMeta(doc, ALL_KEYS);
   const [restriction, setRestriction] = useState(null);
   const minuteurMessage = useRef(null);
   const aFocalise = useRef(false);
@@ -112,6 +121,39 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     doc.on('update', recalculer);
     return () => doc.off('update', recalculer);
   }, [doc, ordreCles]);
+
+  useEffect(() => {
+    if (!doc) return undefined;
+    let last = '';
+    const refresh = () => {
+      const next = JSON.stringify(buildPlan(null, doc, SECTIONS_EDITEUR));
+      if (next === last) return;
+      last = next;
+      setStructure((n) => n + 1);
+    };
+    refresh();
+    doc.on('update', refresh);
+    return () => doc.off('update', refresh);
+  }, [doc]);
+
+  // The title is stored with the text so that it survives a change of template.
+  // Only a local edit may do it: a write counts as a contribution in the review.
+  useEffect(() => {
+    if (!actif || revue.estRelecteur || !plan) return undefined;
+    const entries = plan.ordre.filter((e) => e.type !== 'fixe' && !e.kept && TEMPLATE_KEYS.includes(e.cle));
+    if (!entries.length) return undefined;
+    const meta = doc.getMap('meta');
+    const storeTitles = (transaction) => {
+      if (!transaction.local) return;
+      entries.forEach(({ cle, titre }) => {
+        const fragment = doc.getXmlFragment(FRAGMENT(cle));
+        if (meta.get(titleKey(cle)) || !transaction.changedParentTypes.has(fragment)) return;
+        if (fragment.toString().replace(/<\/?paragraph[^>]*>/g, '').trim()) meta.set(titleKey(cle), cleanTitle(titre));
+      });
+    };
+    doc.on('afterTransaction', storeTitles);
+    return () => doc.off('afterTransaction', storeTitles);
+  }, [actif, revue.estRelecteur, plan, doc]);
 
   useEffect(() => {
     if (onEditeurs) onEditeurs(editeurs);
@@ -348,20 +390,20 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
   }, [apiRef, aller]);
 
   const prochaineVide = useCallback(() => {
-    const debut = SECTIONS_EDITEUR.indexOf(courantRef.current);
-    for (let i = 1; i <= SECTIONS_EDITEUR.length; i += 1) {
-      const cle = SECTIONS_EDITEUR[(debut + i) % SECTIONS_EDITEUR.length];
+    const debut = ordreCles.indexOf(courantRef.current);
+    for (let i = 1; i <= ordreCles.length; i += 1) {
+      const cle = ordreCles[(debut + i) % ordreCles.length];
       if (sectionSansContenu(etatsRef.current[cle])) {
         aller(cle);
         return;
       }
     }
-  }, [aller]);
+  }, [aller, ordreCles]);
 
   const prochainIa = useCallback(() => {
-    const debut = SECTIONS_EDITEUR.indexOf(courantRef.current);
-    for (let i = 0; i <= SECTIONS_EDITEUR.length; i += 1) {
-      const cle = SECTIONS_EDITEUR[(debut + i) % SECTIONS_EDITEUR.length];
+    const debut = ordreCles.indexOf(courantRef.current);
+    for (let i = 0; i <= ordreCles.length; i += 1) {
+      const cle = ordreCles[(debut + i) % ordreCles.length];
       const ed = editeursRef.current[cle];
       if (!ed || ed.isDestroyed) continue;
       const apres = i === 0 && aFocalise.current ? ed.state.selection.from : -1;
@@ -371,14 +413,14 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
       if (cible) cible.chain().focus().setTextSelection(Math.min(plage.from + 1, plage.to)).run();
       return;
     }
-  }, [aller]);
+  }, [aller, ordreCles]);
 
   const deposer = useCallback((cle, entree) => {
     const { texte, source } = preparerEntree(entree.texte);
     const ok = source ? insererDansSection(doc, cle, texte, source) : insererDansSection(doc, cle, texte);
     basculer(cle, true);
-    annoncer({ texte: ok ? ke('depose', { section: libelleSection(k, cle) }) : k('insertion_impossible') });
-  }, [doc, basculer, annoncer, ke, k]);
+    annoncer({ texte: ok ? ke('depose', { section: sectionLabel(cle) }) : k('insertion_impossible') });
+  }, [doc, basculer, annoncer, ke, k, sectionLabel]);
 
   useEffect(() => {
     const surTouche = (e) => {
@@ -412,15 +454,60 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     return () => Object.keys(variables).forEach((cle) => el.style.removeProperty(cle));
   }, [variables]);
 
-  const rendreSection = (cle, titre) => (
+  const structureEditable = actif && !revue.estRelecteur;
+
+  const addCustomSection = () => {
+    if (!structureEditable) return;
+    const key = addSection(doc, plan ? movableKeys(plan) : SECTIONS_EDITEUR, '');
+    if (!key) {
+      annoncer({ texte: t('casedetail.redaction.sections.limit') });
+      return;
+    }
+    setAdded(key);
+    setCourante(key);
+    annoncer({ texte: t('casedetail.redaction.sections.added') });
+  };
+
+  const customControls = (key) => {
+    const keys = movableKeys(plan);
+    return {
+      editable: structureEditable,
+      title: (plan.ordre.find((entry) => entry.cle === key) || {}).titre || '',
+      focusTitle: added === key,
+      first: keys[0] === key,
+      last: keys[keys.length - 1] === key,
+      onRename: (title) => renameSection(doc, key, title),
+      onMove: (step) => moveSection(doc, keys, key, step),
+      onRemove: () => {
+        const at = keys.indexOf(key);
+        setCourante(keys[at - 1] || keys[at + 1] || SECTIONS_EDITEUR[0]);
+        removeSection(doc, key);
+        annoncer({ texte: t('casedetail.redaction.sections.removed') });
+      },
+    };
+  };
+
+  const insertCallout = (preset) => {
+    const ed = editeurRef.current;
+    if (!ed || ed.isDestroyed || blocsMasques) return;
+    ed.commands.insertCallout(preset || {});
+    ed.view.focus();
+  };
+
+  const rendreSection = (cle, titre, entree = null) => (
     <SectionEditeur
+      custom={entree && entree.custom ? customControls(cle) : null}
+      starter={entree && entree.starter && structureEditable ? entree.starter : ''}
+      templateTitle={entree && structureEditable ? entree.templateTitle : undefined}
+      onTemplateTitle={() => setTemplateTitle(doc, cle, entree.templateTitle)}
+      blocks={sectionsModele.blocks}
       cle={cle}
       caseId={caseId}
       doc={doc}
       awareness={awareness}
       editable={actif}
-      libelle={titre || libelleSection(k, cle)}
-      consigne={ke(`consigne_${cle}`)}
+      libelle={titre || sectionLabel(cle)}
+      consigne={SECTIONS_EDITEUR.includes(cle) ? ke(`consigne_${cle}`) : t('casedetail.redaction.sections.placeholder')}
       ouvert={ouvertes[cle] !== false}
       onOuvert={basculer}
       onEtat={majEtat}
@@ -447,7 +534,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
     <div className="fl-redac-editeur" ref={racineRef} data-style-modele={variables ? '' : undefined}>
       <BarrePresence doc={doc} autres={autres} etat={etat} obsolete={obsolete} blocage={blocage} message={message} onRetry={onRetry} />
       <EtatModele statut={styleModele.statut} modele={styleModele.modele} onRecharger={styleModele.recharger} caseId={caseId} onChange={styleModele.recharger} peutChoisir={peutChoisirModele} />
-      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onBloc={caseId ? ouvrirBloc : undefined} blocsMasques={blocsMasques} onEchap={rendreFocus} barreRef={barreRef} onRestrict={openPassageRestriction} reportTlp={restrictionMeta.tlp} onReportTlp={restrictionMeta.setReportTlp} onMargins={pageMargins.margins ? setMarginsAnchor : undefined} />
+      <BarreOutils editor={editeur} doc={doc} desactive={!actif} onLien={ouvrirLien} onCarnet={ouvrirCarnet} onNote={ouvrirNote} onBloc={caseId ? ouvrirBloc : undefined} blocsMasques={blocsMasques} blocks={sectionsModele.blocks} onCallout={insertCallout} onEchap={rendreFocus} barreRef={barreRef} onRestrict={openPassageRestriction} reportTlp={restrictionMeta.tlp} onReportTlp={restrictionMeta.setReportTlp} onMargins={pageMargins.margins ? setMarginsAnchor : undefined} />
       {marginsAnchor && pageMargins.margins && createPortal(
         <MarginsDialog
           anchor={marginsAnchor}
@@ -527,6 +614,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
         onAller={aller}
         onProchaineVide={prochaineVide}
         onProchainIa={prochainIa}
+        onAddSection={structureEditable ? addCustomSection : null}
       />
       <PageSheet layout={styleModele.layout} margins={pageMargins.margins} editable={marginsEditable} rulers={rulers} onChange={pageMargins.setMargin} onPaper={setPaper} toolbarRef={barreRef}>
       <article className="fl-redac-page" aria-label={ke('page')} ref={pageRef}>
@@ -547,7 +635,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
           ) : (
             <div key={entree.cle} className="fl-redac-bloc-modele">
               {entree.obligatoire && <p className="fl-redac-obligatoire">{ke('obligatoire')}</p>}
-              {rendreSection(entree.cle, entree.titre)}
+              {rendreSection(entree.cle, entree.titre, entree)}
             </div>
           )
         ))}
@@ -558,6 +646,12 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
             {plan.autres.map((cle) => (
               <div key={cle} className="fl-redac-bloc-modele">{rendreSection(cle)}</div>
             ))}
+          </div>
+        )}
+        {structureEditable && (
+          <div className="fl-section-add">
+            <button type="button" className="fl-redac-action" data-add-section onClick={addCustomSection}>{t('casedetail.redaction.sections.add')}</button>
+            {!sectionsModele.plan && <span className="fl-section-add-note">{t('casedetail.redaction.sections.default_template_note')}</span>}
           </div>
         )}
       </article>

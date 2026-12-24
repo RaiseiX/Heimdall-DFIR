@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { lienSur } from '../../../utils/safeUrl';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { restrictionLabel } from '../collab/restriction.js';
 import '../editor/mention.css';
 import '../editor/restriction.css';
@@ -47,12 +47,22 @@ function RestrictedBlock({ attrs, children }) {
   );
 }
 
+function CalloutBlock({ attrs, children }) {
+  return (
+    <div className="fl-callout" data-tone={attrs && attrs.tone}>
+      {attrs && attrs.title && <p className="fl-callout-title">{attrs.title}</p>}
+      {children}
+    </div>
+  );
+}
+
 function Noeud({ noeud, profondeur }) {
   if (!noeud || typeof noeud !== 'object' || profondeur > PROFONDEUR_MAX) return null;
   if (typeof noeud.t === 'string') return <Texte noeud={noeud} />;
   const enfants = <Enfants noeuds={noeud.c} profondeur={profondeur} />;
   switch (noeud.n) {
     case 'restrictedPassage': return <RestrictedBlock attrs={noeud.a}>{enfants}</RestrictedBlock>;
+    case 'callout': return <CalloutBlock attrs={noeud.a}>{enfants}</CalloutBlock>;
     case 'paragraph': return <p>{enfants}</p>;
     case 'heading': {
       const Titre = `h${3 + niveau(noeud)}`;
@@ -81,6 +91,7 @@ function Noeud({ noeud, profondeur }) {
 export default function RenduBlocs({ contenu }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const sections = contenu && Array.isArray(contenu.sections) ? contenu.sections : [];
   const meta = (contenu && contenu.meta) || {};
   const tlp = meta.tlp ? restrictionLabel(t, { tlp: meta.tlp }) : '';
@@ -93,7 +104,7 @@ export default function RenduBlocs({ contenu }) {
         if (typeof cle !== 'string' || !Array.isArray(noeuds) || noeuds.length === 0) return null;
         return (
           <section key={cle + i} className="fl-hist-section">
-            <h3>{libelleSection(k, cle)}</h3>
+            <h3>{sectionLabel(cle, meta.section_titles)}</h3>
             {meta.audiences && meta.audiences[cle] && <p className="fl-restricted-passage-label">{k('restriction.audiences_value', { value: restrictionLabel(t, { audiences: meta.audiences[cle] }) })}</p>}
             <Enfants noeuds={noeuds} profondeur={0} />
           </section>

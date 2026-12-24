@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import * as Y from 'yjs';
-import { CLES_SECTIONS, migrerBrouillon } from './reportDraftMigration';
+import { migrerBrouillon } from './reportDraftMigration';
+import { ALL_SECTION_KEYS, EXTRA_KEYS, sectionTitleKey } from './reportCustomSections';
 import { FRAGMENT, INVISIBLES_RE } from './reportRichText';
 import { filterReportDoc } from './reportAudienceFilter';
 import type { FilterResult } from './reportAudienceFilter';
@@ -101,10 +102,11 @@ const MAX_DEPTH = 64;
 const IOC_MENTIONS = new Set(['ip', 'domain', 'url', 'hash_md5', 'hash_sha1', 'hash_sha256']);
 
 // Reads the raw nodes: the rendering reader stops at size limits, which would hide citations.
-function collectCitations(roots: unknown[]): Citations {
+function collectCitations(roots: unknown[], labels: string[] = []): Citations {
   const keys = new Set<string>();
   const strings: string[] = [];
-  const lines: string[] = [];
+  const lines: string[] = [...labels];
+  strings.push(...labels);
   let incomplete = false;
   const cite = (type: unknown, id: unknown) => { if (typeof type === 'string' && typeof id === 'string') keys.add(`${type}:${id.toLowerCase()}`); };
   const readValue = (value: any, depth = 0): void => {
@@ -128,7 +130,7 @@ function collectCitations(roots: unknown[]): Citations {
     if (!(node instanceof Y.XmlElement)) return;
     const attrs = node.getAttributes() as Record<string, any>;
     readValue(attrs);
-    for (const written of [attrs.texte, attrs.legende]) if (typeof written === 'string') lines.push(written);
+    for (const written of [attrs.texte, attrs.legende, attrs.title]) if (typeof written === 'string') lines.push(written);
     if (node.nodeName === 'mention') cite(IOC_MENTIONS.has(attrs.type) ? 'ioc' : attrs.type, attrs.id);
     else if (node.nodeName === 'blocSource') cite(attrs.type, attrs.type === 'evenement' ? attrs.ref?.id : attrs.ref);
     // The content of an analysis is stored outside the document and is not searched.
@@ -152,15 +154,25 @@ function readDoc<T>(ydoc: Uint8Array, read: (doc: Y.Doc) => T): T {
 
 const sectionNodes = (doc: Y.Doc, section: string): unknown[] => doc.getXmlFragment(FRAGMENT(section)).toArray();
 
+const sectionTitle = (doc: Y.Doc, section: string): string[] => {
+  const title = EXTRA_KEYS.includes(section) ? doc.getMap('meta').get(sectionTitleKey(section)) : undefined;
+  return typeof title === 'string' ? [title] : [];
+};
+
+// A title that the filtered document no longer carries was withheld.
+function withheldTitles(view: ExportView, source: Y.Doc): string[] {
+  return readDoc(view.ydoc, (filtered) => EXTRA_KEYS.flatMap((s) => (filtered.getMap('meta').has(sectionTitleKey(s)) ? [] : sectionTitle(source, s))));
+}
+
 function removedCitations(view: ExportView): Citations {
-  return readDoc(view.sourceYdoc, (doc) => collectCitations(CLES_SECTIONS.flatMap((section) => {
+  return readDoc(view.sourceYdoc, (doc) => collectCitations(ALL_SECTION_KEYS.flatMap((section) => {
     const nodes = sectionNodes(doc, section);
     if (view.excludedSections.includes(section)) return nodes;
     return view.removedPassages.filter((p) => p.section === section).map((p) => nodes[p.position]);
-  })));
+  }), withheldTitles(view, doc)));
 }
 
-const keptCitations = (view: ExportView): Citations => readDoc(view.ydoc, (doc) => collectCitations(CLES_SECTIONS.flatMap((s) => sectionNodes(doc, s))));
+const keptCitations = (view: ExportView): Citations => readDoc(view.ydoc, (doc) => collectCitations(ALL_SECTION_KEYS.flatMap((s) => sectionNodes(doc, s)), ALL_SECTION_KEYS.flatMap((s) => sectionTitle(doc, s))));
 
 // Short lines and lone indicators are too common to mean that restricted text was copied.
 const REPEATED_TEXT_MIN = 20;
@@ -177,8 +189,8 @@ function repeatedText(view: ExportView, removed: Citations): { total: number; se
   const sections: string[] = [];
   let total = 0;
   readDoc(view.ydoc, (doc) => {
-    for (const section of CLES_SECTIONS) {
-      const kept = comparable(collectCitations(sectionNodes(doc, section)).lines).filter(isComparable);
+    for (const section of ALL_SECTION_KEYS) {
+      const kept = comparable(collectCitations(sectionNodes(doc, section), sectionTitle(doc, section)).lines).filter(isComparable);
       const keptText = kept.join('\n');
       const found = kept.filter((l) => removedText.includes(l)).length || removedLines.filter((l) => keptText.includes(l)).length;
       if (found > 0) { total += found; sections.push(section); }

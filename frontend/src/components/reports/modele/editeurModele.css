@@ -79,6 +79,8 @@
 .fl-mod-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .fl-mod-section { display: grid; grid-template-columns: 24px minmax(0, 320px) auto; gap: var(--sp-5); align-items: end; }
 .fl-mod-section > .fl-mod-segment { grid-column: 2 / -1; }
+.fl-mod-block { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); padding-bottom: var(--sp-5); border-bottom: 1px solid var(--fl-border); }
+.fl-mod-block > .fl-mod-champ { width: 320px; max-width: 100%; }
 
 .fl-mod-couleur-champ { position: relative; }
 .fl-mod-couleur-bouton { display: flex; align-items: center; gap: var(--sp-3); font: inherit; color: var(--fl-text); background: none; border: 0; padding: 0; cursor: pointer; }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { LANGUES_RELECTURE } from './useRelecture';
 import './relecture.css';
 
@@ -39,7 +39,7 @@ export default function PanneauRelecture({
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
   const kr = (cle, o) => t(`casedetail.redaction.relecture.${cle}`, o);
   const [montrerIgnorees, setMontrerIgnorees] = useState(false);
-  const libelleSec = (cle) => libelleSection(k, cle);
+  const libelleSec = useSectionLabel();
   const nbIgnorees = ignoreesPresentes.length;
   return (
     <div className="fl-relecture" data-relecture-panneau>

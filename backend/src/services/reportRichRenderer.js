@@ -431,7 +431,8 @@ function aNature(blocs) {
       case 'bulletList':
       case 'orderedList': return (b.items || []).some(aNature);
       case 'taskList': return (b.items || []).some((it) => aNature(it.blocs));
-      case 'blockquote': return aNature(b.blocs);
+      case 'blockquote':
+      case 'callout': return aNature(b.blocs);
       default: return false;
     }
   });
@@ -517,6 +518,56 @@ function citation(doc, bloc, c, style, etat) {
   if (fin > debut) {
     doc.save().rect(c.x, debut, style.filetCitation, fin - debut).fillColor(style.couleurs.citation).fill().restore();
   }
+}
+
+const CALLOUT_COLOURS = { red: '#B3261E', orange: '#B45309', green: '#2E7D32' };
+const CALLOUT_PADDING = 8;
+const CALLOUT_SEGMENT_MIN = 6;
+
+function callout(doc, bloc, c, style, etat) {
+  const colour = bloc.tone === 'accent' ? (style.accent || '#6E56CF') : (CALLOUT_COLOURS[bloc.tone] || style.couleurs.secondaire);
+  const title = bloc.title ? propre(bloc.title, style) : '';
+  ensure(doc, hauteurLigne(doc, style) * (title ? 3 : 2) + CALLOUT_PADDING * 2);
+  const first = indexPage(doc);
+  const top = doc.y;
+  const bottoms = new Map();
+  const ownAddPage = Object.prototype.hasOwnProperty.call(doc, 'addPage');
+  const addPage = doc.addPage;
+  // The frame is drawn afterwards, so the height reached on each page left behind must be kept.
+  doc.addPage = function track(...args) {
+    bottoms.set(indexPage(this), this.y);
+    return addPage.apply(this, args);
+  };
+  try {
+    doc.y = top + CALLOUT_PADDING;
+    const inner = { x: c.x + CALLOUT_PADDING, largeur: c.largeur - CALLOUT_PADDING * 2 };
+    if (title) {
+      doc.font(style.polices.gras).fontSize(style.taille).fillColor(colour).text(title, inner.x, doc.y, { width: inner.largeur });
+      doc.y += style.espaceBloc;
+    }
+    blocsDans(doc, bloc.blocs, inner, style, etat);
+  } finally {
+    if (ownAddPage) doc.addPage = addPage;
+    else delete doc.addPage;
+    frame(doc, c, colour, style, { first, top, bottoms });
+  }
+  doc.y += CALLOUT_PADDING;
+}
+
+function frame(doc, c, colour, style, { first, top, bottoms }) {
+  const g = geoDe(doc);
+  const last = indexPage(doc);
+  const end = Math.min(Math.max(doc.y - style.espaceBloc + CALLOUT_PADDING / 2, first === last ? top : g.TOP), g.BOTTOM);
+  const y = doc.y;
+  for (let page = first; page <= last; page += 1) {
+    const from = page === first ? top : g.TOP - CALLOUT_PADDING / 2;
+    const to = page === last ? end : Math.min(bottoms.get(page) ?? g.BOTTOM, g.BOTTOM);
+    if (to - from < CALLOUT_SEGMENT_MIN) continue;
+    if (page !== indexPage(doc)) doc.switchToPage(page);
+    doc.save().lineWidth(0.8).strokeColor(colour).rect(c.x, from, c.largeur, to - from).stroke().restore();
+  }
+  if (indexPage(doc) !== last) doc.switchToPage(last);
+  doc.y = y;
 }
 
 function code(doc, bloc, c, style) {
@@ -996,6 +1047,7 @@ function blocsDans(doc, blocs, c, style, etat) {
       case 'orderedList':
       case 'taskList': liste(doc, bloc, c, style, etat); break;
       case 'blockquote': citation(doc, bloc, c, style, etat); break;
+      case 'callout': callout(doc, bloc, c, style, etat); break;
       case 'codeBlock': code(doc, bloc, c, style); break;
       case 'table': tableau(doc, bloc, c, style, etat); break;
       case 'tronque': tronque(doc, c, style); break;
@@ -1057,6 +1109,6 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
 }
 
 module.exports = {
-  rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, LEGENDE_NATURE, PALETTE_DEFAUT, texteSur,
+  rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, propre, LEGENDE_NATURE, PALETTE_DEFAUT, texteSur,
   ensure, configurerStructure, definirSection, repererDoc, dessinerNotes, indexPage,
 };

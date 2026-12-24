@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import type { Pool, PoolClient } from 'pg';
-import { CLES_SECTIONS } from './reportDraftMigration';
+import { ALL_SECTION_KEYS } from './reportCustomSections';
 import { FRAGMENT } from './reportRichText';
 import { definirSourceCommentaires } from './reportSuggestions';
 import type { Queryable } from './reportHistoryStore';
@@ -53,7 +53,7 @@ export function idValide(valeur: unknown): valeur is string {
 }
 
 export function sectionValide(valeur: unknown): valeur is string {
-  return typeof valeur === 'string' && (CLES_SECTIONS as string[]).includes(valeur);
+  return typeof valeur === 'string' && ALL_SECTION_KEYS.includes(valeur);
 }
 
 export function validerCorps(corps: unknown): string {

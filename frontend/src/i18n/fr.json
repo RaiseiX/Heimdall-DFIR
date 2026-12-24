@@ -3389,7 +3389,8 @@
           "err_transition_interdite": "Cette action n'est plus possible dans l'état actuel de la revue.",
           "err_livraison_sans_export_final": "Aucun export final ne correspond à la version approuvée.",
           "err_limite": "Trop de demandes. Réessayez dans un instant.",
-          "err_erreur": "L'action n'a pas pu être enregistrée."
+          "err_erreur": "L'action n'a pas pu être enregistrée.",
+          "err_section_titles_conflict": "Approbation refusée : deux modèles donnent des titres différents à la même section. Alignez les titres dans les modèles."
         },
         "demande": {
           "titre": "Demander une revue",
@@ -3744,6 +3745,49 @@
           "restricted": "Passage restreint.",
           "lifted": "Restriction levée."
         }
+      },
+      "sections": {
+        "add": "Ajouter une section",
+        "added": "Section ajoutée à la fin. Donnez-lui un titre, puis placez-la avec Monter et Descendre.",
+        "limit": "Ce rapport a déjà 10 sections créées ici, c’est le maximum.",
+        "removed": "Section supprimée. L’historique du rapport garde son contenu.",
+        "untitled": "Section sans titre",
+        "title": "Titre de la section",
+        "title_of": "Titre de la section : {{section}}",
+        "placeholder": "Écrivez ici.",
+        "created_here": "créée ici",
+        "up": "Monter",
+        "down": "Descendre",
+        "remove": "Supprimer",
+        "confirm_question": "Supprimer la section {{section}} ?",
+        "confirm_short": "Supprimer la section et son texte ?",
+        "confirm_remove": "Confirmer la suppression",
+        "keep": "Garder",
+        "use_starter": "Reprendre ce texte",
+        "title_change": "Titre de la section : {{before}} → {{after}}",
+        "order_change": "Ordre des sections : {{before}} → {{after}}",
+        "no_title": "sans titre",
+        "default_order": "ordre par défaut",
+        "default_template_note": "Avec le modèle Heimdall, le PDF imprime vos sections après les sections prévues, dans leur ordre.",
+        "deleted": "Section supprimée",
+        "title_conflict": "{{audience}} : « {{own}} » dans son modèle, « {{main}} » dans le modèle principal",
+        "template_title": "Ce texte garde le titre sous lequel il a été écrit. Titre du modèle : {{title}}.",
+        "use_template_title": "Prendre le titre du modèle"
+      },
+      "callout": {
+        "group": "Blocs",
+        "empty": "Bloc vide à personnaliser",
+        "untitled": "Bloc sans titre",
+        "title": "Titre du bloc",
+        "customize": "Personnaliser",
+        "close": "Fermer",
+        "unwrap": "Retirer le cadre",
+        "delete": "Supprimer le bloc",
+        "tone_neutral": "Neutre",
+        "tone_accent": "Couleur du modèle",
+        "tone_red": "Rouge",
+        "tone_orange": "Orange",
+        "tone_green": "Vert"
       }
     },
     "report_aucune_preuve": "Aucune preuve analysée : lancez un parsing pour générer le rapport.",

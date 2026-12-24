@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { CLES_SECTIONS, migrerBrouillon } from './reportDraftMigration';
+import { migrerBrouillon } from './reportDraftMigration';
 import { CLES_MISE_EN_PAGE, contenuCanonique, hashContenu } from './reportCanonique';
 import { FRAGMENT, INVISIBLES_RE } from './reportRichText';
 import {
@@ -7,6 +7,9 @@ import {
 } from './reportAudienceModel';
 import type { ExportTarget } from './reportAudienceModel';
 import { PAGE_MARGIN_KEYS } from './reportPageMargins';
+import {
+  ALL_SECTION_KEYS, EXTRA_KEYS, SECTION_ORDER_META, cleanLabel, hasCalloutTitle, readSectionOrder, sectionTitleKey,
+} from './reportCustomSections';
 
 export interface RemovedPassage { section: string; position: number }
 
@@ -31,7 +34,7 @@ function hasContent(node: any, depth = 0): boolean {
     return (node.toDelta() as { insert?: unknown }[]).some((op) => typeof op.insert === 'string' && op.insert.replace(INVISIBLES_RE, '').trim() !== '');
   }
   if (!(node instanceof Y.XmlElement)) return false;
-  return ATOMS.has(node.nodeName) || node.toArray().some((child) => hasContent(child, depth + 1));
+  return ATOMS.has(node.nodeName) || hasCalloutTitle(node) || node.toArray().some((child) => hasContent(child, depth + 1));
 }
 
 function copyText(source: Y.XmlText): Y.XmlText {
@@ -76,12 +79,16 @@ export function filterReportDoc(ydoc: Uint8Array, target: ExportTarget): FilterR
     const emptiedSections: string[] = [];
     const removedPassages: RemovedPassage[] = [];
 
+    const withheld = new Set<string>();
+    const titleOf = (section: string): unknown => (EXTRA_KEYS.includes(section) ? meta.get(sectionTitleKey(section)) : undefined);
+
     filtered.transact(() => {
-      for (const section of CLES_SECTIONS) {
+      for (const section of ALL_SECTION_KEYS) {
         const nodes = source.getXmlFragment(FRAGMENT(section)).toArray() as any[];
         if (!isAudienceAllowed(meta.get(audienceMetaKey(section)), target.audience)) {
           excludedSections.push(section);
-          if (nodes.some((n) => hasContent(n))) removedSections.push(section);
+          withheld.add(section);
+          if (cleanLabel(titleOf(section)).trim() !== '' || nodes.some((n) => hasContent(n))) removedSections.push(section);
           continue;
         }
         const output: YNode[] = [];
@@ -107,7 +114,14 @@ export function filterReportDoc(ydoc: Uint8Array, target: ExportTarget): FilterR
             if (target.audience === 'legal') output.push(new Y.XmlElement(REMOVED_PASSAGE_NODE));
           }
         });
-        if (removedCount > 0 && !contentLeft) emptiedSections.push(section);
+        if (removedCount > 0 && !contentLeft) {
+          emptiedSections.push(section);
+          // Only a legal reader is told that something was withheld from an emptied section.
+          if (target.audience !== 'legal' && EXTRA_KEYS.includes(section)) {
+            withheld.add(section);
+            continue;
+          }
+        }
         if (output.length > 0) filtered.getXmlFragment(FRAGMENT(section)).insert(0, output);
       }
       const settings = filtered.getMap('meta');
@@ -115,6 +129,12 @@ export function filterReportDoc(ydoc: Uint8Array, target: ExportTarget): FilterR
         const value = meta.get(key);
         if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') settings.set(key, value);
       }
+      for (const section of EXTRA_KEYS) {
+        const title = titleOf(section);
+        if (typeof title === 'string' && !withheld.has(section)) settings.set(sectionTitleKey(section), title);
+      }
+      const order = readSectionOrder(meta.get(SECTION_ORDER_META))?.filter((key) => !withheld.has(key));
+      if (order && order.length > 0) settings.set(SECTION_ORDER_META, order.join(','));
     });
 
     return {

@@ -1,4 +1,7 @@
 import * as Y from 'yjs';
+import {
+  ALL_SECTION_KEYS, CALLOUT_NODE, EXTRA_KEYS, SECTION_ORDER_META, SECTION_TITLE_PREFIX, movedSections, orderSections, readSectionOrder, sectionTitleKey,
+} from './reportCustomSections';
 import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
 
@@ -74,7 +77,7 @@ function ajoutDe(item: any, auteur: string): boolean {
     && typeof marque.auteur === 'string' && marque.auteur.toLowerCase() === auteur;
 }
 
-function signature(doc: Y.Doc, cles: Iterable<string> = CLES_SECTIONS): Map<string, Run[]> {
+function signature(doc: Y.Doc, cles: Iterable<string> = ALL_SECTION_KEYS): Map<string, Run[]> {
   const sortie = new Map<string, Run[]>();
   for (const cle of cles) {
     const runs: Run[] = [];
@@ -94,7 +97,7 @@ function sectionDeType(doc: Y.Doc, type: any, noms: Map<any, string>): string | 
   const nom = noms.get(courant);
   if (nom === undefined) return null;
   if (nom === 'meta') return 'meta';
-  return CLES_SECTIONS.find((c) => FRAGMENT(c) === nom) ?? null;
+  return ALL_SECTION_KEYS.find((c) => FRAGMENT(c) === nom) ?? null;
 }
 
 function sectionsCandidates(doc: Y.Doc, update: Uint8Array): Set<string> | null {
@@ -130,7 +133,7 @@ function sectionsCandidates(doc: Y.Doc, update: Uint8Array): Set<string> | null 
       if (typeof parent === 'string') {
         const nom = parent;
         if (nom === 'meta') return 'meta';
-        return CLES_SECTIONS.find((c) => FRAGMENT(c) === nom) ?? null;
+        return ALL_SECTION_KEYS.find((c) => FRAGMENT(c) === nom) ?? null;
       }
       if (parent && typeof parent === 'object' && 'client' in parent && 'clock' in parent && !(parent instanceof Y.AbstractType)) {
         const item = (Y.getItem(doc.store, parent) as any) ?? dansUpdate(parent);
@@ -269,7 +272,7 @@ function sectionDe(doc: Y.Doc, item: any, noms: Map<any, string>): string | null
   const nom = noms.get(type);
   if (nom === undefined) return null;
   if (nom === 'meta') return 'meta';
-  const cle = CLES_SECTIONS.find((c) => FRAGMENT(c) === nom);
+  const cle = ALL_SECTION_KEYS.find((c) => FRAGMENT(c) === nom);
   return cle ?? null;
 }
 
@@ -292,6 +295,25 @@ function dansNouveauBloc(item: any, avant: Map<number, number>): boolean {
   return false;
 }
 
+const isCalloutTitle = (item: any): boolean =>
+  item.parentSub === 'title' && item.parent instanceof Y.XmlElement && item.parent.nodeName === CALLOUT_NODE;
+
+const textValue = (item: any): string => {
+  const value = item?.content?.arr?.[0];
+  return typeof value === 'string' ? value : '';
+};
+
+const writtenInLabel = (before: string, after: string): number =>
+  (after === '' || after === before ? 0 : Math.max(after.length - before.length, 1));
+
+function sectionLayout(doc: Y.Doc): { titles: Map<string, unknown>; order: string[] | null; present: string[] } {
+  const meta = doc.getMap('meta');
+  const titles = new Map<string, unknown>();
+  for (const key of EXTRA_KEYS) if (meta.has(sectionTitleKey(key))) titles.set(key, meta.get(sectionTitleKey(key)));
+  const present = [...CLES_SECTIONS, ...EXTRA_KEYS.filter((key) => titles.has(key) || doc.getXmlFragment(FRAGMENT(key)).length > 0)];
+  return { titles, order: readSectionOrder(meta.get(SECTION_ORDER_META)), present };
+}
+
 export function resumerUpdate(docAvant: Y.Doc, update: Uint8Array, auteur: string | null = null): ResumeUpdate {
   const clone = new Y.Doc({ gc: false });
   Y.applyUpdate(clone, Y.encodeStateAsUpdate(docAvant));
@@ -308,7 +330,9 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
   const enAttente = doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
   const analyserFormat = enAttente || contientFormat(doc, update);
   const candidates = analyserFormat && !enAttente ? sectionsCandidates(doc, update) : null;
-  const signatureAvant = analyserFormat ? signature(doc, candidates ?? CLES_SECTIONS) : new Map<string, Run[]>();
+  const signatureAvant = analyserFormat ? signature(doc, candidates ?? ALL_SECTION_KEYS) : new Map<string, Run[]>();
+
+  const layoutBefore = sectionLayout(doc);
 
   const sections = new Set<string>();
   const sectionsTexte = new Set<string>();
@@ -317,6 +341,7 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
   let carAjoutes = 0;
   let carSupprimes = 0;
   let carSuggeres = 0;
+  let labelChars = 0;
   let nouveauBlocTexte = false;
   let elementsInseres = false;
   let elementsSupprimes = false;
@@ -368,7 +393,15 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
           if (item.deleted) continue;
           elementsInseres = true;
           marquer(item, false, false);
+        } else if (item.parentSub !== null && !item.deleted && isCalloutTitle(item)) {
+          const before = textValue(item.left);
+          const after = textValue(item);
+          labelChars += writtenInLabel(before, after);
+          if (after === '') carSupprimes += before.length;
+          marquer(item, true, false);
         } else if (item.parentSub !== null && !item.deleted) {
+          // Section titles are compared before and after the update instead.
+          if (sectionDe(clone, item, noms) === 'meta' && item.parentSub.startsWith(SECTION_TITLE_PREFIX)) continue;
           attributsOuMeta = true;
           marquer(item, false, true);
         }
@@ -389,7 +422,13 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
         marquer(struct, true, false);
       } else if (contenu instanceof Y.ContentFormat) {
         marquer(struct, false, true);
+      } else if (struct.parentSub !== null && isCalloutTitle(struct)) {
+        if ((struct.parent as any)._map.get('title') === struct) {
+          elementsSupprimes = true;
+          marquer(struct, true, false);
+        }
       } else if (struct.parentSub !== null) {
+        if (sectionDe(clone, struct, noms) === 'meta' && struct.parentSub.startsWith(SECTION_TITLE_PREFIX)) return;
         attributsOuMeta = true;
         marquer(struct, false, true);
       }
@@ -403,11 +442,32 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
     clone.off('afterTransaction', surTransaction);
   }
 
+  const layoutAfter = sectionLayout(clone);
+  for (const key of EXTRA_KEYS) {
+    const before = layoutBefore.titles.get(key);
+    const after = layoutAfter.titles.get(key);
+    if (before === after) continue;
+    sections.add(key);
+    if (after === undefined) {
+      elementsSupprimes = true;
+      continue;
+    }
+    elementsInseres = true;
+    const previous = typeof before === 'string' ? before : '';
+    const next = typeof after === 'string' ? after : '';
+    labelChars += writtenInLabel(previous, next);
+    if (next === '') carSupprimes += previous.length;
+  }
+  if (layoutBefore.order?.join() !== layoutAfter.order?.join()) {
+    const present = layoutAfter.present;
+    for (const key of movedSections(orderSections(layoutBefore.order, present), orderSections(layoutAfter.order, present))) sections.add(key);
+  }
+
   const categories = new Set<NatureUpdate>();
   let validationsRetenues: Record<string, number> = {};
   if (applique) {
     if (carAjoutes > 0) categories.add(carAjoutes >= SEUIL_COLLAGE || nouveauBlocTexte ? 'collage' : 'ecriture');
-    else if (elementsInseres) categories.add('ecriture');
+    else if (elementsInseres || labelChars > 0) categories.add('ecriture');
     if (carSupprimes > 0 || elementsSupprimes) categories.add('suppression');
 
     const validations: Record<string, number> = {};
@@ -438,7 +498,7 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
     validationsRetenues = validations;
   }
 
-  const ordre = CLES_SECTIONS.filter((c) => sections.has(c));
+  const ordre = ALL_SECTION_KEYS.filter((c) => sections.has(c));
   if (applique && vuRelecture && !vuAutre) {
     return { nature: 'relecture', sections: [], carAjoutes: 0, carSupprimes: 0, clientIds: [...clients].sort((x, y) => x - y), validations: {} };
   }
@@ -446,7 +506,7 @@ export function appliquerEtResumer(doc: Y.Doc, update: Uint8Array, origine: unkn
   return {
     nature,
     sections: ordre,
-    carAjoutes,
+    carAjoutes: carAjoutes + labelChars,
     carSupprimes,
     ...(carSuggeres > 0 ? { carSuggeres } : {}),
     clientIds: [...clients].sort((x, y) => x - y),

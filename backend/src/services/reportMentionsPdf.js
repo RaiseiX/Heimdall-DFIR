@@ -64,6 +64,7 @@ function parcourirBlocs(blocs, visiteur) {
       case 'taskList':
         return { ...b, items: Array.isArray(b.items) ? b.items.map((it) => ({ ...it, blocs: parcourirBlocs(it.blocs, visiteur) })) : b.items };
       case 'blockquote':
+      case 'callout':
         return { ...b, blocs: parcourirBlocs(b.blocs, visiteur) };
       case 'table':
         return {

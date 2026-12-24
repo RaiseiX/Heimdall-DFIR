@@ -4,9 +4,9 @@ import { useEditor, EditorContent } from '@tiptap/react';
 import { ChevronDown } from 'lucide-react';
 import { extensionsRapport, FRAGMENT } from '../collab/richTextSchema';
 import { rafraichirNumerotation } from '../collab/imageRapport';
-import { validerIa, TYPE_ENTREE, lireEntreeDeposee } from '../reportWriting';
+import { validerIa, TYPE_ENTREE, insererDansSection, lireEntreeDeposee } from '../reportWriting';
 import { creerCurseur, creerSelection } from './curseur';
-import { etatSection, libelleEtat, plagesIa } from './etatSection';
+import { etatSection, libelleEtat, plagesIa, sectionSansContenu } from './etatSection';
 import { validerPlages, retirerPlages } from './retraitIa';
 import PassageIa from './PassageIa';
 import BulleSelection from './BulleSelection';
@@ -25,6 +25,8 @@ import FicheLien from './FicheLien';
 import SelecteurSource from './SelecteurSource';
 import { ResolutionLiens } from './resolutionLiens';
 import { poserSource, ajouterRefs, retirerRef, retirerSource, marquerVerifie, liensSur, cleRefs, REFS_MAX } from '../collab/lienSource';
+import { TONES } from '../collab/calloutTones.js';
+import CustomSectionControls, { SectionTitleField } from '../sections/CustomSectionControls';
 import './source.css';
 import { ExtensionIndicateurs, rafraichirIndicateurs } from './extensionIndicateurs';
 import { useConfianceNeutralisation } from './useConfianceNeutralisation';
@@ -119,8 +121,10 @@ function portesEntree(e) {
   return Boolean(types) && Array.prototype.includes.call(types, TYPE_ENTREE);
 }
 
+const NO_BLOCKS = [];
+
 export default function SectionEditeur({
-  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onBloc, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false, confianceModele = null, onRestrict, audiences = null, onSectionAudiences,
+  cle, caseId = null, doc, awareness, editable, libelle, consigne, ouvert, onOuvert, onEtat, onEditor, onFocusSection, onMessage, onLien, onCarnet, onNote, onBloc, onDepot, decalageFigures = 0, decalageTableaux = 0, decalageNotes = 0, titresNumerotes = false, confianceModele = null, onRestrict, audiences = null, onSectionAudiences, custom = null, starter = '', templateTitle, onTemplateTitle, blocks = NO_BLOCKS,
 }) {
   const { t } = useTranslation();
   const k = (c, o) => t(`casedetail.redaction.editeur.${c}`, o);
@@ -161,7 +165,18 @@ export default function SectionEditeur({
   const confiance = useConfianceNeutralisation({ modele: confianceModele });
   const revue = useRevue({ caseId });
   const blocsPermis = Boolean(caseId) && Boolean(onBloc) && !revue.estRelecteur;
-  const commandes = COMMANDES.filter((c) => !c.bloc || blocsPermis).map((c) => ({ ...c, libelle: k(c.cle) }));
+  const commandes = [
+    ...COMMANDES.filter((c) => !c.bloc || blocsPermis).map((c) => ({ ...c, libelle: k(c.cle) })),
+    ...(revue.estRelecteur ? [] : [null, ...blocks]).map((block) => ({
+      id: block ? `callout-${block.id}` : 'callout',
+      libelle: block ? block.title || t('casedetail.redaction.callout.untitled') : t('casedetail.redaction.callout.empty'),
+      mots: ['callout', 'bloc', 'block', 'cadre'],
+      agir: (instance, plage) => {
+        instance.chain().focus().deleteRange(plage).run();
+        instance.commands.insertCallout(block || {});
+      },
+    })),
+  ];
   rappels.current = {
     onFocusSection, onLien, onCarnet, onNote, onBloc, awareness, commandes, onEtat, libelleRepere: libelleRepere(k),
     itemsMention, suite: recherche.suite, caseId, onMessage, onRestrict, confiance, suggestionActive: revue.estRelecteur, utilisateurRevue: revue.utilisateurId, etiquetteException: km('ind_etiquette_exception'),
@@ -177,6 +192,17 @@ export default function SectionEditeur({
       libelleNote: k('note_libelle'), decalageNotes: () => decalages.current.notes,
       surNote: (info) => { if (rappels.current.onNote) rappels.current.onNote(info); },
       titresNumerotes: () => decalages.current.titres,
+      callout: {
+        context: () => ({ reviewer: rappels.current.suggestionActive === true }),
+        texts: () => {
+          const text = (name) => t(`casedetail.redaction.callout.${name}`);
+          return {
+            title: text('title'), untitled: text('untitled'), customize: text('customize'), close: text('close'), unwrap: text('unwrap'), delete: text('delete'),
+            reviewer: t('casedetail.redaction.restriction.notice.reviewer'), unavailable: t('casedetail.redaction.restriction.notice.unavailable'),
+            tones: Object.fromEntries(TONES.map((tone) => [tone, text(`tone_${tone}`)])),
+          };
+        },
+      },
       restrictedPassage: {
         context: () => ({ reviewer: rappels.current.suggestionActive === true, userId: rappels.current.utilisateurRevue }),
         notify: (code) => { if (rappels.current.onMessage) rappels.current.onMessage({ texte: t(`casedetail.redaction.restriction.notice.${code}`) }); },
@@ -681,8 +707,9 @@ export default function SectionEditeur({
             onClick={() => onOuvert(cle, !ouvert)}
           >
             <ChevronDown size={16} aria-hidden="true" className={ouvert ? 'fl-redac-chevron' : 'fl-redac-chevron fl-redac-chevron-ferme'} />
-            {libelle}
+            {custom ? <span className="sr-only">{libelle}</span> : libelle}
           </button>
+          {custom && <SectionTitleField title={libelle} custom={custom} />}
         </h3>
         {onSectionAudiences && (
           <button
@@ -702,12 +729,26 @@ export default function SectionEditeur({
           <span>{mots}</span>
           {etat.ia > 0 && <span className="fl-redac-etat-ia">{k('ia_a_verifier', { n: etat.ia })}</span>}
         </span>
+        {custom && custom.editable && <CustomSectionControls custom={custom} title={libelle} />}
         {etat.ia > 0 && editable && (
           <button type="button" className="fl-redac-action" onClick={toutValider}>{k('tout_valider')}</button>
         )}
       </div>
       <div className="fl-redac-section-corps" id={zoneId} hidden={!ouvert} onMouseOver={surSurvol} onMouseOut={surSortie}>
         <span className="sr-only" id={consigneId}>{consigne}</span>
+        {templateTitle && (
+          <p className="fl-section-starter" data-template-title>
+            {t('casedetail.redaction.sections.template_title', { title: templateTitle })}
+            {' '}
+            <button type="button" className="fl-redac-action" onClick={onTemplateTitle}>{t('casedetail.redaction.sections.use_template_title')}</button>
+          </p>
+        )}
+        {starter && editable && sectionSansContenu(etat) && (
+          <div className="fl-section-starter" data-starter>
+            <p>{starter}</p>
+            <button type="button" className="fl-redac-action" onClick={() => insererDansSection(doc, cle, starter)}>{t('casedetail.redaction.sections.use_starter')}</button>
+          </div>
+        )}
         {doc && editor && <EditorContent editor={editor} />}
         {cible && editable && (
           <div ref={barreIa}>

@@ -57,9 +57,9 @@ export default function useEditeurModele(id, { ecriture, socket = null }) {
   const enSession = modifiable && collab.pret;
   const etat = enSession && collab.etat.courant ? collab.etat : etatRest;
 
-  const modifier = useCallback((chemin, valeur, libelle) => {
+  const modifier = useCallback((chemin, valeur, libelle, options) => {
     if (!saisieActive) return;
-    collab.modifier(chemin, valeur, libelle);
+    collab.modifier(chemin, valeur, libelle, options);
   }, [saisieActive, collab.modifier]);
 
   const annuler = useCallback(() => {

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { useChargement } from './useChargement';
 import EtatChargement, { erreurVue } from './EtatChargement';
 
@@ -48,6 +48,7 @@ export default function VueAttribution({ caseId, versionId, versions = [] }) {
   const { t } = useTranslation();
   const h = (cle, o) => t(`casedetail.redaction.historique.${cle}`, o);
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
+  const sectionLabel = useSectionLabel();
   const etat = useChargement(() => reportsAPI.attribution(caseId, versionId).then((r) => r.data), [caseId, versionId]);
   const modele = useMemo(() => {
     if (etat.statut !== 'ok') return null;
@@ -76,7 +77,7 @@ export default function VueAttribution({ caseId, versionId, versions = [] }) {
       </ul>
       {modele.sections.map((s) => (
         <section key={s.cle} className="fl-hist-section">
-          <h3>{libelleSection(k, s.cle)}</h3>
+          <h3>{sectionLabel(s.cle)}</h3>
           {s.blocs.map((b, i) => <p key={i} className="fl-hist-paragraphe"><Segments segments={b.segments} /></p>)}
         </section>
       ))}

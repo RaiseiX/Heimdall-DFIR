@@ -397,9 +397,11 @@ const echec = (): Error => new Error("Analyse figée invalide ou introuvable à 
 export async function resoudreAnalysesPourPdf<T extends Record<string, any[]>>(pool: any, caseId: string, blocs: T): Promise<T> {
   const estAnalyse = (b: any): boolean => !!b && typeof b === 'object' && b.type === 'blocAnalyse';
   const entrees = Object.entries(blocs);
-  if (!entrees.some(([, liste]) => Array.isArray(liste) && liste.some(estAnalyse))) return blocs;
+  // Analyses are only allowed at the root or directly inside a callout.
+  const flatten = (liste: any[]): any[] => liste.flatMap((b) => (b?.type === 'callout' && Array.isArray(b.blocs) ? b.blocs : [b]));
+  if (!entrees.some(([, liste]) => Array.isArray(liste) && flatten(liste).some(estAnalyse))) return blocs;
   const analyses: any[] = [];
-  for (const [, liste] of entrees) if (Array.isArray(liste)) for (const b of liste) if (estAnalyse(b)) analyses.push(b);
+  for (const [, liste] of entrees) if (Array.isArray(liste)) for (const b of flatten(liste)) if (estAnalyse(b)) analyses.push(b);
   if (analyses.length > ANALYSES_DOC_MAX) throw echec();
   for (const b of analyses) if (!blocAnalyseValide(b.analyse)) throw echec();
   const ids = Array.from(new Set(analyses.map((b) => b.analyse.instantane as string)));
@@ -414,14 +416,16 @@ export async function resoudreAnalysesPourPdf<T extends Record<string, any[]>>(p
       sortie[nom] = liste;
       continue;
     }
-    sortie[nom] = liste.map((b) => {
+    const resolve = (b: any): any => {
+      if (b?.type === 'callout' && Array.isArray(b.blocs)) return { ...b, blocs: b.blocs.map(resolve) };
       if (!estAnalyse(b)) return b;
       const a: BlocAnalyse = b.analyse;
       const r = lignes.get(a.instantane);
       if (!r || r.type !== a.type || String(r.empreinte).trim() !== a.empreinte) throw echec();
       if (empreinteContenu(r.contenu) !== a.empreinte || !contenuValide(a.type, r.contenu)) throw echec();
       return { type: 'blocAnalyse', analyse: { type: a.type, instantane: a.instantane, empreinte: a.empreinte, releveLe: a.releveLe, contenu: r.contenu } };
-    });
+    };
+    sortie[nom] = liste.map(resolve);
   }
   return sortie as T;
 }

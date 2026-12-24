@@ -44,7 +44,7 @@
     },
     "structure": {
       "sections": "Written sections",
-      "ajouter_redigee": "Add a written section",
+      "ajouter_redigee": "Add a built-in section",
       "ajouter_texte_fixe": "Add a fixed text",
       "choisir_section": "Written section to add",
       "redigee": "Written by the analyst",
@@ -75,7 +75,24 @@
         "custody": "Chain of custody",
         "dfiq": "DFIQ questions"
       },
-      "obligatoire": "Required"
+      "obligatoire": "Required",
+      "add_editable": "Add a section to write",
+      "standard_sections": "The seven standard Heimdall sections, in their usual order.",
+      "no_section": "No section to write in this template.",
+      "starter_text": "Starter text",
+      "starter_text_help": "Offered to the analyst, who can use it, change it or ignore it.",
+      "blocks": {
+        "title": "Reusable blocks",
+        "help": "Offered in “Insert” for reports that use this template. Reports already written do not change.",
+        "block_title": "Block title",
+        "block_text": "Starter text",
+        "tone_of": "Color of the block {{block}}",
+        "untitled": "Untitled block",
+        "up": "Move up",
+        "down": "Move down",
+        "remove": "Remove",
+        "add": "Add a block"
+      }
     },
     "style": {
       "page": "Page",

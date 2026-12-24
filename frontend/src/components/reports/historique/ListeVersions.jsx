@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reportsAPI } from '../../../utils/api';
-import { libelleSection } from '../editor/sections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { cleErreurServeur, formaterMoment, messageErreur, statutErreur } from './formats';
 
 const NATURES_NOMMEES = new Set(['initiale', 'manuelle', 'export', 'avant_restauration', 'restauration']);
@@ -18,9 +18,10 @@ function liftedRestrictions(err) {
 function LiftedWarning({ lifted }) {
   const { t } = useTranslation();
   const k = (key, o) => t(`casedetail.redaction.${key}`, o);
+  const sectionLabel = useSectionLabel();
   return (
     <div role="alert">
-      {lifted.sections.length > 0 && <p className="fl-hist-erreur">{k('restriction.restore_lifts', { sections: lifted.sections.map((s) => libelleSection(k, s)).join(', ') })}</p>}
+      {lifted.sections.length > 0 && <p className="fl-hist-erreur">{k('restriction.restore_lifts', { sections: lifted.sections.map((s) => sectionLabel(s)).join(', ') })}</p>}
       {lifted.tlp && <p className="fl-hist-erreur">{k('restriction.restore_lowers_tlp')}</p>}
     </div>
   );

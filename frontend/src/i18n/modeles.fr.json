@@ -44,7 +44,7 @@
     },
     "structure": {
       "sections": "Sections rédigées",
-      "ajouter_redigee": "Ajouter une section rédigée",
+      "ajouter_redigee": "Ajouter une section prévue par Heimdall",
       "ajouter_texte_fixe": "Ajouter un texte fixe",
       "choisir_section": "Section rédigée à ajouter",
       "redigee": "Rédigée par l’analyste",
@@ -75,7 +75,24 @@
         "custody": "Chaîne de custody",
         "dfiq": "Questions DFIQ"
       },
-      "obligatoire": "Obligatoire"
+      "obligatoire": "Obligatoire",
+      "add_editable": "Ajouter une section à rédiger",
+      "standard_sections": "Les sept sections standard de Heimdall, dans leur ordre habituel.",
+      "no_section": "Aucune section à rédiger dans ce modèle.",
+      "starter_text": "Texte de départ",
+      "starter_text_help": "Proposé à l'analyste, qui le reprend, le modifie ou l'ignore.",
+      "blocks": {
+        "title": "Blocs réutilisables",
+        "help": "Proposés dans « Insérer » pour les rapports qui utilisent ce modèle. Les rapports déjà écrits ne changent pas.",
+        "block_title": "Titre du bloc",
+        "block_text": "Texte de départ",
+        "tone_of": "Couleur du bloc {{block}}",
+        "untitled": "Bloc sans titre",
+        "up": "Monter",
+        "down": "Descendre",
+        "remove": "Retirer",
+        "add": "Ajouter un bloc"
+      }
     },
     "style": {
       "page": "Page",

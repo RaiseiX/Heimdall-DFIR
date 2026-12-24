@@ -7,6 +7,9 @@ const { resoudreStyle, styleVersPdf } = require('./reportStyle');
 const { enregistrerPolices } = require('./reportFonts');
 const { renderReport } = require('./reportRenderer');
 const { SECTIONS_NARRATIF } = require('./reportDraftMigration');
+const { sectionsDuModele } = require('./reportSectionsModele');
+
+const SAMPLE_SECTION_TEXT = 'Texte fictif d\'une section à rédiger.';
 
 const DATE_FIGEE = new Date('2026-01-15T09:00:00Z');
 
@@ -31,6 +34,9 @@ function donneesApercu(contenu) {
   const blocs = {};
   for (const cle of [...SECTIONS_NARRATIF, 'analyst_note']) {
     blocs[cle] = TEXTES[cle] ? texteVersBlocs(TEXTES[cle]) : [];
+  }
+  for (const s of sectionsDuModele(contenu)) {
+    if (s.editable) blocs[s.cle] = texteVersBlocs(s.starter_text || SAMPLE_SECTION_TEXT);
   }
   return {
     caseData: {

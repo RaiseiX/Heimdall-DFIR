@@ -9,7 +9,7 @@ const {
   encodeAwarenessUpdate,
   removeAwarenessStates,
 } = require('y-protocols/awareness');
-const { CLES_SECTIONS } = require('../services/reportDraftMigration');
+const { ALL_SECTION_KEYS } = require('../services/reportCustomSections');
 const { validerUpdateRapport, blocsFusionnesValides } = require('../services/reportUpdateValidator');
 const { teinte } = require('./reportPresence');
 const { lierClient, lireLiaisons, dernierSeq } = require('../services/reportHistoryStore');
@@ -36,7 +36,7 @@ const TAILLE_MAX_DOCUMENT = 10_000_000;
 const INTERVALLE_MESURE_MS = 1000;
 const TNAME_MAX = 64;
 const CLES_POSITION = new Set(['type', 'tname', 'item', 'assoc']);
-const CLES_SECTION = new Set(CLES_SECTIONS);
+const CLES_SECTION = new Set(ALL_SECTION_KEYS);
 const LIAISONS_NON_CONFIRMEES_MAX = 2;
 const LIAISONS_NON_CONFIRMEES_MAX_UTILISATEUR = 20;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;

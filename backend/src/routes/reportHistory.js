@@ -6,7 +6,9 @@ const { caseAccessParam } = require('../middleware/caseAccess');
 const logger = require('../config/logger').default;
 const reportDocs = require('../services/reportDocRegistry');
 const { loadDraft } = require('../services/reportDraftStore');
-const { CLES_SECTIONS, migrerBrouillon } = require('../services/reportDraftMigration');
+const { migrerBrouillon } = require('../services/reportDraftMigration');
+const { audienceMetaKey } = require('../services/reportAudienceModel');
+const { ALL_SECTION_KEYS, EXTRA_KEYS, sectionTitleKey } = require('../services/reportCustomSections');
 const { FRAGMENT } = require('../services/reportRichText');
 const { contenuCanonique, hashContenu } = require('../services/reportCanonique');
 const { creerVersion, dernierSeq, hashDepuisYdoc } = require('../services/reportHistoryStore');
@@ -205,7 +207,7 @@ const META_CONSERVEE = 'relecture_langue';
 
 function remplacerContenu(cible, source) {
   cible.transact(() => {
-    for (const cle of CLES_SECTIONS) {
+    for (const cle of ALL_SECTION_KEYS) {
       const fragment = cible.getXmlFragment(FRAGMENT(cle));
       if (fragment.length > 0) fragment.delete(0, fragment.length);
       const noeuds = source.getXmlFragment(FRAGMENT(cle)).toArray().map((n) => n.clone());
@@ -213,7 +215,10 @@ function remplacerContenu(cible, source) {
     }
     const meta = cible.getMap('meta');
     const modele = source.getMap('meta');
-    for (const cle of Array.from(meta.keys())) if (cle !== META_CONSERVEE && !modele.has(cle)) meta.delete(cle);
+    // Text added later under the same key by a stale client must stay restricted.
+    const absentes = EXTRA_KEYS.filter((cle) => !modele.has(sectionTitleKey(cle)) && source.getXmlFragment(FRAGMENT(cle)).length === 0);
+    const conservees = new Set([META_CONSERVEE, ...absentes.map(audienceMetaKey)]);
+    for (const cle of Array.from(meta.keys())) if (!conservees.has(cle) && !modele.has(cle)) meta.delete(cle);
     for (const [cle, valeur] of modele.entries()) if (cle !== META_CONSERVEE) meta.set(cle, valeur);
   });
 }
@@ -237,7 +242,7 @@ router.get('/:caseId/historique', lourde('historique', async (req, res) => {
     jusqua: dateValide(q.jusqua, 'jusqua'),
     curseur: q.curseur === undefined ? undefined : seqValide(q.curseur, 'curseur'),
   };
-  if (filtres.section !== undefined && !CLES_SECTIONS.includes(filtres.section)) throw new ErreurRequete('Paramètre invalide : section');
+  if (filtres.section !== undefined && !ALL_SECTION_KEYS.includes(filtres.section)) throw new ErreurRequete('Paramètre invalide : section');
   if (filtres.action !== undefined && !NATURES_JOURNAL.includes(filtres.action)) throw new ErreurRequete('Paramètre invalide : action');
   const limite = limiteValide(q.limite);
   res.json(await lecture((db) => lireHistorique(db, req.params.caseId.toLowerCase(), filtres, limite, req.signalAnnulation)));
@@ -557,4 +562,5 @@ router.get('/:caseId/attribution', lourde('attribution', async (req, res) => {
 
 router.enCours = enCours;
 router.lourds = lourds;
+router.remplacerContenu = remplacerContenu;
 module.exports = router;

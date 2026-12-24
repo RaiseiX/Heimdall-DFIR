@@ -25,6 +25,7 @@ const notebookDocs = require('../services/notebookDocs');
 const reportDocs = require('../services/reportDocRegistry');
 const { narratifRedige, texteVersBlocs } = require('../services/reportRichText');
 const { SECTIONS_NARRATIF } = require('../services/reportDraftMigration');
+const { EXTRA_KEYS } = require('../services/reportCustomSections');
 const Y = require('yjs');
 const { brouillonDepuisEtat } = require('../services/reportBrouillonEtat');
 const { reglagesMiseEnPage } = require('../services/reportCanonique');
@@ -351,6 +352,7 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
     const brutExport = brouillonDepuisEtat(view.ydoc);
     const blocsExport = {};
     for (const cle of [...SECTIONS_NARRATIF, 'analyst_note']) blocsExport[cle] = brutExport.blocs[cle] || [];
+    for (const cle of EXTRA_KEYS) if (brutExport.blocs[cle]) blocsExport[cle] = brutExport.blocs[cle];
     const piecesCitees = await preuvesCitees(client, caseId, blocsExport);
     if (piecesCitees.length > 0) await attribuerNumeros(client, caseId, piecesCitees);
     const derniere = await client.query(
@@ -704,6 +706,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     } else {
       blocsNarratif = blocsDepuisNarratif(aiNarrative);
     }
+    for (const cle of EXTRA_KEYS) if (brouillonRetenu?.blocs[cle]) blocsNarratif[cle] = brouillonRetenu.blocs[cle];
     const noteBlocsBrutes = brouillonRetenu ? (brouillonRetenu.blocs.analyst_note || []) : blocsDepuisNotes(analystNotes);
     for (const cle of view?.hiddenSections ?? []) {
       if (cle in blocsNarratif) blocsNarratif[cle] = [];
@@ -756,6 +759,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       dfiq: buildDfiqReportData(annexData.dfiqRows),
       aiNarrative,
       blocs: blocsNumerotes,
+      ...(brouillonRetenu?.titres ? { sectionTitles: brouillonRetenu.titres } : {}),
+      ...(brouillonRetenu?.ordre ? { sectionOrder: brouillonRetenu.ordre } : {}),
       noteBlocs,
       versionExport: versionExport ? {
         id: versionExport.id, numero: versionExport.numero, contentHash: versionExport.contentHash, hashAlgo: versionExport.hashAlgo,

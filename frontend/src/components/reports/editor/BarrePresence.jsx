@@ -1,7 +1,11 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SECTIONS_EDITEUR, libelleSection } from './sections';
+import { SECTIONS_EDITEUR } from './sections';
+import { REPORT_KEYS, TEMPLATE_KEYS } from '../sections/customSections';
+import { useSectionLabel } from '../sections/sectionTitles';
 import { nomSur, teinteSure } from './curseur';
+
+const KNOWN = new Set([...SECTIONS_EDITEUR, ...REPORT_KEYS, ...TEMPLATE_KEYS]);
 
 export function lireAutres(awareness) {
   if (!awareness) return [];
@@ -18,7 +22,7 @@ export function lireAutres(awareness) {
       id: cle,
       nom,
       teinte: teinteSure(etat.user),
-      section: SECTIONS_EDITEUR.includes(etat.section) ? etat.section : null,
+      section: KNOWN.has(etat.section) ? etat.section : null,
     });
   });
   return [...vus.values()];
@@ -29,7 +33,7 @@ const TEXTES_BLOCAGE = { taille: 'taille_texte', quota: 'quota_texte', historiqu
 export default function BarrePresence({ doc, autres = [], etat, obsolete = false, blocage = null, message = null, onRetry }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.editeur.${cle}`, o);
-  const kl = (cle) => t(`casedetail.redaction.${cle}`);
+  const sectionLabel = useSectionLabel();
   const [, maj] = useReducer((n) => n + 1, 0);
   const derniere = useRef(Date.now());
 
@@ -79,7 +83,7 @@ export default function BarrePresence({ doc, autres = [], etat, obsolete = false
             <span key={m.id} className={`fl-redac-presence-membre fl-teinte-${m.teinte}`} data-presence={m.id}>
               <span className="fl-redac-presence-initiale" aria-hidden="true">{[...m.nom][0].toUpperCase()}</span>
               <span className="fl-redac-presence-nom">{m.nom}</span>
-              {m.section && <span className="fl-redac-presence-section">{libelleSection(kl, m.section)}</span>}
+              {m.section && <span className="fl-redac-presence-section">{sectionLabel(m.section)}</span>}
             </span>
           ))}
         </div>

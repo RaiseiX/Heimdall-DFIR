@@ -34,7 +34,7 @@ export interface EtatModele {
 
 export const etats = new Map<string, EtatModele>();
 
-const RE_SECTION_FEUILLE = /^structure\.section\.([a-z0-9_]{1,40})\.(?:titre|texte_fixe|obligatoire)$/;
+const RE_SECTION_FEUILLE = /^structure\.section\.([a-z0-9_]{1,40})\.(?:titre|texte_fixe|obligatoire|editable|starter_text)$/;
 
 export function purgerCarte(carte: Carte): Carte {
   const ordre = Array.isArray(carte['structure.sections']) ? new Set<string>(carte['structure.sections']) : new Set<string>();

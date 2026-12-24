@@ -4,7 +4,7 @@ export const MOTIF_MAX = 300;
 
 const CODES = new Set([
   'relecteur_requis', 'relecteur_est_demandeur', 'relecteur_sans_acces', 'relecteur_non_independant', 'motif_invalide',
-  'acteur_non_autorise', 'revue_concurrente', 'suggestions_en_attente', 'commentaires_a_confirmer', 'sections_obligatoires_vides',
+  'acteur_non_autorise', 'revue_concurrente', 'suggestions_en_attente', 'commentaires_a_confirmer', 'sections_obligatoires_vides', 'section_titles_conflict',
   'modifications_non_enregistrees', 'transition_interdite', 'livraison_sans_export_final', 'limite',
 ]);
 
@@ -19,7 +19,9 @@ export function erreurTransition(e) {
   const audiences = Array.isArray(details.audiences)
     ? details.audiences.filter((a) => a && typeof a.audience === 'string').map((a) => ({ audience: a.audience, sections: listeDeCles(a.sections) }))
     : [];
-  return { ok: false, code, sections: listeDeCles(details.sections), ...(audiences.length ? { audiences } : {}) };
+  const conflicts = (Array.isArray(details.conflicts) ? details.conflicts : [])
+    .filter((c) => c && [c.audience, c.section, c.main_title, c.audience_title].every((v) => typeof v === 'string'));
+  return { ok: false, code, sections: listeDeCles(details.sections), ...(audiences.length ? { audiences } : {}), ...(conflicts.length ? { conflicts } : {}) };
 }
 
 export async function transitionner(caseId, corps) {
