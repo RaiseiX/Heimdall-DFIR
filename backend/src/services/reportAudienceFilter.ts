@@ -6,6 +6,7 @@ import {
   PASSAGE_NODE, REMOVED_PASSAGE_NODE, arePassageAttributesValid, audienceMetaKey, isAudienceAllowed, isTlpAllowed, isValidExportTarget,
 } from './reportAudienceModel';
 import type { ExportTarget } from './reportAudienceModel';
+import { PAGE_MARGIN_KEYS } from './reportPageMargins';
 
 export interface RemovedPassage { section: string; position: number }
 
@@ -21,7 +22,7 @@ export interface FilterResult {
 type YNode = Y.XmlElement | Y.XmlText;
 
 const MAX_DEPTH = 64;
-const KEPT_META_KEYS = ['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', ...CLES_MISE_EN_PAGE];
+const KEPT_META_KEYS = ['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', ...CLES_MISE_EN_PAGE, ...PAGE_MARGIN_KEYS];
 const ATOMS = new Set(['image', 'footnote', 'mention', 'blocSource', 'blocAnalyse']);
 
 function hasContent(node: any, depth = 0): boolean {
