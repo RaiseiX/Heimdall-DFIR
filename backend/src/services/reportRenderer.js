@@ -455,6 +455,8 @@ function fitColumns(cols, available) {
 }
 
 const WRAPPED_LINE_HEIGHT = 10;
+// The database allows 500 characters; defanging only adds a few brackets.
+const IOC_VALUE_MAX = 1000;
 
 function splitToWidth(doc, value, col) {
   doc.font(col.mono ? FM : F).fontSize(col.size || 8.5);
@@ -623,8 +625,8 @@ function drawIocs(doc, d, num, A) {
 
   table(doc, [
     { key: 'type', label: 'Type', w: 70, mono: true, color: A, size: 8 },
-    { key: 'value', label: 'Valeur', w: 300, mono: true, size: 8, max: 64, wrap: CW < 450 },
-    { key: 'verdict', label: 'Verdict', w: CW - 70 - 300, min: 80 },
+    { key: 'value', label: 'Valeur', w: 325, mono: true, size: 8, max: IOC_VALUE_MAX, wrap: true },
+    { key: 'verdict', label: 'Verdict', w: CW - 70 - 325, min: 80 },
   ], iocs.map(i => ({
     type: String(i.ioc_type || i.type || '—').toUpperCase(),
     value: i.value,
