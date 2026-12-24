@@ -60,6 +60,7 @@ export default function ExportedReports({ caseId, refreshKey = null }) {
                 <span>{audienceLabel(t, report.audience)}</span>
                 {DISTRIBUTIONS.includes(report.diffusion) && <span>{t(`casedetail.report_diffusion.${report.diffusion}`)}</span>}
                 <span className="fl-export-history-tlp">{TLP_LABELS[report.tlp] || k('no_tlp')}</span>
+                {report.pseudonymized && <span>{t('casedetail.report_pseudonyms.exported')}</span>}
                 <button type="button" className="fl-redac-action" aria-label={k('download_of', { date: date(report.created_at), audience: audienceLabel(t, report.audience) })} onClick={() => download(report)}>{k('download')}</button>
                 {failed === report.id && <span className="fl-export-target-warning" role="alert">{t('casedetail.report_download_failed')}</span>}
               </li>

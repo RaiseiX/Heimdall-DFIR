@@ -4,13 +4,17 @@ import { Spinner } from '../../ui';
 import { reportsAPI } from '../../../utils/api';
 import { optionsDeGeneration } from '../reportWriting';
 
-export default function ApercuPdf({ caseId, doc, options }) {
+export default function ApercuPdf({ caseId, doc, options, onChoiceRequired }) {
   const { t } = useTranslation();
   const k = (cle) => t(`casedetail.redaction.editeur.${cle}`);
   const [etat, setEtat] = useState({ statut: 'chargement', url: null, erreur: '' });
   const [essai, setEssai] = useState(0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const choiceRef = useRef(onChoiceRequired);
+  choiceRef.current = onChoiceRequired;
+  const choiceMessageRef = useRef('');
+  choiceMessageRef.current = t('casedetail.report_diffusion.pseudonym_choice_required');
   const messageRef = useRef('');
   messageRef.current = k('apercu_erreur');
   const occupeRef = useRef('');
@@ -27,7 +31,12 @@ export default function ApercuPdf({ caseId, doc, options }) {
         blob = reponse.data;
       } catch (e) {
         if (annule) return;
-        const message = e?.response?.status === 429 ? occupeRef.current : messageRef.current;
+        // Errors of a blob request carry their JSON body as a blob.
+        const body = e?.response?.status === 409 && e.response.data?.text ? await e.response.data.text().then(JSON.parse).catch(() => null) : null;
+        if (annule) return;
+        const choice = body?.code === 'pseudonym_choice_required';
+        const message = choice ? choiceMessageRef.current : e?.response?.status === 429 ? occupeRef.current : messageRef.current;
+        if (choice) choiceRef.current?.();
         setEtat({ statut: 'erreur', url: null, erreur: message });
         return;
       }

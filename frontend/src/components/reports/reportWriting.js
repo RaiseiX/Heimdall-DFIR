@@ -167,10 +167,11 @@ export function validerIa(editor, { toutLaSection = false } = {}) {
   return editor.chain().unsetMark('ia').run();
 }
 
-export function optionsDeGeneration({ aiEnabled, templateId, sections, audience, tlp }) {
+export function optionsDeGeneration({ aiEnabled, templateId, sections, audience, tlp, pseudonymize }) {
   const opts = templateId ? { templateId } : { sections };
   if (audience) opts.audience = audience;
   if (tlp) opts.tlp = tlp;
+  if (typeof pseudonymize === 'boolean') opts.pseudonymize = pseudonymize;
   opts.use_ai = !!aiEnabled;
   opts.use_draft = true;
   return opts;

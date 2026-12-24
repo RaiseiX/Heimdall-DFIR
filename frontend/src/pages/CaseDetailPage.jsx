@@ -34,6 +34,9 @@ import ExportRelecture from '../components/reports/relecture/ExportRelecture';
 import VerificationFinale from '../components/reports/VerificationFinale';
 import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele, preparerFinale, confirmationDe, resumeDepuisDetails } from '../components/reports/reportGeneration';
 import DiffusionRapport from '../components/reports/DiffusionRapport';
+import usePseudonyms from '../components/reports/pseudonyms/usePseudonyms';
+import PseudonymTable from '../components/reports/pseudonyms/PseudonymTable';
+import PseudonymConfirmDialog from '../components/reports/pseudonyms/PseudonymConfirmDialog';
 import ExportTargetPicker from '../components/reports/ExportTargetPicker';
 import ExportRemovalDialog from '../components/reports/ExportRemovalDialog';
 import ExportedReports from '../components/reports/ExportedReports';
@@ -405,6 +408,9 @@ export default function CaseDetailPage({ user }) {
   const [refusedAudience, setRefusedAudience] = useState(null);
   const [reportFilename, setReportFilename] = useState(null);
   const reportTlp = useReportTlp(reportDoc);
+  const pseudonyms = usePseudonyms(id, exportTarget.audience);
+  const [pseudonymTable, setPseudonymTable] = useState(false);
+  const [pseudonymCheck, setPseudonymCheck] = useState(null);
   // Any answer carrying an older ticket is for a target or a case the user has left.
   const exportTicket = useRef(0);
   const changeExportTarget = (next) => {
@@ -412,6 +418,7 @@ export default function CaseDetailPage({ user }) {
     setExportTarget(next);
     setCheckingExport(false);
     setRemovalDialog(null);
+    setPseudonymCheck(null);
     setVerificationFinale(null);
     setExportRelecture(null);
     setReportError('');
@@ -424,6 +431,7 @@ export default function CaseDetailPage({ user }) {
   };
   useEffect(() => {
     changeExportTarget(FULL_TARGET);
+    setPseudonymTable(false);
     setRefusedAudience(null);
     return () => { exportTicket.current += 1; };
   }, [id]);
@@ -863,8 +871,15 @@ export default function CaseDetailPage({ user }) {
   };
   const garderConflitsIa = () => { setConflitsIa([]); setJetonIa(null); };
 
-  const optionsRapport = (target = exportTarget) => ({
+  const pseudonymOption = {
+    ...pseudonyms,
+    choose: (active) => { changeExportTarget(exportTarget); pseudonyms.choose(active); },
+    openTable: () => setPseudonymTable(true),
+  };
+
+  const optionsRapport = (target = exportTarget, pseudonymize = pseudonyms.requested) => ({
     ...target,
+    pseudonymize,
     aiEnabled,
     templateId: selectedTemplate?.id,
     sections: ['summary', ...[...reportGroups].flatMap(g => GROUP_SECTIONS[g] || [])],
@@ -898,7 +913,7 @@ export default function CaseDetailPage({ user }) {
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { optionsDeGeneration } = await chargerEcritureRapport();
-      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport(run.target)), { diffusion: run.diffusion, confirmation: run.confirmation, annexConfirmation: run.annex });
+      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport(run.target, run.pseudonymize)), { diffusion: run.diffusion, confirmation: run.confirmation, annexConfirmation: run.annex, pseudonymConfirmation: run.pseudonyms });
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await lancerGeneration(avecErreursTraduites(rAPI, t), c.id, opts, t('casedetail.report_generation_failed'));
       if (run.ticket !== exportTicket.current) return;
@@ -918,6 +933,12 @@ export default function CaseDetailPage({ user }) {
           return;
         }
       }
+      if (res.code === 'pseudonyms_unconfirmed' && res.pseudonyms) {
+        setPseudonymCheck({ run, request: res.pseudonyms });
+        setGenerating(false);
+        return;
+      }
+      if (res.code === 'pseudonym_choice_required' || res.code === 'pseudonyms_empty') pseudonyms.reload();
       if (res.code === 'audience_not_approved') setRefusedAudience(run.target.audience);
       if (res.erreur) setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportId(res.reportId);
@@ -1019,7 +1040,7 @@ export default function CaseDetailPage({ user }) {
 
   const startExport = (target, diffusion) => {
     exportTicket.current += 1;
-    const run = { target, diffusion, ticket: exportTicket.current, annex: null, confirmation: null, verification: null };
+    const run = { target, diffusion, pseudonymize: pseudonyms.requested, pseudonyms: null, ticket: exportTicket.current, annex: null, confirmation: null, verification: null };
     if (diffusion === 'finale') checkFinalExport(run);
     else checkDraftRemoval(run);
   };
@@ -2166,6 +2187,7 @@ export default function CaseDetailPage({ user }) {
                       onIgnorer={garderConflitsIa}
                       optionsApercu={optionsRapport()}
                       exportTarget={exportTarget}
+                      pseudonyms={pseudonymOption}
                       onTargetChange={changeExportTarget}
                       reportTlp={reportTlp}
                       live={reportLive}
@@ -2184,7 +2206,7 @@ export default function CaseDetailPage({ user }) {
                   </div>
                 )}
 
-                <ExportTargetPicker caseId={id} target={exportTarget} onChange={changeExportTarget} reportTlp={reportTlp} disabled={generating} />
+                <ExportTargetPicker caseId={id} target={exportTarget} onChange={changeExportTarget} reportTlp={reportTlp} disabled={generating} pseudonyms={pseudonymOption} />
                 {selectedTemplate && isTargeted(exportTarget) && <p className="fl-export-target-note">{t('casedetail.report_export.targeted_note')}</p>}
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 14 }}>
@@ -2286,6 +2308,18 @@ export default function CaseDetailPage({ user }) {
           onCancel={cancelRemovalDialog}
           onRetry={() => startExport(removalDialog.run.target, removalDialog.run.diffusion)}
           onConfirm={confirmRemoval}
+        />
+      )}
+
+      {pseudonymTable && <PseudonymTable caseId={id} onClose={() => setPseudonymTable(false)} onChange={() => { changeExportTarget(exportTarget); pseudonyms.reload(); }} />}
+
+      {pseudonymCheck && (
+        <PseudonymConfirmDialog
+          key={pseudonymCheck.request.digest}
+          request={pseudonymCheck.request}
+          changed={Boolean(pseudonymCheck.run.pseudonyms)}
+          onCancel={() => setPseudonymCheck(null)}
+          onConfirm={(confirmation) => { setPseudonymCheck(null); generateReport({ ...pseudonymCheck.run, pseudonyms: confirmation }); }}
         />
       )}
 

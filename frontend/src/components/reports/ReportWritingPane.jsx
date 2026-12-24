@@ -36,7 +36,7 @@ export default function ReportWritingPane(props) {
 function WritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
   conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false, onRemarques = null, ouvrirRelecture = 0, socket = null, userId = null, filCible = null,
-  exportTarget = FULL_TARGET, onTargetChange = null, reportTlp = null,
+  pseudonyms = null, exportTarget = FULL_TARGET, onTargetChange = null, reportTlp = null,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -179,11 +179,11 @@ function WritingPane({
           )}
           {apercu && onTargetChange && (
             <div className="fl-redac-apercu-target">
-              <ExportTargetPicker caseId={caseId} target={exportTarget} onChange={onTargetChange} reportTlp={reportTlp} />
+              <ExportTargetPicker caseId={caseId} target={exportTarget} onChange={onTargetChange} reportTlp={reportTlp} pseudonyms={pseudonyms} />
               <PreviewAnnexNotice caseId={caseId} target={exportTarget} />
             </div>
           )}
-          {apercu && <ApercuPdf key={targetKey(exportTarget)} caseId={caseId} doc={doc} options={optionsApercu} />}
+          {apercu && <ApercuPdf key={`${targetKey(exportTarget)}:${Boolean(pseudonyms?.active)}`} caseId={caseId} doc={doc} options={optionsApercu} onChoiceRequired={pseudonyms?.reload} />}
           {historique && (
             <Suspense fallback={<div className="fl-redac-attente"><Spinner text={ke('chargement')} /></div>}>
               <ModeHistorique caseId={caseId} live={live} />
