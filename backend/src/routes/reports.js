@@ -49,6 +49,7 @@ const { lireLogos } = require('../services/reportTemplateAssets');
 const renduModele = require('../services/reportRenduModele');
 const { verifierDiffusion } = renduModele;
 const { configDepuisContenu } = require('../services/reportTemplates');
+const { renderWord, DOCX_MIME } = require('../services/reportWord');
 
 const apercusEnCours = new Set();
 
@@ -418,9 +419,10 @@ async function modeleDuPublic(caseId, audience) {
 function nomTelechargement(report, caseNumber, versionNumber) {
   const version = report.interim_number ? `${versionNumber}_Etape-${report.interim_number}` : versionNumber;
   const marked = Boolean(report.tlp) || (Boolean(report.audience) && report.audience !== 'full');
+  const extension = report.format === 'docx' ? 'docx' : 'pdf';
   // The case number may hold a name; the stored title already carries the replaced one.
-  if (report.pseudonymized) return exportFilename(report.title.replace(/^Rapport(?: d'étape \d+)? - /, ''), report.audience, report.tlp, version);
-  return marked ? exportFilename(caseNumber, report.audience, report.tlp, version) : `${report.title}.pdf`;
+  if (report.pseudonymized) return exportFilename(report.title.replace(/^Rapport(?: d'étape \d+)? - /, ''), report.audience, report.tlp, version, extension);
+  return marked ? exportFilename(caseNumber, report.audience, report.tlp, version, extension) : `${report.title}.${extension}`;
 }
 
 router.post('/:caseId/generate', authenticate, async (req, res) => {
@@ -555,6 +557,15 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     const interim = req.body?.interim ?? false;
     if (typeof interim !== 'boolean' || (interim && diffusionDemandee !== 'finale')) {
       return res.status(400).json({ error: "Un rapport d'étape exige un export final", code: 'invalid_interim' });
+    }
+    const format = req.body?.format ?? 'pdf';
+    if (format !== 'pdf' && format !== 'docx') return res.status(400).json({ error: 'Format attendu : pdf ou docx', code: 'invalid_format' });
+    const word = format === 'docx';
+    if (word && (req.body?.use_draft !== true || apercu)) {
+      return res.status(400).json({ error: "L'export Word exige le brouillon et un export versionné", code: 'word_requires_draft' });
+    }
+    if (word && diffusionDemandee === 'finale') {
+      return res.status(400).json({ error: 'Un fichier Word est une copie de travail, jamais une version finale', code: 'word_not_final' });
     }
     const diffusion = req.body?.use_draft === true && !apercu ? (diffusionDemandee || 'brouillon') : null;
     if (apercu) {
@@ -874,16 +885,16 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     let stream = null;
     const morceaux = [];
     const empreintePdf = crypto.createHash('sha256');
-    if (versionExport) doc.on('data', (morceau) => empreintePdf.update(morceau));
+    if (versionExport && !word) doc.on('data', (morceau) => empreintePdf.update(morceau));
     if (apercu) {
       doc.on('data', (morceau) => morceaux.push(morceau));
       doc.on('error', abandonner);
     } else {
-      filePath = path.join(process.env.UPLOAD_DIR || '/app/uploads', `report-${caseData.case_number}-${Date.now()}-${crypto.randomUUID()}.pdf`);
+      filePath = path.join(process.env.UPLOAD_DIR || '/app/uploads', `report-${caseData.case_number}-${Date.now()}-${crypto.randomUUID()}.${format}`);
       stream = fs.createWriteStream(filePath, { flags: 'wx' });
       flux = stream;
       stream.on('error', abandonner);
-      doc.pipe(stream);
+      if (!word) doc.pipe(stream);
     }
 
     const targetAudit = () => (view ? {
@@ -898,12 +909,16 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       removed_passages: view.removedPassages.length,
     } : {});
 
-    const rendu = renderReport(doc, {
+    const presentation = {
       ...donneesNeutralisees,
       modeleContenu: withPageMargins(exportData.modeleContenu, view ? pageMarginsOf(view.ydoc) : null),
+      styleBlocs: { ...styleBlocs, palette: resoudrePalette(modeleRetenu.contenu) },
+    };
+    const wordFile = word ? await renderWord({ ...presentation, pdfInfo }, { images }) : null;
+    const rendu = word ? null : renderReport(doc, {
+      ...presentation,
       fabriqueDoc: () => ouvrirDocument(modeleRetenu.contenu, { Title: 'mesure' }).doc,
       images,
-      styleBlocs: { ...styleBlocs, palette: resoudrePalette(modeleRetenu.contenu) },
     });
     libererImages();
     if (apercu) {
@@ -925,7 +940,10 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       doc.end();
       return;
     }
-    doc.end();
+    if (word) {
+      empreintePdf.update(wordFile);
+      stream.end(wordFile);
+    } else doc.end();
 
     stream.on('finish', async () => {
       try {
@@ -944,10 +962,10 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         const reportResult = await exporterEnTransaction(async (client) => {
           const inseree = await client.query(
             `INSERT INTO reports (case_id, title, content, generated_by, file_path, report_version_id, pdf_sha256,
-                                  audience, tlp, template_revision_id, filtered_content_sha256, pseudonymized, pseudonym_digest, interim_number)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+                                  audience, tlp, template_revision_id, filtered_content_sha256, pseudonymized, pseudonym_digest, interim_number, format)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
             [caseId, `${versionExport.interimNumber ? `Rapport d'étape ${versionExport.interimNumber}` : 'Rapport'} - ${pseudonyms ? pseudonyms.replacer.replace(caseData.case_number) : caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256,
-              view.target.audience ?? 'full', view.target.tlp, modeleRetenu.revisionId, view.filteredSha256, pseudonyms !== null, pseudonyms?.audit.digest ?? null, versionExport.interimNumber]
+              view.target.audience ?? 'full', view.target.tlp, modeleRetenu.revisionId, view.filteredSha256, pseudonyms !== null, pseudonyms?.audit.digest ?? null, versionExport.interimNumber, format]
           );
           let announced = [];
           if (versionExport.interimNumber) {
@@ -960,6 +978,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
             report_id: inseree.rows[0].id,
             version_id: versionExport.id,
             version_numero: versionExport.numero,
+            format,
             ...targetAudit(),
             ...(removal && needsRemovalConfirmation(removal) ? {
               annex_items: {
@@ -1063,13 +1082,13 @@ router.get('/download/:id', authenticate, async (req, res) => {
       racine = await fs.promises.realpath(path.resolve(process.env.UPLOAD_DIR || '/app/uploads'));
       cible = await fs.promises.realpath(path.resolve(String(report.file_path || '')));
     } catch (_e) {
-      return res.status(404).json({ error: 'Fichier PDF non trouvé' });
+      return res.status(404).json({ error: 'Fichier non trouvé' });
     }
     if (!cible.startsWith(racine + path.sep)) {
-      return res.status(404).json({ error: 'Fichier PDF non trouvé' });
+      return res.status(404).json({ error: 'Fichier non trouvé' });
     }
 
-    let filename = `${report.title}.pdf`;
+    let filename = `${report.title}.${report.format === 'docx' ? 'docx' : 'pdf'}`;
     if (report.pseudonymized || report.tlp || (report.audience && report.audience !== 'full')) {
       const named = await pool.query(
         'SELECT c.case_number, v.numero FROM report_versions v JOIN cases c ON c.id = v.case_id WHERE v.id = $1',
@@ -1094,11 +1113,11 @@ router.get('/download/:id', authenticate, async (req, res) => {
           await auditCritical(pool, req.user.id, 'download_report_hash_mismatch', 'report', req.params.id, {
             case_id: report.case_id, pdf_sha256_attendu: report.pdf_sha256, pdf_sha256_calcule: empreinte,
           }, req.ip);
-          return res.status(409).json({ error: 'Intégrité du PDF non vérifiée : le fichier ne correspond plus à son empreinte.', code: 'pdf_altere' });
+          return res.status(409).json({ error: 'Intégrité non vérifiée : le fichier ne correspond plus à son empreinte.', code: 'pdf_altere' });
         }
         await auditCritical(pool, req.user.id, 'download_report', 'report', req.params.id,
-          { title: report.title, case_id: report.case_id, pdf_sha256: empreinte, version_id: report.report_version_id }, req.ip);
-        res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Length': String(size) });
+          { title: report.title, case_id: report.case_id, pdf_sha256: empreinte, version_id: report.report_version_id, format: report.format }, req.ip);
+        res.set({ 'Content-Type': report.format === 'docx' ? DOCX_MIME : 'application/pdf', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Length': String(size) });
         res.attachment(filename);
         await new Promise((resolve, reject) => {
           const envoi = poignee.createReadStream({ start: 0, end: size - 1, autoClose: false, emitClose: false });

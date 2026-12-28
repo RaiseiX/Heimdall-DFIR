@@ -116,12 +116,16 @@ function mentionNeutralisation(doc, d) {
 
 const MODELE_IA_SUR = /^[A-Za-z0-9._:-]{1,80}$/;
 
-function avertissementIa(doc, d) {
+function aiWarningText(d) {
   const iaEnAttente = Boolean(d.iaNonValidee) && Object.values(d.iaNonValidee).some(Boolean);
-  if (!iaEnAttente && (!d.aiNarrative || (d.narrativeOrigine && d.narrativeOrigine !== 'ia'))) return;
+  if (!iaEnAttente && (!d.aiNarrative || (d.narrativeOrigine && d.narrativeOrigine !== 'ia'))) return null;
   const modele = typeof d.narrativeModel === 'string' && MODELE_IA_SUR.test(d.narrativeModel) ? d.narrativeModel : null;
-  const texte = `Ce texte a été généré par une IA${modele ? ` (modèle : ${modele})` : ''}. Il peut contenir des erreurs ou des hallucinations et doit être vérifié par l’analyste avant toute utilisation.`;
-  para(doc, texte, { color: SUB, size: 8, gap: 8 });
+  return `Ce texte a été généré par une IA${modele ? ` (modèle : ${modele})` : ''}. Il peut contenir des erreurs ou des hallucinations et doit être vérifié par l’analyste avant toute utilisation.`;
+}
+
+function avertissementIa(doc, d) {
+  const texte = aiWarningText(d);
+  if (texte) para(doc, texte, { color: SUB, size: 8, gap: 8 });
 }
 
 const NOTE_IA = "Passage proposé par une IA, non validé par l'analyste.";
@@ -366,37 +370,49 @@ function removedSectionLine(doc) {
   para(doc, 'Section non communiquée', { color: SUB, size: 9, gap: 14 });
 }
 
-function distributionNotice(doc, d) {
-  if (d.pseudonymized) para(doc, 'Les noms de personnes recensés sont remplacés par des pseudonymes (« Utilisateur A »).', { color: INK, size: 8.5, gap: 8 });
+function distributionNotices(d) {
   const dist = d.distribution;
-  if (!dist) return;
-  if (dist.removalNotice) {
-    const audience = dist.audience ? `Version destinée au public ${AUDIENCE_LABELS[dist.audience]}. ` : '';
-    para(doc, `${audience}Des passages peuvent avoir été retirés.`, { color: INK, size: 8.5, gap: 8 });
-  }
-  if (dist.targeted) para(doc, 'Les compteurs et le tableau de bord portent sur le dossier entier.', { color: SUB, size: 8, gap: 8 });
+  const audience = dist?.audience ? `Version destinée au public ${AUDIENCE_LABELS[dist.audience]}. ` : '';
+  return [
+    ...(d.pseudonymized ? [{ text: 'Les noms de personnes recensés sont remplacés par des pseudonymes (« Utilisateur A »).' }] : []),
+    ...(dist?.removalNotice ? [{ text: `${audience}Des passages peuvent avoir été retirés.` }] : []),
+    ...(dist?.targeted ? [{ text: 'Les compteurs et le tableau de bord portent sur le dossier entier.', secondary: true }] : []),
+  ];
 }
 
-function removalTotal(doc, d) {
+function distributionNotice(doc, d) {
+  for (const { text, secondary } of distributionNotices(d)) para(doc, text, { color: secondary ? SUB : INK, size: secondary ? 8 : 8.5, gap: 8 });
+}
+
+function removalTotalText(d) {
   const passages = d.distribution?.removedPassages ?? 0;
   const sections = d.distribution?.removedSections.length ?? 0;
-  if (passages + sections === 0) return;
+  if (passages + sections === 0) return null;
   const count = (n, one, many) => `${n} ${n > 1 ? many : one}`;
   const parts = [
     ...(passages ? [count(passages, 'passage non communiqué', 'passages non communiqués')] : []),
     ...(sections ? [count(sections, 'section non communiquée', 'sections non communiquées')] : []),
   ];
-  para(doc, `Retraits : ${parts.join(' et ')}.`, { color: INK, size: 9, gap: 8 });
+  return `Retraits : ${parts.join(' et ')}.`;
+}
+
+function removalTotal(doc, d) {
+  const text = removalTotalText(d);
+  if (text) para(doc, text, { color: INK, size: 9, gap: 8 });
+}
+
+function distributionStampText(d) {
+  const dist = d.distribution;
+  if (!dist) return '';
+  return [
+    ...(dist.audience ? [`Public : ${AUDIENCE_LABELS[dist.audience]}`] : []),
+    ...(dist.tlp ? [`TLP:${tlpLabel(dist.tlp)}`] : []),
+  ].join('  ·  ');
 }
 
 // Stamped over every page, cover included, so that no template layout can leave the marking out.
 function distributionStamp(doc, d) {
-  const dist = d.distribution;
-  if (!dist) return;
-  const text = [
-    ...(dist.audience ? [`Public : ${AUDIENCE_LABELS[dist.audience]}`] : []),
-    ...(dist.tlp ? [`TLP:${tlpLabel(dist.tlp)}`] : []),
-  ].join('  ·  ');
+  const text = distributionStampText(d);
   if (!text) return;
   const { PW } = geoDe(doc);
   const range = doc.bufferedPageRange();
@@ -410,13 +426,7 @@ function distributionStamp(doc, d) {
   }
 }
 
-function drawExecutive(doc, d, A) {
-  const { MX, CW, TOP } = geoDe(doc);
-  doc.addPage(); doc.y = TOP;
-  ligneSuggestions(doc, d);
-  sectionTitle(doc, 1, 'Synthèse exécutive', A);
-  distributionNotice(doc, d);
-
+function executiveFigures(d) {
   // aggregate counts
   const counts = { CRITIQUE: 0, 'ÉLEVÉ': 0, MOYEN: 0, FAIBLE: 0 };
   for (const h of (d.hayabusa || [])) { if (h.level === 'critical') counts.CRITIQUE++; else if (h.level === 'high') counts['ÉLEVÉ']++; }
@@ -431,6 +441,18 @@ function drawExecutive(doc, d, A) {
   let score = prBase + counts.CRITIQUE * 6 + counts['ÉLEVÉ'] * 3 + counts.MOYEN * 1;
   score = Math.max(0, Math.min(100, score));
   const level = score >= 75 ? 'ÉLEVÉ' : score >= 45 ? 'MODÉRÉ' : 'FAIBLE';
+  const tactics = [...new Set((d.mitre || []).map(m => m.tactic).filter(Boolean))];
+  return { counts, malIocs, totalFindings, score, level, tactics };
+}
+
+function drawExecutive(doc, d, A) {
+  const { MX, CW, TOP } = geoDe(doc);
+  doc.addPage(); doc.y = TOP;
+  ligneSuggestions(doc, d);
+  sectionTitle(doc, 1, 'Synthèse exécutive', A);
+  distributionNotice(doc, d);
+
+  const { counts, malIocs, totalFindings, score, level, tactics } = executiveFigures(d);
   const levelC = score >= 75 ? SEV.CRITIQUE : score >= 45 ? SEV.MOYEN : SEV.FAIBLE;
 
   // top band: gauge (left) + KPIs (right)
@@ -456,7 +478,6 @@ function drawExecutive(doc, d, A) {
   doc.y = severityBars(doc, MX, doc.y, CW, counts) + 8;
 
   // ATT&CK tactic coverage strip
-  const tactics = [...new Set((d.mitre || []).map(m => m.tactic).filter(Boolean))];
   if (tactics.length) {
     subLabel(doc, `Couverture ATT&CK · ${tactics.length} tactique(s)`, SUB);
     ensure(doc, 24);
@@ -687,6 +708,15 @@ function drawIocs(doc, d, num, A) {
 
 // ── Analyst timeline ─────────────────────────────────────────────────────────
 
+function analystTimeline(d, A) {
+  const bm = d.bookmarks || [], pins = d.pins || [], notes = d.notes || [];
+  return [
+    ...bm.map(b => ({ t: b.event_time, title: b.title, desc: b.description, tac: b.mitre_tactic, tech: b.mitre_technique, who: b.author, kind: 'Bookmark', c: b.color || A })),
+    ...pins.map(p => ({ t: p.event_time, title: p.title, desc: p.description, tac: null, tech: p.source, who: p.author, kind: 'Épingle', c: SEV['ÉLEVÉ'] })),
+    ...notes.map(n => ({ t: n.created_at, title: n.note, desc: null, tac: null, tech: null, who: n.author, kind: 'Note', c: SEV.MOYEN })),
+  ].sort((a, b) => new Date(a.t || 0) - new Date(b.t || 0));
+}
+
 function drawTimeline(doc, d, num, A) {
   const { MX, CW, TOP } = geoDe(doc);
   const bm = d.bookmarks || [], pins = d.pins || [], notes = d.notes || [];
@@ -696,11 +726,7 @@ function drawTimeline(doc, d, num, A) {
 
   if (total === 0) { para(doc, "Aucun événement repéré (bookmark, épingle ou note) pour ce cas.", { color: FAINT }); return true; }
 
-  const items = [
-    ...bm.map(b => ({ t: b.event_time, title: b.title, desc: b.description, tac: b.mitre_tactic, tech: b.mitre_technique, who: b.author, kind: 'Bookmark', c: b.color || A })),
-    ...pins.map(p => ({ t: p.event_time, title: p.title, desc: p.description, tac: null, tech: p.source, who: p.author, kind: 'Épingle', c: SEV['ÉLEVÉ'] })),
-    ...notes.map(n => ({ t: n.created_at, title: n.note, desc: null, tac: null, tech: null, who: n.author, kind: 'Note', c: SEV.MOYEN })),
-  ].sort((a, b) => new Date(a.t || 0) - new Date(b.t || 0));
+  const items = analystTimeline(d, A);
 
   const railX = MX + 4, tx = railX + 14;
   for (const it of items) {
@@ -921,6 +947,8 @@ function drawKillChain(doc, d, num, A) {
 
 // ── Investigation workflow (phases + tasks) ──────────────────────────────────
 
+const PHASE_LABEL = { acquisition: 'Acquisition', examination: 'Examen technique', analysis: 'Analyse & corrélation', reporting: 'Rédaction du rapport' };
+
 function drawWorkflow(doc, d, num, A) {
   const { MX, CW, TOP } = geoDe(doc);
   const steps = d.steps || [];
@@ -932,7 +960,6 @@ function drawWorkflow(doc, d, num, A) {
   doc.y += 2;
 
   const STATUS_COLOR = { todo: FAINT, doing: SEV.MOYEN, done: SEV.FAIBLE, blocked: SEV.CRITIQUE };
-  const PHASE_LABEL = { acquisition: 'Acquisition', examination: 'Examen technique', analysis: 'Analyse & corrélation', reporting: 'Rédaction du rapport' };
   let curPhase = null;
   for (const s of steps) {
     if (s.phase !== curPhase) { curPhase = s.phase; subLabel(doc, PHASE_LABEL[s.phase] || s.phase, A); }
@@ -1413,4 +1440,9 @@ function renderReport(doc, donnees) {
   return rendreUnePasse(doc, donnees, { mode: 'final', reglages, reperes: collecteur(true), pagesSommaire });
 }
 
-module.exports = { fitColumns, table, renderReport, buildDfiqReportData };
+module.exports = {
+  fitColumns, table, renderReport, buildDfiqReportData,
+  aiWarningText, distributionNotices, removalTotalText, distributionStampText, executiveFigures, analystTimeline, extraBlocks, blocsDe, blocsDeCle,
+  isHiddenSection, isRemovedSection, short, reglagesDe, compterSuggestionsRendues, fmtDate, fmtDay,
+  NOTE_IA, MENTION_NEUTRALISATION, STATUT_SOURCE, LIBELLE_CLE, MENTION_VIDE, PHASE_LABEL, MENTIONS_ANNEXE_MAX,
+};

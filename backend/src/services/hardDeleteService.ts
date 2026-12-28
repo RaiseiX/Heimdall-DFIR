@@ -134,7 +134,7 @@ async function planCollectionTargets(
   return planned;
 }
 
-const REPORT_PDF_NAME = /^report-.+\.pdf$/;
+const REPORT_FILE_NAME = /^report-.+\.(?:pdf|docx)$/;
 const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 async function planReportTargets(
@@ -149,15 +149,15 @@ async function planReportTargets(
   for (const row of reportRes.rows) {
     if (!row?.file_path) continue;
     const resolved = path.resolve(uploadRoot, String(row.file_path));
-    if (path.dirname(resolved) !== uploadRoot || !REPORT_PDF_NAME.test(path.basename(resolved))) {
+    if (path.dirname(resolved) !== uploadRoot || !REPORT_FILE_NAME.test(path.basename(resolved))) {
       throw Object.assign(new Error('Report file outside the report storage'), { code: 'STORAGE_PATH_REJECTED' });
     }
     locators.add(resolved);
   }
 
-  // An export interrupted before its INSERT leaves a PDF that no row references.
+  // An export interrupted before its INSERT leaves a file that no row references.
   const escaped = caseNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const ownName = new RegExp(`^report-${escaped}-\\d{13}(?:-${UUID_PATTERN})?\\.pdf$`);
+  const ownName = new RegExp(`^report-${escaped}-\\d{13}(?:-${UUID_PATTERN})?\\.(?:pdf|docx)$`);
   for (const name of await readDirectoryNames(uploadRoot, ['ENOENT'])) {
     if (typeof name === 'string' && ownName.test(name)) locators.add(path.join(uploadRoot, name));
   }

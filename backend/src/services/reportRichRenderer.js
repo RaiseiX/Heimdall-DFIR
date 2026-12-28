@@ -5,6 +5,7 @@ const { nettoyerTexteUnicode } = require('./reportTexte');
 const { validerImage, LIMITES_CAPTURE } = require('./reportIdentite');
 const { estDeConfiance } = require('./reportNeutralisation');
 const { contenuStructureValide } = require('./reportAnalysesModele');
+const { analysisParts, readableUtc } = require('./reportAnalysisParts');
 
 const PAGES_MAX = 200;
 const IMAGES_DESSINEES_MAX = 100;
@@ -596,15 +597,9 @@ function code(doc, bloc, c, style) {
 
 const TAILLE_SOURCE = 9;
 
-function utcLisible(iso) {
-  if (typeof iso !== 'string') return null;
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : `${d.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
-}
-
 function lignesSource(b) {
   const f = b.fige && typeof b.fige === 'object' ? b.fige : {};
-  const date = (iso) => utcLisible(iso) || 'date inconnue';
+  const date = (iso) => readableUtc(iso) || 'date inconnue';
   const lignes = [];
   switch (b.type) {
     case 'ioc':
@@ -616,7 +611,7 @@ function lignesSource(b) {
       if (Number.isInteger(f.piece)) lignes.push({ t: `pièce ${f.piece}`, s: true });
       break;
     case 'evenement':
-      lignes.push({ t: 'Événement', g: true }, { t: utcLisible(f.horodatage) || 'sans horodatage' });
+      lignes.push({ t: 'Événement', g: true }, { t: readableUtc(f.horodatage) || 'sans horodatage' });
       if (f.hote) lignes.push({ t: `Hôte : ${f.hote}` });
       if (f.utilisateur) lignes.push({ t: `Utilisateur : ${f.utilisateur}` });
       if (f.description) lignes.push({ t: f.description });
@@ -663,13 +658,6 @@ function blocSource(doc, bloc, c, style) {
   doc.y += m / 2 + style.espaceBloc;
 }
 
-const TITRES_ANALYSE = {
-  matrice_risque: 'Matrice des risques',
-  attack: 'Techniques ATT&CK',
-  chronologie: 'Chronologie des événements signalés',
-  graphique: 'Niveaux de détection et gravité des IOC',
-};
-const ORIGINES_ANALYSE = { etiquette: 'étiquette', sigma: 'Sigma', hayabusa: 'Hayabusa' };
 const TAILLE_ANALYSE = 9;
 const LARGEUR_LIBELLE_BARRE = 84;
 const LARGEUR_VALEUR_BARRE = 44;
@@ -708,64 +696,17 @@ function barresAnalyse(doc, titre, precision, lignes, c, style) {
   doc.y += style.espaceBloc;
 }
 
-function corpsMatrice(doc, k, c, style, etat) {
-  tableAnalyse(
-    doc,
-    ['Constat', 'Gravité', 'Impact', 'Score', 'Niveau'],
-    k.constats.map((x) => [x.libelle, x.gravite, x.impact, x.score, x.bande]),
-    [300, 72, 68, 60, 84],
-    c, style, etat,
-  );
-  ligneAnalyse(doc, k.formule, c, style, { secondaire: true });
-  ligneAnalyse(doc, k.mention, c, style, { secondaire: true });
-  ligneAnalyse(doc, `établie par ${k.auteur || 'auteur inconnu'}`, c, style, { secondaire: true });
-}
-
-function corpsAttack(doc, k, c, style, etat) {
-  ligneAnalyse(doc, 'Techniques confirmées par un analyste', c, style, { gras: true });
-  if (k.confirmees.length === 0) ligneAnalyse(doc, 'Aucune technique confirmée par un analyste.', c, style, { secondaire: true });
-  else tableAnalyse(doc, ['Technique', 'Nom', 'Tactique', 'Événements liés'], k.confirmees.map((x) => [x.techniqueId, x.nom, x.tactique, x.evenements]), [84, 220, 130, 100], c, style, etat);
-  ligneAnalyse(doc, 'Détections, non confirmées', c, style, { gras: true });
-  ligneAnalyse(doc, "Étiquettes automatiques par type d'artefact et règles Sigma ou Hayabusa : à confirmer par un analyste.", c, style, { secondaire: true });
-  if (k.detections.length === 0) ligneAnalyse(doc, 'Aucune détection enregistrée.', c, style, { secondaire: true });
-  else tableAnalyse(doc, ['Origine', 'Technique', 'Source', 'Nombre'], k.detections.map((x) => [ORIGINES_ANALYSE[x.origine] || x.origine, x.techniqueId, x.source || '', x.nombre]), [90, 90, 200, 76], c, style, etat);
-  if (k.tronque) ligneAnalyse(doc, 'liste tronquée', c, style, { secondaire: true });
-}
-
-function corpsChronologie(doc, k, c, style, etat) {
-  if (k.lignes.length === 0) {
-    ligneAnalyse(doc, "Aucun événement signalé par l'analyste.", c, style, { secondaire: true });
-    return;
-  }
-  tableAnalyse(
-    doc,
-    ['Horodatage (UTC)', 'Hôte', 'Utilisateur', 'Description', 'Source'],
-    k.lignes.map((l) => [l.horodatage ? (utcLisible(l.horodatage) || 'sans horodatage') : 'sans horodatage', l.hote, l.utilisateur, l.description, l.source]),
-    [130, 90, 96, 250, 80],
-    c, style, etat,
-  );
-  const n = k.affichees;
-  if (k.total > n) ligneAnalyse(doc, `${n} événement${n > 1 ? 's' : ''} affiché${n > 1 ? 's' : ''} sur ${k.total}`, c, style, { secondaire: true });
-  else ligneAnalyse(doc, `${k.total} événement${k.total > 1 ? 's' : ''} signalé${k.total > 1 ? 's' : ''} par l'analyste`, c, style, { secondaire: true });
-}
-
-function corpsGraphique(doc, k, c, style) {
-  barresAnalyse(doc, 'Niveaux Sigma', 'règles ayant au moins une correspondance, par niveau', k.niveaux.sigma.map((l) => ({ libelle: l.niveau, nombre: l.nombre })), c, style);
-  barresAnalyse(doc, 'Niveaux Hayabusa', 'détections par niveau', k.niveaux.hayabusa.map((l) => ({ libelle: l.niveau, nombre: l.nombre })), c, style);
-  barresAnalyse(doc, 'Gravité des IOC (0 à 10)', 'nombre d’indicateurs par gravité attribuée', k.ioc.histogramme.map((l) => ({ libelle: String(l.gravite), nombre: l.nombre })), c, style);
-  ligneAnalyse(doc, 'échelles distinctes, non additionnées', c, style, { secondaire: true });
-}
+const DRAW_ANALYSIS_PART = {
+  line: (doc, part, c, style) => ligneAnalyse(doc, part.text, c, style, { gras: part.bold, secondaire: part.secondary }),
+  table: (doc, part, c, style, etat) => tableAnalyse(doc, part.headers, part.rows, part.widths, c, style, etat),
+  bars: (doc, part, c, style) => barresAnalyse(doc, part.title, part.note, part.rows.map((r) => ({ libelle: r.label, nombre: r.count })), c, style),
+};
 
 function blocAnalyse(doc, bloc, c, style, etat) {
   const a = bloc && bloc.analyse && typeof bloc.analyse === 'object' ? bloc.analyse : null;
   if (!a || !contenuStructureValide(a.type, a.contenu)) throw new Error("Analyse figée absente ou invalide à l'export");
   ensure(doc, hauteurLigne(doc, style) * 4);
-  ligneAnalyse(doc, TITRES_ANALYSE[a.type], c, style, { gras: true });
-  if (a.type === 'matrice_risque') corpsMatrice(doc, a.contenu, c, style, etat);
-  else if (a.type === 'attack') corpsAttack(doc, a.contenu, c, style, etat);
-  else if (a.type === 'chronologie') corpsChronologie(doc, a.contenu, c, style, etat);
-  else corpsGraphique(doc, a.contenu, c, style);
-  ligneAnalyse(doc, `relevé le ${utcLisible(a.releveLe) || 'date inconnue'}`, c, style, { secondaire: true });
+  for (const part of analysisParts(a)) DRAW_ANALYSIS_PART[part.kind](doc, part, c, style, etat);
   doc.y += style.espaceBloc;
 }
 
@@ -1111,4 +1052,5 @@ function rendreBlocs(doc, blocs, style = STYLE_BLOCS) {
 module.exports = {
   rendreBlocs, STYLE_BLOCS, PAGES_MAX, aNature, propre, LEGENDE_NATURE, PALETTE_DEFAUT, texteSur,
   ensure, configurerStructure, definirSection, repererDoc, dessinerNotes, indexPage,
+  lignesSource, lienPermis, couleurSurlignage, largeursColonnes, porteeDe, natureDe, NATURES_PDF, CONFIANCES_PDF, CALLOUT_COLOURS,
 };
