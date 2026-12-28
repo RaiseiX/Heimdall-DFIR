@@ -728,6 +728,7 @@ reports.content
 reports.created_at
 reports.file_path
 reports.filtered_content_sha256
+reports.format
 reports.generated_by
 reports.id
 reports.interim_number
