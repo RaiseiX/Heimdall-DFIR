@@ -1,12 +1,12 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AUDIENCES, TLP_LEVELS, TLP_LABELS } from './collab/restriction.js';
-import { audienceLabel, isBelowReportTlp } from './exportTarget';
+import { FORMATS, WORD, audienceLabel, isBelowReportTlp } from './exportTarget';
 import useAudienceTemplates from './useAudienceTemplates';
 import PseudonymOption from './pseudonyms/PseudonymOption';
 import './exportTarget.css';
 
-export default function ExportTargetPicker({ caseId, target, onChange, reportTlp = null, disabled = false, pseudonyms = null }) {
+export default function ExportTargetPicker({ caseId, target, onChange, reportTlp = null, disabled = false, pseudonyms = null, format = null, onFormatChange = null }) {
   const { t } = useTranslation();
   const k = (key, o) => t(`casedetail.report_export.${key}`, o);
   const id = useId();
@@ -17,6 +17,19 @@ export default function ExportTargetPicker({ caseId, target, onChange, reportTlp
 
   return (
     <div className="fl-export-target">
+      {onFormatChange && (
+        <div className="fl-export-target-row">
+          <span className="fl-export-target-label" id={`${id}-format`}>{k('format')}</span>
+          <span className="fl-redac-segments" role="group" aria-labelledby={`${id}-format`}>
+            {FORMATS.map((value) => (
+              <button key={value} type="button" className="fl-redac-segment" aria-pressed={format === value} aria-describedby={value === WORD && format === WORD ? `${id}-word` : undefined} disabled={disabled} onClick={() => onFormatChange(value)}>
+                {k(`format_${value}`)}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
+      {format === WORD && <p className="fl-export-target-note" id={`${id}-word`}>{k('word_note')}</p>}
       <div className="fl-export-target-row">
         <span className="fl-export-target-label" id={`${id}-audience`}>{k('audience')}</span>
         <span className="fl-redac-segments" role="group" aria-labelledby={`${id}-audience`}>

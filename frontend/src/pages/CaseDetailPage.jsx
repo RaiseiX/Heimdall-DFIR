@@ -43,7 +43,7 @@ import ExportTargetPicker from '../components/reports/ExportTargetPicker';
 import ExportRemovalDialog from '../components/reports/ExportRemovalDialog';
 import ExportedReports from '../components/reports/ExportedReports';
 import useReportTlp from '../components/reports/useReportTlp';
-import { FULL_TARGET, isTargeted, loadRemovalReport, readRemovalReport, removesContent, matchesTarget, saveBlob } from '../components/reports/exportTarget';
+import { FULL_TARGET, PDF, WORD, isTargeted, loadRemovalReport, readRemovalReport, removesContent, matchesTarget, saveBlob } from '../components/reports/exportTarget';
 import PleinePageRapport from '../components/reports/PleinePageRapport';
 import { SectionTitlesProvider, readSectionTitles, sectionLabelFor } from '../components/reports/sections/sectionTitles';
 import { createReportCollabProvider } from '../components/reports/collab/reportCollabProvider';
@@ -405,6 +405,7 @@ export default function CaseDetailPage({ user }) {
   const [exportRelecture, setExportRelecture] = useState(null);
   const [verificationFinale, setVerificationFinale] = useState(null);
   const [exportTarget, setExportTarget] = useState(FULL_TARGET);
+  const [exportFormat, setExportFormat] = useState(PDF);
   const [checkingExport, setCheckingExport] = useState(false);
   const [removalDialog, setRemovalDialog] = useState(null);
   const [refusedAudience, setRefusedAudience] = useState(null);
@@ -412,7 +413,9 @@ export default function CaseDetailPage({ user }) {
   const reportTlp = useReportTlp(reportDoc);
   const pseudonyms = usePseudonyms(id, exportTarget.audience);
   const interim = useInterim(id, useRevue({ caseId: id }).revision);
-  const interimBlocked = (reportDiffusion === INTERIM && INTERIM_BLOCKED.includes(interim.section)) || (isFinal(reportDiffusion) && SECTION_REFUSED.includes(interim.section));
+  // A Word file is always a working copy, whatever was chosen for the PDF.
+  const exportDiffusion = exportFormat === WORD ? 'brouillon' : reportDiffusion;
+  const interimBlocked = (exportDiffusion === INTERIM && INTERIM_BLOCKED.includes(interim.section)) || (isFinal(exportDiffusion) && SECTION_REFUSED.includes(interim.section));
   const [pseudonymTable, setPseudonymTable] = useState(false);
   const [pseudonymCheck, setPseudonymCheck] = useState(null);
   // Any answer carrying an older ticket is for a target or a case the user has left.
@@ -433,8 +436,13 @@ export default function CaseDetailPage({ user }) {
     setReportDone(false);
     setGenerating(false);
   };
+  const changeExportFormat = (next) => {
+    changeExportTarget(exportTarget);
+    setExportFormat(next);
+  };
   useEffect(() => {
     changeExportTarget(FULL_TARGET);
+    setExportFormat(PDF);
     setPseudonymTable(false);
     setRefusedAudience(null);
     return () => { exportTicket.current += 1; };
@@ -917,7 +925,7 @@ export default function CaseDetailPage({ user }) {
     try {
       const { reportsAPI: rAPI } = await import('../utils/api');
       const { optionsDeGeneration } = await chargerEcritureRapport();
-      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport(run.target, run.pseudonymize)), { diffusion: run.diffusion, confirmation: run.confirmation, annexConfirmation: run.annex, pseudonymConfirmation: run.pseudonyms });
+      const opts = optionsDiffusion(optionsDeGeneration(optionsRapport(run.target, run.pseudonymize)), { diffusion: run.diffusion, confirmation: run.confirmation, annexConfirmation: run.annex, pseudonymConfirmation: run.pseudonyms, format: run.format });
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await lancerGeneration(avecErreursTraduites(rAPI, t), c.id, opts, t('casedetail.report_generation_failed'));
       if (run.ticket !== exportTicket.current) return;
@@ -1045,17 +1053,18 @@ export default function CaseDetailPage({ user }) {
 
   const startExport = (target, diffusion) => {
     exportTicket.current += 1;
-    const run = { target, diffusion, pseudonymize: pseudonyms.requested, pseudonyms: null, ticket: exportTicket.current, annex: null, confirmation: null, verification: null };
+    const run = { target, diffusion, format: exportFormat, pseudonymize: pseudonyms.requested, pseudonyms: null, ticket: exportTicket.current, annex: null, confirmation: null, verification: null };
     if (isFinal(diffusion)) checkFinalExport(run);
     else checkDraftRemoval(run);
   };
 
   const exportLabel = (collections) => {
+    if (exportFormat === WORD) return t(reportDone ? 'casedetail.report_export.word_exported' : 'casedetail.report_export.export_word');
     if (isTargeted(exportTarget)) return t(reportDone ? 'casedetail.report_export.pdf_exported' : 'casedetail.report_export.export_pdf');
     return reportDone ? t('casedetail.report_generated') : t('casedetail.report_pdf', { count: collections, n: collections });
   };
 
-  const demanderGeneration = () => startExport(exportTarget, reportDiffusion);
+  const demanderGeneration = () => startExport(exportTarget, exportDiffusion);
 
   const cancelRemovalDialog = () => {
     exportTicket.current += 1;
@@ -1091,7 +1100,7 @@ export default function CaseDetailPage({ user }) {
       const { avecErreursTraduites } = await chargerRemplissageIa();
       const res = await telechargerRapport(avecErreursTraduites(rAPI, t), reportId, t('casedetail.report_download_failed'));
       if (res.erreur) { setReportError(res.erreur); return; }
-      saveBlob(res.blob, res.filename || reportFilename || `${t('casedetail.report_filename_prefix')}_${c.case_number}.pdf`);
+      saveBlob(res.blob, res.filename || reportFilename || `${t('casedetail.report_filename_prefix')}_${c.case_number}.${exportFormat}`);
     } catch (e) {
       setReportError(e?.response?.data?.error || t('casedetail.report_download_failed'));
     }
@@ -2212,8 +2221,8 @@ export default function CaseDetailPage({ user }) {
                   </div>
                 )}
 
-                <ExportTargetPicker caseId={id} target={exportTarget} onChange={changeExportTarget} reportTlp={reportTlp} disabled={generating} pseudonyms={pseudonymOption} />
-                {selectedTemplate && isTargeted(exportTarget) && <p className="fl-export-target-note">{t('casedetail.report_export.targeted_note')}</p>}
+                <ExportTargetPicker caseId={id} target={exportTarget} onChange={changeExportTarget} reportTlp={reportTlp} disabled={generating || checkingExport} pseudonyms={pseudonymOption} format={exportFormat} onFormatChange={changeExportFormat} />
+                {selectedTemplate && (exportFormat === WORD || isTargeted(exportTarget)) && <p className="fl-export-target-note">{t('casedetail.report_export.targeted_note')}</p>}
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 14 }}>
                   <button
@@ -2232,7 +2241,8 @@ export default function CaseDetailPage({ user }) {
                     <FileDown size={13} />
                     {generating || checkingExport ? t('casedetail.generating') : exportLabel(parsedCount)}
                   </button>
-                  <SectionTitlesProvider doc={reportDoc}>
+                  {exportFormat === WORD && <span className="fl-export-working-copy">{t('casedetail.report_export.working_copy')}</span>}
+                  {exportFormat !== WORD && <SectionTitlesProvider doc={reportDoc}>
                     <DiffusionRapport
                       valeur={reportDiffusion}
                       onChange={setReportDiffusion}
@@ -2240,7 +2250,7 @@ export default function CaseDetailPage({ user }) {
                       interim={interim}
                       refusedAudience={refusedAudience && refusedAudience === exportTarget.audience ? refusedAudience : null}
                     />
-                  </SectionTitlesProvider>
+                  </SectionTitlesProvider>}
                   {reportDone && (
                     <button
                       onClick={downloadReport}
@@ -2250,14 +2260,14 @@ export default function CaseDetailPage({ user }) {
                         fontFamily: 'var(--f-mono, "JetBrains Mono", monospace)', fontWeight: 600, cursor: 'pointer',
                         background: 'color-mix(in srgb, var(--fl-ok) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--fl-ok) 21%, transparent)', color: 'var(--fl-ok)',
                       }}>
-                      <Download size={13} /> {t('casedetail.download_pdf')}
+                      <Download size={13} /> {t(exportFormat === WORD ? 'casedetail.report_export.download_word' : 'casedetail.download_pdf')}
                     </button>
                   )}
                 </div>
                 {parsedCount === 0 && (
                   <p id="fl-report-aucune-preuve" className="fl-redac-aide-generation">{t('casedetail.report_aucune_preuve')}</p>
                 )}
-                {isFinal(reportDiffusion) && <p className="fl-redac-aide-generation">{t('casedetail.report_diffusion.finale_aide')}</p>}
+                {isFinal(exportDiffusion) && <p className="fl-redac-aide-generation">{t('casedetail.report_diffusion.finale_aide')}</p>}
                 {reportError && <Alert message={reportError} style={{ marginTop: 10 }} />}
                 {reportAiWarning && <Alert variant="warn" message={reportAiWarning} style={{ marginTop: 10 }} />}
                 {reportDone && (

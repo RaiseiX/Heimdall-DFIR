@@ -1,8 +1,8 @@
 import { planDuModele, titresDuPlan } from './style/planModele';
 import { SECTIONS_EDITEUR } from './editor/sections';
-import { isTargeted, serverFilename } from './exportTarget';
+import { PDF, WORD, isTargeted, serverFilename } from './exportTarget';
 
-const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale', 'audience_not_approved', 'invalid_target', 'tlp_below_report', 'target_requires_draft', 'invalid_annex_confirmation', 'annex_items_unconfirmed', 'pseudonyms_empty', 'residual_names', 'pseudonyms_unconfirmed', 'pseudonym_choice_required', 'interim_section_missing', 'interim_section_outdated', 'interim_section_exposed', 'interim_section_too_long', 'interim_number_taken'];
+const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale', 'audience_not_approved', 'invalid_target', 'tlp_below_report', 'target_requires_draft', 'invalid_annex_confirmation', 'annex_items_unconfirmed', 'pseudonyms_empty', 'residual_names', 'pseudonyms_unconfirmed', 'pseudonym_choice_required', 'interim_section_missing', 'interim_section_outdated', 'interim_section_exposed', 'interim_section_too_long', 'interim_number_taken', 'invalid_format', 'word_requires_draft', 'word_not_final'];
 
 export const INTERIM = 'interim';
 export const INTERIM_BLOCKED = ['missing', 'outdated', 'exposed', 'too_long'];
@@ -73,9 +73,9 @@ export function messageDiffusion(t, code, sections, libelle) {
   return t(cle, { sections: (sections || []).map(libelle).join(', ') });
 }
 
-export function optionsDiffusion(opts, { diffusion, confirmation, annexConfirmation, pseudonymConfirmation } = {}) {
+export function optionsDiffusion(opts, { diffusion, confirmation, annexConfirmation, pseudonymConfirmation, format = PDF } = {}) {
   const choix = isFinal(diffusion) ? 'finale' : 'brouillon';
-  const sortie = { ...opts, diffusion: choix, ...(diffusion === INTERIM ? { interim: true } : {}) };
+  const sortie = { ...opts, diffusion: choix, ...(format === WORD ? { format } : {}), ...(diffusion === INTERIM ? { interim: true } : {}) };
   if (choix === 'finale' && confirmation) sortie.confirmation_verification = confirmation;
   if (annexConfirmation) sortie.annex_items_confirmation = annexConfirmation;
   if (choix === 'finale' && pseudonymConfirmation) sortie.pseudonym_confirmation = pseudonymConfirmation;
