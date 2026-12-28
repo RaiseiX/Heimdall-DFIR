@@ -57,7 +57,7 @@ async function noms(ids) {
 
 const personne = (id, table) => (id ? { id, nom: table.get(String(id)) ?? null } : null);
 
-function calculerPeut(user, revue, livrable) {
+function calculerPeut(user, revue, livrable, packaged) {
   const acteur = { userId: user.id, role: user.role };
   const verdict = (de, vers, independance) => {
     if (revue.statut !== de) return false;
@@ -68,7 +68,7 @@ function calculerPeut(user, revue, livrable) {
     annuler: verdict('en_relecture', 'brouillon', {}),
     approuver: verdict('en_relecture', 'approuve', { relecteurAcces: true, relecteurIndependant: true }),
     retirer: verdict('approuve', 'brouillon', {}),
-    livrer: verdict('approuve', 'livre', { exportFinal: livrable }),
+    livrer: verdict('approuve', 'livre', { exportFinal: livrable, signedPackage: packaged }),
   };
 }
 
@@ -77,6 +77,7 @@ async function construireEtat(caseId, user) {
   const approuve = (revue.statut === 'approuve' || revue.statut === 'livre') && revue.version_approuvee_id;
   let version = null;
   let livrable = false;
+  let packaged = false;
   if (approuve) {
     const v = await pool.query(
       'SELECT id, numero, created_at, created_by FROM report_versions WHERE id = $1 AND case_id = $2',
@@ -86,8 +87,10 @@ async function construireEtat(caseId, user) {
   }
   if (revue.statut === 'approuve' && revue.empreinte_approuvee) {
     livrable = await exportFinalCorrespondant(pool, caseId, revue);
+    packaged = livrable && await exportFinalCorrespondant(pool, caseId, revue, { packaged: true });
   } else if (revue.statut === 'livre') {
     livrable = true;
+    packaged = true;
   }
   const table = await noms([revue.demandeur_id, revue.relecteur_id, version && version.created_by]);
   return {
@@ -105,8 +108,9 @@ async function construireEtat(caseId, user) {
         approuve_par: personne(version.created_by, table),
       }
       : null,
-    peut: calculerPeut(user, revue, livrable),
+    peut: calculerPeut(user, revue, livrable, packaged),
     livrable,
+    packaged,
   };
 }
 
