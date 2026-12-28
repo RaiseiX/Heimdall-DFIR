@@ -584,6 +584,18 @@ report_instantanes.empreinte
 report_instantanes.id
 report_instantanes.octets
 report_instantanes.type
+report_interim_announcements.audience
+report_interim_announcements.case_id
+report_interim_announcements.created_at
+report_interim_announcements.id
+report_interim_announcements.ioc_ids
+report_interim_announcements.number
+report_interim_exports.case_id
+report_interim_exports.content_hash
+report_interim_exports.created_at
+report_interim_exports.created_by
+report_interim_exports.number
+report_interim_exports.version_id
 report_pieces.attribue_le
 report_pieces.case_id
 report_pieces.evidence_id
@@ -708,6 +720,7 @@ reports.file_path
 reports.filtered_content_sha256
 reports.generated_by
 reports.id
+reports.interim_number
 reports.pdf_sha256
 reports.pseudonym_digest
 reports.pseudonymized
