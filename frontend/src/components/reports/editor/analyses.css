@@ -24,7 +24,8 @@
 
 .fl-an-attack { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); font-size: 11.5px; }
 .fl-an-col { border-left: 1px solid var(--fl-border); padding: 0 6px; min-width: 0; }
-.fl-an-tactique { margin: 0; padding: 4px 0 6px; border-bottom: 1px solid var(--fl-border3); min-height: 30px; color: var(--fl-dim); font-size: 11.5px; font-weight: 500; }
+/* Outranks the template heading styles, which target every h4 of the editor. */
+.fl-an-tactique, .fl-redac-editeur[data-style-modele] .ProseMirror h4.fl-an-tactique { margin: 0; padding: 4px 0 6px; border-bottom: 1px solid var(--fl-border3); min-height: 30px; color: var(--fl-dim); font-family: var(--f-ui); font-size: 11.5px; font-weight: 500; }
 .fl-an-techniques { list-style: none; margin: 0; padding: 0; }
 .fl-an-t { padding: 5px 0; border-bottom: 1px solid var(--fl-border); overflow-wrap: anywhere; }
 .fl-an-obs { color: var(--fl-text); font-weight: 600; box-shadow: inset 2px 0 0 var(--fl-accent); padding-left: 6px; }

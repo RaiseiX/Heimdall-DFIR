@@ -2711,19 +2711,19 @@ svg.lucide { stroke-width: 1.6px; }
   color: var(--rpt-corps-couleur, var(--fl-papier-encre));
   color-scheme: light;
 }
-.fl-redac-editeur[data-style-modele] .fl-redac-section-titre { font-family: var(--rpt-police-titres); color: var(--rpt-h1-couleur, var(--fl-papier-encre)); }
+.fl-redac-editeur[data-style-modele] .fl-redac-section-titre { font-family: var(--rpt-police-titres, var(--f-display)); color: var(--rpt-h1-couleur, var(--fl-papier-encre)); }
 .fl-redac-editeur[data-style-modele] .ProseMirror {
-  font-family: var(--rpt-police-corps);
-  font-size: var(--rpt-corps-taille);
-  line-height: var(--rpt-corps-interligne);
+  font-family: var(--rpt-police-corps, var(--f-ui));
+  font-size: var(--rpt-corps-taille, 9.5pt);
+  line-height: var(--rpt-corps-interligne, 1.5);
   color: var(--rpt-corps-couleur, var(--fl-papier-encre));
 }
 .fl-redac-editeur[data-style-modele] .ProseMirror > :not(table):not(pre) { max-width: none; }
-.fl-redac-editeur[data-style-modele] .ProseMirror h4 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h1-taille); font-weight: var(--rpt-h1-graisse); color: var(--rpt-h1-couleur, var(--fl-papier-encre)); }
-.fl-redac-editeur[data-style-modele] .ProseMirror h5 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h2-taille); font-weight: var(--rpt-h2-graisse); color: var(--rpt-h2-couleur, var(--fl-papier-encre)); }
-.fl-redac-editeur[data-style-modele] .ProseMirror h6 { font-family: var(--rpt-police-titres); font-size: var(--rpt-h3-taille); font-weight: var(--rpt-h3-graisse); color: var(--rpt-h3-couleur, var(--fl-papier-encre)); }
+.fl-redac-editeur[data-style-modele] .ProseMirror h4 { font-family: var(--rpt-police-titres, var(--f-display)); font-size: var(--rpt-h1-taille, 13pt); font-weight: var(--rpt-h1-graisse, 700); color: var(--rpt-h1-couleur, var(--fl-papier-encre)); }
+.fl-redac-editeur[data-style-modele] .ProseMirror h5 { font-family: var(--rpt-police-titres, var(--f-display)); font-size: var(--rpt-h2-taille, 11.5pt); font-weight: var(--rpt-h2-graisse, 700); color: var(--rpt-h2-couleur, var(--fl-papier-encre)); }
+.fl-redac-editeur[data-style-modele] .ProseMirror h6 { font-family: var(--rpt-police-titres, var(--f-display)); font-size: var(--rpt-h3-taille, 10pt); font-weight: var(--rpt-h3-graisse, 700); color: var(--rpt-h3-couleur, var(--fl-papier-encre)); }
 .fl-redac-editeur[data-style-modele] .ProseMirror code,
-.fl-redac-editeur[data-style-modele] .ProseMirror pre { font-family: var(--rpt-police-mono); }
+.fl-redac-editeur[data-style-modele] .ProseMirror pre { font-family: var(--rpt-police-mono, var(--f-mono)); }
 .fl-redac-fin-page {
   position: absolute;
   left: 0;
