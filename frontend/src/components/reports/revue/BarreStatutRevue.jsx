@@ -164,6 +164,7 @@ export default function BarreStatutRevue({
         </span>
       </div>
       {statut === 'approuve' && !revue.livrable && <p className="fl-revue-note">{k('export_aide')}</p>}
+      {statut === 'approuve' && revue.livrable && revue.packaged === false && <p className="fl-revue-note">{k('package_hint')}</p>}
       {retourBrouillon && (
         <p className="fl-revue-avis" data-avis-retour>
           {texteAvis()}

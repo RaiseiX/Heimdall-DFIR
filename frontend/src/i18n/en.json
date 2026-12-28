@@ -2296,7 +2296,26 @@
         "powerful": "powerful",
         "security": "security"
       }
-    }
+    },
+    "report_signing": {
+      "title": "Delivery package signature",
+      "loading": "Reading the key…",
+      "error": "The signing key could not be read.",
+      "missing": "REPORT_SIGNING_KEY is not configured. No signed package can be prepared, so no report can be marked as delivered.",
+      "invalid": "REPORT_SIGNING_KEY is invalid: 64 hexadecimal characters are expected, different from the other secrets.",
+      "fingerprint": "SHA-256 fingerprint",
+      "first_used": "First package",
+      "never_used": "No signed package",
+      "copy": "Copy fingerprint",
+      "copied": "Fingerprint copied",
+      "copy_failed": "Could not copy",
+      "download": "Download public key",
+      "share_hint": "Give this fingerprint to the recipient by phone or in person, not in the message that carries the package.",
+      "previous": "Previous keys",
+      "previous_empty": "No previous key",
+      "private_key": "The private key is in the server configuration. It is never shown here."
+    },
+    "tabs_signing": "Signing"
   },
   "dashboard": {
     "loading": "Loading…",
@@ -3390,7 +3409,9 @@
           "err_livraison_sans_export_final": "No final export matches the approved version.",
           "err_limite": "Too many requests. Try again in a moment.",
           "err_erreur": "The action could not be saved.",
-          "err_section_titles_conflict": "Approval refused: two templates give different titles to the same section. Align the titles in the templates."
+          "err_section_titles_conflict": "Approval refused: two templates give different titles to the same section. Align the titles in the templates.",
+          "package_hint": "Prepare the signed package of a final PDF to be able to mark the report as delivered.",
+          "err_delivery_requires_package": "A signed package of a final PDF is required to mark the report as delivered."
         },
         "demande": {
           "titre": "Request a review",
@@ -3997,6 +4018,27 @@
       "confirm_export": "Export the final version",
       "exported": "Pseudonyms",
       "replace_unknown": "Replace the names of the table"
+    },
+    "report_package": {
+      "prepare": "Prepare package",
+      "prepare_of": "Prepare package for the {{audience}} PDF from {{date}}",
+      "preparing": "Preparing…",
+      "download": "Download zip",
+      "download_of": "Download zip for the {{audience}} PDF from {{date}}",
+      "downloading": "Downloading…",
+      "needs_approval": "A signed package can be prepared once the report is approved.",
+      "unavailable": "The state of the signed packages could not be read.",
+      "error_signing_unavailable": "No signing key is configured. An administrator has to add it to the server configuration.",
+      "error_package_not_approved": "The report is no longer approved in the state of this PDF. Export again after approval.",
+      "error_pseudonyms_changed": "The pseudonym table has changed since this export. Export the PDF again.",
+      "error_pdf_altere": "The PDF no longer matches its fingerprint.",
+      "error_pdf_missing": "The PDF file is missing.",
+      "error_package_altered": "The package no longer matches its fingerprint: the PDF or its files were changed.",
+      "error_rate_limited": "Hourly export limit reached. Try again later.",
+      "error_failed": "The operation failed. Try again.",
+      "ready": "Package ready",
+      "loading": "Reading the signed packages…",
+      "review_unavailable": "The review state could not be read."
     }
   },
   "workbench": {
