@@ -121,6 +121,7 @@ export const authAPI = {
 
 export const adminAPI = {
   health:           ()           => api.get('/admin/health'),
+  reportSigning:    ()           => api.get('/admin/report-signing'),
   listBackups:      ()           => api.get('/admin/backups'),
   backupStatus:     ()           => api.get('/admin/backups/status'),
   triggerBackup:    ()           => api.post('/admin/backups/trigger'),
@@ -320,6 +321,9 @@ export const reportsAPI = {
   envoyerImage: (caseId, blob, origine) => api.post(`/reports/${encodeURIComponent(caseId)}/images`, blob, { headers: { 'Content-Type': blob.type, 'X-Image-Origine': origine }, transformRequest: [(corps) => corps] }),
   lireImage: (caseId, sha256, opts = {}) => api.get(`/reports/${encodeURIComponent(caseId)}/images/${encodeURIComponent(sha256)}`, { responseType: 'blob', signal: opts.signal }),
   download: (id) => api.get(`/reports/download/${id}`, { responseType: 'blob' }),
+  packages: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/packages`),
+  createPackage: (caseId, reportId) => api.post(`/reports/${encodeURIComponent(caseId)}/packages/${encodeURIComponent(reportId)}`),
+  downloadPackage: (caseId, reportId) => api.get(`/reports/${encodeURIComponent(caseId)}/packages/${encodeURIComponent(reportId)}`, { responseType: 'blob' }),
 
   listTemplates: (params) => api.get('/reports/templates', params ? { params } : undefined),
   createTemplate: (data) => api.post('/reports/templates', data),

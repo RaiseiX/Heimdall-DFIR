@@ -54,6 +54,11 @@ async function reserverVersionLourde(db, userId) {
                WHERE r0.report_version_id = r.report_version_id AND (r0.created_at, r0.id) < (r.created_at, r.id)
             )
           )
+       UNION ALL
+       SELECT created_at AS t FROM report_packages WHERE created_by = $1 AND created_at > now() - interval '1 hour'
+       UNION ALL
+       SELECT created_at AS t FROM audit_log
+        WHERE user_id = $1 AND action = 'report_package_downloaded' AND created_at > now() - interval '1 hour'
      ) e
      ORDER BY e.t ASC LIMIT 500`,
     [userId],

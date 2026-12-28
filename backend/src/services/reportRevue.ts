@@ -56,6 +56,7 @@ export interface FaitsTransition {
   commentairesOuverts?: number;
   confirmerCommentaires?: boolean;
   exportFinal?: boolean;
+  signedPackage?: boolean;
 }
 
 export type VerdictTransition = { ok: true } | { ok: false; code: string };
@@ -70,6 +71,7 @@ const STATUTS_HTTP: Record<string, [number, string]> = {
   suggestions_en_attente: [409, 'Des suggestions sont en attente'],
   commentaires_a_confirmer: [409, 'Des commentaires restent ouverts'],
   livraison_sans_export_final: [409, 'Aucun export final ne correspond a la version approuvee'],
+  delivery_requires_package: [409, 'Aucun paquet signe pour un rapport final de la version approuvee'],
   revue_concurrente: [409, 'La revue a change entre temps'],
   motif_invalide: [400, 'Motif invalide'],
   modifications_non_enregistrees: [409, 'Des modifications ne sont pas encore enregistrees'],
@@ -132,7 +134,8 @@ export function transitionAutorisee(args: {
   }
   if (de === 'approuve' && vers === 'livre') {
     if (!(estDemandeur || eleve)) return refus('acteur_non_autorise');
-    return f.exportFinal === true ? { ok: true } : refus('livraison_sans_export_final');
+    if (f.exportFinal !== true) return refus('livraison_sans_export_final');
+    return f.signedPackage === true ? { ok: true } : refus('delivery_requires_package');
   }
   if (de === 'livre' && vers === 'brouillon') {
     return systeme ? { ok: true } : refus('acteur_non_autorise');
@@ -310,7 +313,7 @@ async function checkApprovalTemplates(db: Queryable, caseId: string, ydoc: Uint8
   return revisions;
 }
 
-export async function exportFinalCorrespondant(db: Queryable, caseId: string, revue: RevueEtat): Promise<boolean> {
+export async function exportFinalCorrespondant(db: Queryable, caseId: string, revue: RevueEtat, { packaged = false } = {}): Promise<boolean> {
   if (!revue.empreinte_approuvee) return false;
   const { rows } = await db.query(
     `SELECT 1 AS un FROM report_versions v
@@ -320,9 +323,13 @@ export async function exportFinalCorrespondant(db: Queryable, caseId: string, re
             JOIN report_approval_templates m
               ON m.version_id = $4 AND m.case_id = v.case_id AND m.audience = r.audience AND m.template_revision_id = r.template_revision_id
            WHERE r.report_version_id = v.id AND r.case_id = v.case_id))
-        AND EXISTS (SELECT 1 FROM reports f WHERE f.report_version_id = v.id AND f.case_id = v.case_id AND f.interim_number IS NULL)
+        AND EXISTS (SELECT 1 FROM reports f WHERE f.report_version_id = v.id AND f.case_id = v.case_id AND f.interim_number IS NULL
+                      AND (NOT $5::boolean OR (
+                        EXISTS (SELECT 1 FROM report_packages p WHERE p.report_id = f.id AND p.case_id = f.case_id)
+                        AND f.created_at >= (SELECT MAX(t.created_at) FROM report_revue_transitions t
+                                              WHERE t.case_id = f.case_id AND t.version_id = $4 AND t.vers = 'approuve'))))
       LIMIT 1`,
-    [caseId, revue.empreinte_approuvee, revue.template_revision_approuvee, revue.version_approuvee_id],
+    [caseId, revue.empreinte_approuvee, revue.template_revision_approuvee, revue.version_approuvee_id, packaged],
   );
   return rows.length > 0;
 }
@@ -394,7 +401,10 @@ export async function appliquerTransition(
         Object.assign(faits, await compteurs(client, caseId, gele ?? undefined));
       }
     }
-    if (vers === 'livre' && revue.statut === 'approuve') faits.exportFinal = await exportFinalCorrespondant(client, caseId, revue);
+    if (vers === 'livre' && revue.statut === 'approuve') {
+      faits.exportFinal = await exportFinalCorrespondant(client, caseId, revue);
+      faits.signedPackage = faits.exportFinal && await exportFinalCorrespondant(client, caseId, revue, { packaged: true });
+    }
 
     const verdict = transitionAutorisee({ de: revue.statut, vers, acteur, revue, independance: faits });
     if (!verdict.ok) throw erreurDepuisCode(verdict.code);

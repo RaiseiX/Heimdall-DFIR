@@ -2296,7 +2296,26 @@
         "powerful": "puissant",
         "security": "sécurité"
       }
-    }
+    },
+    "report_signing": {
+      "title": "Signature des paquets de remise",
+      "loading": "Lecture de la clé…",
+      "error": "La clé de signature n'a pas pu être lue.",
+      "missing": "REPORT_SIGNING_KEY n'est pas configurée. Aucun paquet signé ne peut être préparé, donc aucun rapport ne peut être marqué comme livré.",
+      "invalid": "REPORT_SIGNING_KEY est invalide : 64 caractères hexadécimaux attendus, différents des autres secrets.",
+      "fingerprint": "Empreinte SHA-256",
+      "first_used": "Premier paquet",
+      "never_used": "Aucun paquet signé",
+      "copy": "Copier l'empreinte",
+      "copied": "Empreinte copiée",
+      "copy_failed": "Copie impossible",
+      "download": "Télécharger la clé publique",
+      "share_hint": "Donnez cette empreinte au destinataire par téléphone ou en personne, pas dans le message qui contient le paquet.",
+      "previous": "Anciennes clés",
+      "previous_empty": "Aucune ancienne clé",
+      "private_key": "La clé privée est dans la configuration du serveur. Elle n'est jamais affichée ici."
+    },
+    "tabs_signing": "Signature"
   },
   "dashboard": {
     "loading": "Chargement…",
@@ -3390,7 +3409,9 @@
           "err_livraison_sans_export_final": "Aucun export final ne correspond à la version approuvée.",
           "err_limite": "Trop de demandes. Réessayez dans un instant.",
           "err_erreur": "L'action n'a pas pu être enregistrée.",
-          "err_section_titles_conflict": "Approbation refusée : deux modèles donnent des titres différents à la même section. Alignez les titres dans les modèles."
+          "err_section_titles_conflict": "Approbation refusée : deux modèles donnent des titres différents à la même section. Alignez les titres dans les modèles.",
+          "package_hint": "Préparez le paquet signé d'un PDF final pour pouvoir marquer le rapport comme livré.",
+          "err_delivery_requires_package": "Un paquet signé d'un PDF final est nécessaire pour marquer le rapport comme livré."
         },
         "demande": {
           "titre": "Demander une revue",
@@ -3997,6 +4018,27 @@
       "confirm_export": "Exporter la version finale",
       "exported": "Pseudonymes",
       "replace_unknown": "Remplacer les noms de la table"
+    },
+    "report_package": {
+      "prepare": "Préparer le paquet",
+      "prepare_of": "Préparer le paquet signé du PDF {{audience}} du {{date}}",
+      "preparing": "Préparation…",
+      "download": "Télécharger le zip",
+      "download_of": "Télécharger le zip signé du PDF {{audience}} du {{date}}",
+      "downloading": "Téléchargement…",
+      "needs_approval": "Un paquet signé se prépare quand le rapport est approuvé.",
+      "unavailable": "L'état des paquets signés n'a pas pu être lu.",
+      "error_signing_unavailable": "Aucune clé de signature n'est configurée. Un administrateur doit l'ajouter à la configuration du serveur.",
+      "error_package_not_approved": "Le rapport n'est plus approuvé dans l'état de ce PDF. Exportez à nouveau après l'approbation.",
+      "error_pseudonyms_changed": "La table des pseudonymes a changé depuis cet export. Exportez à nouveau le PDF.",
+      "error_pdf_altere": "Le PDF ne correspond plus à son empreinte.",
+      "error_pdf_missing": "Le fichier PDF est introuvable.",
+      "error_package_altered": "Le paquet ne correspond plus à son empreinte : le PDF ou ses fichiers ont été modifiés.",
+      "error_rate_limited": "Limite horaire d'exports atteinte. Réessayez plus tard.",
+      "error_failed": "L'opération a échoué. Réessayez.",
+      "ready": "Paquet prêt",
+      "loading": "Lecture des paquets signés…",
+      "review_unavailable": "L'état de la relecture n'a pas pu être lu."
     }
   },
   "workbench": {

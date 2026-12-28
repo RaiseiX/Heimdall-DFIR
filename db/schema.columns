@@ -596,6 +596,13 @@ report_interim_exports.created_at
 report_interim_exports.created_by
 report_interim_exports.number
 report_interim_exports.version_id
+report_packages.case_id
+report_packages.created_at
+report_packages.created_by
+report_packages.files
+report_packages.key_fingerprint
+report_packages.report_id
+report_packages.zip_sha256
 report_pieces.attribue_le
 report_pieces.case_id
 report_pieces.evidence_id
@@ -641,6 +648,9 @@ report_revues.template_revision_approuvee
 report_revues.updated_at
 report_revues.updated_by
 report_revues.version_approuvee_id
+report_signing_keys.fingerprint
+report_signing_keys.first_used_at
+report_signing_keys.public_key_pem
 report_suggestion_decisions.auteur_id
 report_suggestion_decisions.case_id
 report_suggestion_decisions.created_at

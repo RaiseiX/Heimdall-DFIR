@@ -84,8 +84,8 @@ export function serverFilename(headers) {
   return name ? name.replace(/[/\\]/g, '_') : null;
 }
 
-export function saveBlob(blob, filename) {
-  const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+export function saveBlob(blob, filename, type = 'application/pdf') {
+  const url = window.URL.createObjectURL(new Blob([blob], { type }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;

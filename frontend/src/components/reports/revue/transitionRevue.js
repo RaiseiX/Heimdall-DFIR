@@ -5,7 +5,7 @@ export const MOTIF_MAX = 300;
 const CODES = new Set([
   'relecteur_requis', 'relecteur_est_demandeur', 'relecteur_sans_acces', 'relecteur_non_independant', 'motif_invalide',
   'acteur_non_autorise', 'revue_concurrente', 'suggestions_en_attente', 'commentaires_a_confirmer', 'sections_obligatoires_vides', 'section_titles_conflict',
-  'modifications_non_enregistrees', 'transition_interdite', 'livraison_sans_export_final', 'limite',
+  'modifications_non_enregistrees', 'transition_interdite', 'livraison_sans_export_final', 'delivery_requires_package', 'limite',
 ]);
 
 const listeDeCles = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);

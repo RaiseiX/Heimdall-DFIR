@@ -6,12 +6,13 @@ import { useTranslation } from 'react-i18next';
 import { resolveInstalledName } from '../utils/ollamaModels';
 import { controlStyle, controlHover } from '../components/ui/controlIdiom';
 import { useTheme } from '../utils/theme';
-import { Settings, Plus, Shield, UserCheck, UserX, ScrollText, Trash2, Search, CheckCircle2, XCircle, RefreshCw, ShieldAlert, Activity, Database, Download, Cpu, MessageSquare, Bot, FileText , AlertTriangle, Check, X } from 'lucide-react';
+import { Settings, Plus, Shield, UserCheck, UserX, ScrollText, Trash2, Search, CheckCircle2, XCircle, RefreshCw, ShieldAlert, Activity, Database, Download, Cpu, MessageSquare, Bot, FileText , AlertTriangle, Check, X, KeyRound } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { usersAPI, authAPI, casesAPI, adminAPI, feedbackAPI, settingsAPI } from '../utils/api';
 import { Button, Modal, TabGroup, Spinner, EmptyState, Pagination, Alert } from '../components/ui';
 import BackupStatusBanner from '../components/admin/BackupStatusBanner';
 import AiProvidersPanel from '../components/admin/AiProvidersPanel';
+import ReportSigningPanel from '../components/admin/ReportSigningPanel';
 import { fmtLocal } from '../utils/formatters';
 
 const INLINE_PICTO = { verticalAlign: '-1px' };
@@ -45,6 +46,7 @@ export default function AdminPage() {
     { id: 'backups',  label: t('admin.tabs_backups'),  icon: Database,      to: '/admin/backups' },
     { id: 'docker',   label: t('admin.tabs_infra'),    icon: Cpu,           to: '/admin/docker' },
     { id: 'ai',       label: t('admin.tabs_ai'),       icon: Bot,           to: '/admin/ai' },
+    { id: 'signing',  label: t('admin.tabs_signing'),  icon: KeyRound,      to: '/admin/signing' },
     { id: 'logs',     label: t('admin.tabs_logs'),     icon: FileText,      to: '/admin/logs' },
     { id: 'feedback', label: t('admin.tabs_feedback'), icon: MessageSquare, to: '/admin/feedback' },
     { id: 'about',    label: t('admin.tabs_about'),    icon: Shield,        to: '/admin/about' },
@@ -85,6 +87,7 @@ export default function AdminPage() {
       {tab === 'feedback' && <FeedbackTab />}
       {tab === 'docker'   && <DockerTab />}
       {tab === 'ai'       && <AiSettingsTab />}
+      {tab === 'signing'  && <ReportSigningPanel />}
       {tab === 'logs'     && <LogsTab users={users} />}
       {tab === 'about'    && <AboutTab />}
     </div>

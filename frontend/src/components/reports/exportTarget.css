@@ -37,3 +37,8 @@
 .fl-export-options:disabled button { opacity: 0.55 !important; cursor: not-allowed !important; }
 .fl-final-note { flex-basis: 100%; order: 1; }
 .fl-export-history-toggle { display: inline-flex; align-items: center; gap: 4px; }
+.fl-export-history-package { min-width: 132px; }
+.fl-export-history-package .fl-redac-action[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
+.fl-export-history-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fl-export-history-error { flex-basis: 100%; }
+.fl-export-history-note { margin-top: 8px; }

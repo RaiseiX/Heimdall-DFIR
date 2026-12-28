@@ -1,0 +1,12 @@
+.fl-signing { max-width: 760px; color: var(--fl-text); font-size: 13px; line-height: 1.6; }
+.fl-signing h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.fl-signing h3 { margin: 24px 0 8px; font-size: 13px; font-weight: 600; }
+.fl-signing-key { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; padding-bottom: 12px; border-bottom: 1px solid var(--fl-border2); margin-bottom: 12px; }
+.fl-signing-key dl { flex-basis: 100%; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.fl-signing-key dt { color: var(--fl-dim); }
+.fl-signing-key dd { margin: 0; }
+.fl-signing-mono { font-family: var(--f-mono); max-width: 40ch; overflow-wrap: anywhere; }
+.fl-signing-note { margin: 0 0 8px; color: var(--fl-dim); }
+.fl-signing-warning { margin: 0; color: var(--fl-warn); }
+.fl-signing .fl-redac-action:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+@media (max-width: 640px) { .fl-signing-key dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .fl-signing-key dd { margin-bottom: 8px; } }
