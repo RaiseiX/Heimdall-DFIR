@@ -29,7 +29,7 @@ export default function ExportRemovalDialog({
       <div ref={racine} className="fl-modal fl-export-removal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} data-export-removal onKeyDown={circuler}>
         <h2 className="fl-modal-header fl-export-removal-title" id={`${id}-title`}>{k('removed_title')}</h2>
         <div className="fl-modal-body">
-          <p className="fl-export-target-note">{`${targetLabel(t, target)}${tlp} · ${t(`casedetail.report_diffusion.${diffusion}`)}`}</p>
+          <p className="fl-export-target-note">{`${targetLabel(t, target)}${tlp} · ${diffusion === 'interim' ? t('casedetail.report_interim.name') : t(`casedetail.report_diffusion.${diffusion}`)}`}</p>
           {changed && <p className="fl-export-target-warning" role="status">{k('changed')}</p>}
           {status === 'loading' && <p role="status">{k('loading')}</p>}
           {status === 'error' && (

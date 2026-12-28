@@ -36,7 +36,7 @@ export default function ReportWritingPane(props) {
 function WritingPane({
   caseId, doc, awareness = null, etat = 'connexion', obsolete = false, blocage = null, onRetry, aiRaison = null, aiLoading, aiError, onPrefill,
   conflits = [], onRemplacer, onIgnorer, optionsApercu = {}, live = LIVE_VIDE, peutChoisirModele = false, onRemarques = null, ouvrirRelecture = 0, socket = null, userId = null, filCible = null,
-  pseudonyms = null, exportTarget = FULL_TARGET, onTargetChange = null, reportTlp = null,
+  pseudonyms = null, interim = null, exportTarget = FULL_TARGET, onTargetChange = null, reportTlp = null,
 }) {
   const { t } = useTranslation();
   const k = (cle, o) => t(`casedetail.redaction.${cle}`, o);
@@ -211,7 +211,7 @@ function WritingPane({
           )}
           <ContexteCommentaires.Provider value={contexteCommentaires}>
           <Suspense fallback={<div className="fl-redac-attente"><Spinner text={k('editeur.chargement')} /></div>}>
-            <ReportSectionsEditor caseId={caseId} doc={doc} awareness={awareness} etat={etat} obsolete={obsolete} blocage={blocage} onRetry={onRetry} peutChoisirModele={peutChoisirModele} onEditeurs={setEditeurs} apiRef={apiEditeur} />
+            <ReportSectionsEditor caseId={caseId} doc={doc} awareness={awareness} etat={etat} obsolete={obsolete} blocage={blocage} onRetry={onRetry} peutChoisirModele={peutChoisirModele} onEditeurs={setEditeurs} apiRef={apiEditeur} interim={interim} />
           </Suspense>
           </ContexteCommentaires.Provider>
           </div>
