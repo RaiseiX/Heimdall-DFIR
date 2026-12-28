@@ -1,6 +1,11 @@
 import { AUDIENCES, TLP_LEVELS, TLP_LABELS, isTlpLevel } from './collab/restriction.js';
 
 export const FULL_TARGET = Object.freeze({ audience: null, tlp: null });
+export const PDF = 'pdf';
+export const WORD = 'docx';
+export const FORMATS = [PDF, WORD];
+const MIME_TYPES = { [PDF]: 'application/pdf', [WORD]: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+export const formatOf = (report) => (report?.format === WORD ? WORD : PDF);
 const HEX = /^[0-9a-f]{64}$/;
 const ANNEX_LISTED_MAX = 50;
 
@@ -84,7 +89,7 @@ export function serverFilename(headers) {
   return name ? name.replace(/[/\\]/g, '_') : null;
 }
 
-export function saveBlob(blob, filename, type = 'application/pdf') {
+export function saveBlob(blob, filename, type = MIME_TYPES[filename.endsWith(`.${WORD}`) ? WORD : PDF]) {
   const url = window.URL.createObjectURL(new Blob([blob], { type }));
   const link = document.createElement('a');
   link.href = url;

@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { reportsAPI } from '../../utils/api';
 import { TLP_LABELS } from './collab/restriction.js';
 import useRevue from './editor/useRevue';
-import { audienceLabel, saveBlob, serverFilename } from './exportTarget';
+import { WORD, audienceLabel, formatOf, saveBlob, serverFilename } from './exportTarget';
 import './exportTarget.css';
 
 const DISTRIBUTIONS = ['brouillon', 'finale'];
@@ -55,7 +55,7 @@ export default function ExportedReports({ caseId, refreshKey = null }) {
     setFailed(null);
     try {
       const { data, headers } = await reportsAPI.download(report.id);
-      saveBlob(data, serverFilename(headers) || `${report.title}.pdf`);
+      saveBlob(data, serverFilename(headers) || `${report.title}.${formatOf(report)}`);
     } catch {
       setFailed({ id: report.id, text: t('casedetail.report_download_failed') });
     }
@@ -87,7 +87,7 @@ export default function ExportedReports({ caseId, refreshKey = null }) {
 
   const date = (iso) => new Date(iso).toLocaleString(i18n.language);
   const approved = APPROVED.includes(review.statut);
-  const waiting = packages.status === 'ready' && state.reports.some((r) => r.diffusion === 'finale' && !packages.ids.has(r.id));
+  const waiting = packages.status === 'ready' && state.reports.some((r) => formatOf(r) !== WORD && r.diffusion === 'finale' && !packages.ids.has(r.id));
   let note = null;
   let retry = null;
   if (packages.status === 'loading') note = p('loading');
@@ -97,7 +97,7 @@ export default function ExportedReports({ caseId, refreshKey = null }) {
   else if (waiting && review.statut && !approved) note = p('needs_approval');
 
   const packageCell = (report) => {
-    if (report.diffusion !== 'finale' || packages.status !== 'ready') return null;
+    if (formatOf(report) === WORD || report.diffusion !== 'finale' || packages.status !== 'ready') return null;
     const names = { date: date(report.created_at), audience: audienceLabel(t, report.audience) };
     const done = packages.ids.has(report.id);
     const working = busy === report.id;
@@ -131,11 +131,13 @@ export default function ExportedReports({ caseId, refreshKey = null }) {
               {state.reports.map((report) => (
                 <li key={report.id}>
                   <span>{date(report.created_at)}</span>
+                  <span>{k(`format_${formatOf(report)}`)}</span>
                   <span>{audienceLabel(t, report.audience)}</span>
-                  {DISTRIBUTIONS.includes(report.diffusion) && <span>{report.interim_number ? t('casedetail.report_interim.step', { number: report.interim_number }) : t(`casedetail.report_diffusion.${report.diffusion}`)}</span>}
+                  {formatOf(report) === WORD && <span>{k('working_copy')}</span>}
+                  {formatOf(report) !== WORD && DISTRIBUTIONS.includes(report.diffusion) && <span>{report.interim_number ? t('casedetail.report_interim.step', { number: report.interim_number }) : t(`casedetail.report_diffusion.${report.diffusion}`)}</span>}
                   <span className="fl-export-history-tlp">{TLP_LABELS[report.tlp] || k('no_tlp')}</span>
                   {report.pseudonymized && <span>{t('casedetail.report_pseudonyms.exported')}</span>}
-                  <button type="button" className="fl-redac-action" aria-label={k('download_of', { date: date(report.created_at), audience: audienceLabel(t, report.audience) })} onClick={() => download(report)}>{k('download')}</button>
+                  <button type="button" className="fl-redac-action" aria-label={k('download_of', { format: k(`format_${formatOf(report)}`), date: date(report.created_at), audience: audienceLabel(t, report.audience) })} onClick={() => download(report)}>{k('download')}</button>
                   <span className="fl-export-history-package">{packageCell(report)}</span>
                   {failed?.id === report.id && <span className="fl-export-target-warning fl-export-history-error" role="alert">{failed.text}</span>}
                 </li>

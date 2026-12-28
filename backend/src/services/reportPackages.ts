@@ -45,13 +45,14 @@ const TRAIL_ACTIONS: Record<string, string> = {
 };
 
 const COVERED_ACTIONS: Record<Scope, string[]> = {
-  whole_report: [...new Set([...Object.values(TRAIL_ACTIONS).filter(Boolean), 'ai_text_proposed', ...Object.values(REVIEW_ACTIONS)])].sort(),
+  whole_report: [...new Set([...Object.values(TRAIL_ACTIONS).filter(Boolean), 'ai_text_proposed', 'working_copy_exported', ...Object.values(REVIEW_ACTIONS)])].sort(),
   this_document_only: ['report_approved', 'report_exported', 'review_requested'],
 };
 
 function trailAction(action: string, details: any): string {
   if (action === 'report_revue_transition') return REVIEW_ACTIONS[details.vers] ?? 'review_changed';
   if (action === 'report_ai_fill' && !details.sections_remplies?.length) return 'ai_text_proposed';
+  if (action === 'report_export' && details.format === 'docx') return 'working_copy_exported';
   return TRAIL_ACTIONS[action];
 }
 
@@ -132,7 +133,7 @@ function finishZipHash(zipPart: crypto.Hash, pdf: PdfFacts, files: FileEntry[]):
 }
 
 const REPORT_SQL = `
-  SELECT r.id, r.file_path, r.pdf_sha256, r.audience, r.tlp, r.pseudonymized, r.pseudonym_digest, r.interim_number, r.created_at,
+  SELECT r.id, r.format, r.file_path, r.pdf_sha256, r.audience, r.tlp, r.pseudonymized, r.pseudonym_digest, r.interim_number, r.created_at,
          r.template_revision_id, v.id AS version_id, v.numero, v.content_hash, v.hash_algo, v.diffusion, c.case_number,
          m.name AS template_name, tr.numero AS template_revision
     FROM reports r
@@ -315,7 +316,7 @@ export async function createPackage(pool: Pool, caseId: string, reportId: string
     throw err;
   }
   const report = await readReport(pool, caseId, reportId);
-  if (!report.version_id || report.diffusion !== 'finale' || !report.pdf_sha256) {
+  if (report.format !== 'pdf' || !report.version_id || report.diffusion !== 'finale' || !report.pdf_sha256) {
     throw new PackageError(409, 'package_not_final', "Seul un rapport final ou d'étape a un paquet signé");
   }
   // Checked again under the lock; here it avoids reading a large PDF for nothing.

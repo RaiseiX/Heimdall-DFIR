@@ -84,14 +84,14 @@ export function distributionFor(view: ExportView) {
   };
 }
 
-export function exportFilename(caseNumber: unknown, audience: string | null, tlp: string | null, version: unknown): string {
+export function exportFilename(caseNumber: unknown, audience: string | null, tlp: string | null, version: unknown, extension: 'pdf' | 'docx' = 'pdf'): string {
   const safe = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9._+-]+/g, '-').slice(0, 80);
   return [
     safe(caseNumber),
     isAudience(audience) ? AUDIENCE_LABELS[audience] : 'Complet',
     ...(isTlpLevel(tlp) ? [`TLP-${tlpLabel(tlp)}`] : []),
     `v${safe(version)}`,
-  ].join('_') + '.pdf';
+  ].join('_') + `.${extension}`;
 }
 
 const normalize = (s: string): string => s.toLowerCase().replace(/\[([.:@])\]/g, '$1').replace(/hxxp/g, 'http');
