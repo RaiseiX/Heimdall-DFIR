@@ -29,6 +29,7 @@ const reportDocs = require('../services/reportDocRegistry');
 const { narratifRedige, texteVersBlocs } = require('../services/reportRichText');
 const { SECTIONS_NARRATIF } = require('../services/reportDraftMigration');
 const { EXTRA_KEYS } = require('../services/reportCustomSections');
+const { InterimError, announcedIocs, recordInterim, requireInterim, requireSafeSection } = require('../services/reportInterim');
 const Y = require('yjs');
 const { brouillonDepuisEtat } = require('../services/reportBrouillonEtat');
 const { reglagesMiseEnPage } = require('../services/reportCanonique');
@@ -352,6 +353,11 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
       coherenceDeclaree = aSignaler ? (confirmation?.coherence ?? []) : null;
     }
     if (options.checkView) options.checkView(view);
+    const interimNumber = options.interim ? await requireInterim(client, caseId, gele.ydoc) : null;
+    if (diffusion === 'finale' && !options.interim) await requireSafeSection(client, caseId, gele.ydoc);
+    const interimIocs = options.interim ? await announcedIocs(client, {
+      caseId, audience: view.target.audience ?? 'full', exported: view.ydoc, confirmed: options.confirmedIocs, annexPrinted: options.iocAnnex,
+    }) : null;
     const brutExport = brouillonDepuisEtat(view.ydoc);
     const blocsExport = {};
     for (const cle of [...SECTIONS_NARRATIF, 'analyst_note']) blocsExport[cle] = brutExport.blocs[cle] || [];
@@ -369,14 +375,14 @@ async function figerVersionExport(caseId, userId, ip, templateRevisionId = null,
       && existante.diffusion !== null && existante.diffusion === diffusion) {
       await tracerConfirmationVerification(client, existante);
       await client.query('COMMIT');
-      return { version: existante, view, reutilisee: true, modificationsExclues, obligatoiresVides, verification };
+      return { version: existante, view, interimNumber, interimIocs, reutilisee: true, modificationsExclues, obligatoiresVides, verification };
     }
     const version = await creerVersion(client, caseId, {
       nature: 'export', createdBy: userId, logSeq: gele.logSeq, ydoc: gele.ydoc, ip, sansQuota: true, modificationsExclues, templateRevisionId, diffusion,
     });
     await tracerConfirmationVerification(client, version);
     await client.query('COMMIT');
-    return { version, view, reutilisee: false, modificationsExclues, obligatoiresVides, verification };
+    return { version, view, interimNumber, interimIocs, reutilisee: false, modificationsExclues, obligatoiresVides, verification };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     client.release();
@@ -409,10 +415,11 @@ async function modeleDuPublic(caseId, audience) {
 }
 
 // Reports with a marking are named after it, so that two audiences cannot be confused. No removal count in the name.
-function nomTelechargement(report, caseNumber, version) {
+function nomTelechargement(report, caseNumber, versionNumber) {
+  const version = report.interim_number ? `${versionNumber}_Etape-${report.interim_number}` : versionNumber;
   const marked = Boolean(report.tlp) || (Boolean(report.audience) && report.audience !== 'full');
   // The case number may hold a name; the stored title already carries the replaced one.
-  if (report.pseudonymized) return exportFilename(report.title.replace(/^Rapport - /, ''), report.audience, report.tlp, version);
+  if (report.pseudonymized) return exportFilename(report.title.replace(/^Rapport(?: d'étape \d+)? - /, ''), report.audience, report.tlp, version);
   return marked ? exportFilename(caseNumber, report.audience, report.tlp, version) : `${report.title}.pdf`;
 }
 
@@ -464,8 +471,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     }
   };
   const tracerRefusExport = async (err, caseId, diffusion) => {
-    if (!(err instanceof templatesStore.ErreurModeleStore)) return;
-    if (err.code !== 'passages_ia_non_valides' && err.code !== 'sections_obligatoires_vides' && err.code !== 'verification_non_confirmee'
+    if (!(err instanceof templatesStore.ErreurModeleStore) && !(err instanceof InterimError)) return;
+    if (!(err instanceof InterimError) && err.code !== 'passages_ia_non_valides' && err.code !== 'sections_obligatoires_vides' && err.code !== 'verification_non_confirmee'
       && err.code !== 'revue_non_approuvee' && err.code !== 'suggestions_en_attente'
       && err.code !== 'audience_not_approved' && err.code !== 'annex_items_unconfirmed'
       && err.code !== 'pseudonyms_unconfirmed' && err.code !== 'residual_names') return;
@@ -499,7 +506,9 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     } catch (e) {
       logger.debug('Report cleanup failed:', e && e.code);
     }
-    if (!res.headersSent) res.status(500).json({ error: 'Erreur génération rapport' });
+    if (res.headersSent) return;
+    if (err instanceof InterimError) res.status(err.status).json({ error: err.message, code: err.code, ...(err.details ? { details: err.details } : {}) });
+    else res.status(500).json({ error: 'Erreur génération rapport' });
   };
   try {
     const caseId = String(req.params.caseId).toLowerCase();
@@ -542,6 +551,10 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     if (pseudonymConfirmation !== null && !(typeof pseudonymConfirmation === 'object' && /^[0-9a-f]{64}$/.test(String(pseudonymConfirmation.digest))
       && Number.isInteger(pseudonymConfirmation.images) && pseudonymConfirmation.images >= 0)) {
       return res.status(400).json({ error: 'Confirmation des pseudonymes invalide', code: 'invalid_pseudonym_confirmation' });
+    }
+    const interim = req.body?.interim ?? false;
+    if (typeof interim !== 'boolean' || (interim && diffusionDemandee !== 'finale')) {
+      return res.status(400).json({ error: "Un rapport d'étape exige un export final", code: 'invalid_interim' });
     }
     const diffusion = req.body?.use_draft === true && !apercu ? (diffusionDemandee || 'brouillon') : null;
     if (apercu) {
@@ -706,7 +719,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
       let fige;
       try {
         fige = await figerVersionExport(caseId, req.user.id, req.ip, modeleRetenu.revisionId, {
-          diffusion, contenu: modeleRetenu.contenu, confirmation: confirmationVerification, target: requested, checkView: (frozen) => { checkAnnexItems(frozen); checkPseudonyms(frozen); },
+          diffusion, contenu: modeleRetenu.contenu, confirmation: confirmationVerification, target: requested, interim, confirmedIocs: annexData.iocs.filter((i) => i.is_malicious === true), iocAnnex: activeSections.has('iocs'), checkView: (frozen) => { checkAnnexItems(frozen); checkPseudonyms(frozen); },
         });
       } catch (refus) {
         await tracerRefusExport(refus, caseId, diffusion);
@@ -722,6 +735,8 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         obligatoiresVides: fige.obligatoiresVides,
         verification: fige.verification,
         creeLe: fige.version.created_at,
+        interimNumber: fige.interimNumber,
+        interimIocs: fige.interimIocs,
         modificationsExclues: fige.modificationsExclues === true,
       };
       view = fige.view;
@@ -809,6 +824,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         id: versionExport.id, numero: versionExport.numero, contentHash: versionExport.contentHash, hashAlgo: versionExport.hashAlgo,
       } : null,
       diffusion,
+      ...(versionExport?.interimNumber ? { interimNumber: versionExport.interimNumber } : {}),
       ...(versionExport && versionExport.creeLe ? { maintenant: new Date(versionExport.creeLe) } : {}),
       modeleContenu: modeleRetenu.contenu,
       miseEnPage,
@@ -928,11 +944,17 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
         const reportResult = await exporterEnTransaction(async (client) => {
           const inseree = await client.query(
             `INSERT INTO reports (case_id, title, content, generated_by, file_path, report_version_id, pdf_sha256,
-                                  audience, tlp, template_revision_id, filtered_content_sha256, pseudonymized, pseudonym_digest)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
-            [caseId, `Rapport - ${pseudonyms ? pseudonyms.replacer.replace(caseData.case_number) : caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256,
-              view.target.audience ?? 'full', view.target.tlp, modeleRetenu.revisionId, view.filteredSha256, pseudonyms !== null, pseudonyms?.audit.digest ?? null]
+                                  audience, tlp, template_revision_id, filtered_content_sha256, pseudonymized, pseudonym_digest, interim_number)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+            [caseId, `${versionExport.interimNumber ? `Rapport d'étape ${versionExport.interimNumber}` : 'Rapport'} - ${pseudonyms ? pseudonyms.replacer.replace(caseData.case_number) : caseData.case_number}`, contenuRapport, req.user.id, filePath, versionExport.id, pdfSha256,
+              view.target.audience ?? 'full', view.target.tlp, modeleRetenu.revisionId, view.filteredSha256, pseudonyms !== null, pseudonyms?.audit.digest ?? null, versionExport.interimNumber]
           );
+          let announced = [];
+          if (versionExport.interimNumber) {
+            announced = await recordInterim(client, {
+              caseId, number: versionExport.interimNumber, versionId: versionExport.id, contentHash: versionExport.contentHash, userId: req.user.id, audience: view.target.audience ?? 'full', iocIds: versionExport.interimIocs,
+            });
+          }
           await auditCritical(client, req.user.id, 'report_export', 'report', inseree.rows[0].id, {
             case_id: caseId,
             report_id: inseree.rows[0].id,
@@ -950,6 +972,10 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
               },
             } : {}),
             diffusion: versionExport.diffusion,
+            ...(versionExport.interimNumber ? {
+              interim_number: versionExport.interimNumber,
+              announced_iocs: { total: announced.length, sha256: crypto.createHash('sha256').update([...announced].sort().join('\n')).digest('hex') },
+            } : {}),
             ...(rendu && rendu.logosIgnores && rendu.logosIgnores.length ? { logos_ignores: rendu.logosIgnores } : {}),
             ...(versionExport.verification ? { verification: versionExport.verification } : {}),
             content_hash: versionExport.contentHash,
@@ -968,7 +994,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
           download_url: `/api/reports/download/${reportResult.rows[0].id}`,
           filename: nomTelechargement(reportResult.rows[0], caseData.case_number, versionExport.numero),
           ai_narrative_status: aiNarrativeStatus,
-          version: { id: versionExport.id, numero: versionExport.numero, content_hash: versionExport.contentHash, diffusion: versionExport.diffusion },
+          version: { id: versionExport.id, numero: versionExport.numero, content_hash: versionExport.contentHash, diffusion: versionExport.diffusion, ...(versionExport.interimNumber ? { interim_number: versionExport.interimNumber } : {}) },
           ...(versionExport.modificationsExclues ? { avertissement: 'modifications_exclues' } : {}),
           ...(versionExport.obligatoiresVides.length ? { sections_obligatoires_vides: versionExport.obligatoiresVides } : {}),
         });
@@ -995,7 +1021,7 @@ router.post('/:caseId/generate', authenticate, async (req, res) => {
     libererReservation();
     if (filePath) return abandonner(err);
     await tracerEchecExport(err);
-    if (err instanceof TlpBelowReportError || (templatesStore.ErreurModeleStore && err instanceof templatesStore.ErreurModeleStore)) {
+    if (err instanceof TlpBelowReportError || err instanceof InterimError || (templatesStore.ErreurModeleStore && err instanceof templatesStore.ErreurModeleStore)) {
       if (!res.headersSent) res.status(err.status).json({ error: err.message, code: err.code, ...(err.details ? { details: err.details } : {}) });
       return undefined;
     }

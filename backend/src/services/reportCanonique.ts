@@ -4,7 +4,7 @@ import { CLES_SECTIONS } from './reportDraftMigration';
 import { FRAGMENT } from './reportRichText';
 import { TLP_META_KEY, audienceMetaKey } from './reportAudienceModel';
 import { readPageMargins } from './reportPageMargins';
-import { ALL_SECTION_KEYS, EXTRA_KEYS, SECTION_ORDER_META, sectionTitleKey } from './reportCustomSections';
+import { ALL_SECTION_KEYS, EXTRA_KEYS, INTERIM_SOURCE_META, SECTION_ORDER_META, sectionTitleKey } from './reportCustomSections';
 
 const { canonicalize } = require('./auditChain');
 
@@ -84,6 +84,7 @@ export function contenuCanonique(doc: Y.Doc): string {
       ...(audiences ? { audiences } : {}),
       ...(pageMargins ? { page_margins: pageMargins } : {}),
       ...(titles ? { section_titles: titles } : {}),
+      ...(meta.has(INTERIM_SOURCE_META) ? { interim_source: meta.get(INTERIM_SOURCE_META) } : {}),
       ...(meta.has(SECTION_ORDER_META) ? { section_order: meta.get(SECTION_ORDER_META) } : {}),
     },
     sections: [...CLES_SECTIONS, ...extras].map((cle) => [cle, noeudsDe(doc.getXmlFragment(FRAGMENT(cle)).toArray())]),

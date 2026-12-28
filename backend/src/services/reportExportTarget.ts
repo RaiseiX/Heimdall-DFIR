@@ -202,7 +202,7 @@ function repeatedText(view: ExportView, removed: Citations): { total: number; se
 const WORD = /[\p{L}\p{N}_-]/u;
 
 // A longer value must not count as a citation: 10.0.0.12 does not cite 10.0.0.1.
-function citesExactly(text: string, value: string): boolean {
+export function citesExactly(text: string, value: string): boolean {
   const ipv6 = value.split(':').length > 2;
   for (let i = text.indexOf(value); i >= 0; i = text.indexOf(value, i + 1)) {
     const end = i + value.length;

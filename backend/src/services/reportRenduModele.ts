@@ -9,6 +9,8 @@ import { sectionsDuModele } from './reportSectionsModele';
 export type Diffusion = 'brouillon' | 'finale';
 
 const LIBELLE_DIFFUSION: Record<Diffusion, string> = { brouillon: 'Brouillon', finale: 'Version finale' };
+const distributionLabel = (d: any, diffusion: Diffusion): string =>
+  (Number.isInteger(d?.interimNumber) ? `Rapport d'étape ${d.interimNumber}` : LIBELLE_DIFFUSION[diffusion]);
 
 const objet = (v: unknown): Record<string, any> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : null;
@@ -49,7 +51,7 @@ export function contexteDeBase(d: any, contenu: unknown, diffusion: Diffusion, m
     version: chaine(d?.versionExport?.numero),
     date: dateCourte(maintenant),
     auteur: chaine(d?.generatedBy) || chaine(cas.investigator_name),
-    diffusion: LIBELLE_DIFFUSION[diffusion],
+    diffusion: distributionLabel(d, diffusion),
   };
 }
 
@@ -59,7 +61,7 @@ export function infosGarde(d: any, diffusion: Diffusion): Array<[string, string]
     ['Affaire', chaine(cas.case_number)],
     ['Analyste', chaine(cas.investigator_name) || chaine(d?.generatedBy)],
     ['Classification', chaine(d?.classification)],
-    ['Diffusion', LIBELLE_DIFFUSION[diffusion]],
+    ['Diffusion', distributionLabel(d, diffusion)],
   ];
   const v = objet(d?.versionExport);
   if (v) {

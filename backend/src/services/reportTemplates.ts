@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { normaliserConfianceStricte } from './reportConfiance';
-import { CALLOUT_TONES, CUSTOM_KEYS, TEMPLATE_KEYS, isValidLabel } from './reportCustomSections';
+import { CALLOUT_TONES, CUSTOM_KEYS, INTERIM_KEY, TEMPLATE_KEYS, isValidLabel } from './reportCustomSections';
 
 export const FORMAT_MODELE = 'heimdall-report-template';
 export const VERSION_MODELE = 1;
@@ -105,7 +105,7 @@ class Validation {
 
 function validateEditable(c: Validation, o: Record<string, any>, p: string) {
   // The report stores analyst text under these keys; a fixed text would hide it from the PDF.
-  if (CUSTOM_KEYS.includes(o.cle) || (TEMPLATE_KEYS.includes(o.cle) && o.editable !== true)) c.err(`${p}.cle`, 'cle reservee aux sections a rediger');
+  if (o.cle === INTERIM_KEY || CUSTOM_KEYS.includes(o.cle) || (TEMPLATE_KEYS.includes(o.cle) && o.editable !== true)) c.err(`${p}.cle`, 'cle reservee aux sections a rediger');
   if (aCle(o, 'editable') && typeof o.editable !== 'boolean') c.err(`${p}.editable`, 'booleen attendu');
   if (aCle(o, 'starter_text')) {
     if (o.editable !== true) c.err(`${p}.starter_text`, 'reserve a une section a rediger');
