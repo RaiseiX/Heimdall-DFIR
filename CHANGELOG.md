@@ -75,6 +75,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 
 ### Fixed
 
+- **Headings in the report editor** — with a template that sets no style of its own, such as the built-in one, headings inside a section looked like plain text. They now use the sizes printed in the PDF: 13, 11.5 and 10 points, in bold, over 9.5-point text.
 - **Template editor crash when typing a section title**: typing in the title or fixed text of a section, in the Structure tab, no longer breaks the page.
 - **Template edits resent after a rate limit**: when several people can edit a template, changes made during a rate limit or a reconnection were refused if the same field had changed more than once, and the editor closed the session. They are now accepted, and every value is still checked.
 - **Long indicators printed in full in report PDFs**: the indicator table cut any value after 59 characters, so a SHA-256 lost its last 5. A SHA-256 now fits on one line at the default margins, and longer values wrap.
