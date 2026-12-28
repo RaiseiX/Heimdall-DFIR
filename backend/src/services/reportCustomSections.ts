@@ -8,8 +8,12 @@ const numbered = (prefix: string): string[] => Array.from({ length: 10 }, (_, i)
 
 export const CUSTOM_KEYS: readonly string[] = numbered('custom');
 export const TEMPLATE_KEYS: readonly string[] = numbered('template');
+// Opens the report in every template, whatever the stored section order.
+export const INTERIM_KEY = 'interim_changes';
+export const INTERIM_SOURCE_META = 'interim_source';
+export const isInterimSource = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 9999;
 // This order is part of the canonical content and must not change.
-export const EXTRA_KEYS: readonly string[] = [...TEMPLATE_KEYS, ...CUSTOM_KEYS];
+export const EXTRA_KEYS: readonly string[] = [...TEMPLATE_KEYS, ...CUSTOM_KEYS, INTERIM_KEY];
 export const ALL_SECTION_KEYS: readonly string[] = [...CLES_SECTIONS, ...EXTRA_KEYS];
 
 export const SECTION_ORDER_META = 'section_order';

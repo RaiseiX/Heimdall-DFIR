@@ -320,6 +320,7 @@ export async function exportFinalCorrespondant(db: Queryable, caseId: string, re
             JOIN report_approval_templates m
               ON m.version_id = $4 AND m.case_id = v.case_id AND m.audience = r.audience AND m.template_revision_id = r.template_revision_id
            WHERE r.report_version_id = v.id AND r.case_id = v.case_id))
+        AND EXISTS (SELECT 1 FROM reports f WHERE f.report_version_id = v.id AND f.case_id = v.case_id AND f.interim_number IS NULL)
       LIMIT 1`,
     [caseId, revue.empreinte_approuvee, revue.template_revision_approuvee, revue.version_approuvee_id],
   );

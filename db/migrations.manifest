@@ -126,3 +126,4 @@ db/migrations/report_instantanes.sql
 db/migrations/collection_timeline_mitre_index.sql
 db/migrations/report_audiences.sql
 db/migrations/report_pseudonyms.sql
+db/migrations/report_interim.sql

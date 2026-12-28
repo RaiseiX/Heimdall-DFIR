@@ -8,10 +8,15 @@ const slots = (prefix) => Array.from({ length: 10 }, (_, i) => `${prefix}_${Stri
 
 export const REPORT_KEYS = slots('custom');
 export const TEMPLATE_KEYS = slots('template');
+export const INTERIM_KEY = 'interim_changes';
+export const INTERIM_SOURCE_KEY = 'interim_source';
+export const EXTRA_KEYS = [...REPORT_KEYS, ...TEMPLATE_KEYS, INTERIM_KEY];
 export const ORDER_KEY = 'section_order';
 export const titleKey = (key) => `section_title:${key}`;
 
-const hasText = (doc, key) => doc.getXmlFragment(FRAGMENT(key)).length > 0;
+// An editor that is still open puts an empty paragraph back after its section is removed.
+const isWritten = (node) => node.nodeName !== 'paragraph' || node.toArray().some((child) => child.nodeName || child.length > 0);
+export const hasText = (doc, key) => doc.getXmlFragment(FRAGMENT(key)).toArray().some(isWritten);
 
 function sectionsOf(doc, keys) {
   if (!doc) return [];
@@ -22,6 +27,7 @@ function sectionsOf(doc, keys) {
 }
 
 export const customSections = (doc) => sectionsOf(doc, REPORT_KEYS);
+export const interimSections = (doc) => sectionsOf(doc, [INTERIM_KEY]);
 export const storedTemplateSections = (doc) => sectionsOf(doc, TEMPLATE_KEYS);
 
 export function readOrder(doc) {

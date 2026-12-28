@@ -290,6 +290,8 @@ export const reportsAPI = {
     const params = { ...(target?.audience ? { audience: target.audience } : {}), ...(target?.tlp ? { tlp: target.tlp } : {}) };
     return Object.keys(params).length ? api.get(url, { params }) : api.get(url);
   },
+  interim: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/interim`),
+  interimChanges: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/interim/changes`),
   pseudonymSummary: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/pseudonyms/summary`),
   pseudonyms: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/pseudonyms`),
   pseudonymSuggestions: (caseId) => api.get(`/reports/${encodeURIComponent(caseId)}/pseudonyms/suggestions`),

@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import {
-  ALL_SECTION_KEYS, CALLOUTS_MAX, CALLOUT_NODE, EXTRA_KEYS, SECTION_ORDER_META, isCalloutTone, isValidLabel, isValidSectionOrder, sectionTitleKey,
+  ALL_SECTION_KEYS, CALLOUTS_MAX, CALLOUT_NODE, EXTRA_KEYS, INTERIM_SOURCE_META, SECTION_ORDER_META, isCalloutTone, isInterimSource, isValidLabel, isValidSectionOrder, sectionTitleKey,
 } from './reportCustomSections';
 import { FRAGMENT, INVISIBLES_RE, exceptionValide } from './reportRichText';
 import { mentionValide, estTypeMention, EMPREINTE_RE as EMPREINTE_MENTION_RE, CHEMIN_OCTETS_MAX as MENTION_LONGUEUR_MAX, copieMention } from './reportMentionsModele';
@@ -37,7 +37,7 @@ const LEGENDE_MAX = 300;
 const LIGNES_FUSION_MAX = 100;
 
 const RACINES = new Set(ALL_SECTION_KEYS.map((cle) => FRAGMENT(cle)));
-const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes', TLP_META_KEY, ...PAGE_MARGIN_KEYS, ...ALL_SECTION_KEYS.map(audienceMetaKey), SECTION_ORDER_META, ...EXTRA_KEYS.map(sectionTitleKey)]);
+const CLES_META = new Set(['format', 'ia_utilisee', 'ia_modele', 'relecture_langue', 'table_matieres', 'liste_figures', 'titres_numerotes', INTERIM_SOURCE_META, TLP_META_KEY, ...PAGE_MARGIN_KEYS, ...ALL_SECTION_KEYS.map(audienceMetaKey), SECTION_ORDER_META, ...EXTRA_KEYS.map(sectionTitleKey)]);
 const RACINE_RELECTURE = 'relecture_ignorees';
 const EMPREINTE_RE = /^[a-z_]{1,40}:[0-9a-f]{16}$/;
 const IGNOREES_MAX = 1000;
@@ -156,6 +156,7 @@ const VALEURS_META: Record<string, (v: unknown) => boolean> = {
   [TLP_META_KEY]: isTlpLevel,
   ...Object.fromEntries(PAGE_MARGIN_KEYS.map((key) => [key, isPageMargin])),
   ...Object.fromEntries(ALL_SECTION_KEYS.map((cle) => [audienceMetaKey(cle), isValidAudienceList])),
+  [INTERIM_SOURCE_META]: isInterimSource,
   [SECTION_ORDER_META]: isValidSectionOrder,
   ...Object.fromEntries(EXTRA_KEYS.map((cle) => [sectionTitleKey(cle), isValidLabel])),
 };

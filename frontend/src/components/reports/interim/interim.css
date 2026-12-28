@@ -1,0 +1,7 @@
+.fl-interim { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 12px; font-size: 13px; }
+.fl-interim p { flex: 1 1 100%; margin: 0; color: var(--fl-dim); }
+.fl-interim .fl-interim-warning { color: var(--fl-warn); }
+.fl-interim .fl-interim-error { color: var(--fl-danger); }
+[data-style-modele] .fl-interim p { color: #4a5264; }
+[data-style-modele] .fl-interim .fl-interim-warning { color: #96500a; }
+[data-style-modele] .fl-interim .fl-interim-error { color: #b3261e; }

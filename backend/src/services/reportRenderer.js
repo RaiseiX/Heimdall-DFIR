@@ -26,7 +26,8 @@ const {
 const { nettoyerTexteUnicode } = require('./reportTexte');
 const { sectionsDuModele } = require('./reportSectionsModele');
 const { CLES_SECTIONS } = require('./reportDraftMigration');
-const { EXTRA_KEYS, UNTITLED_SECTION, orderSections } = require('./reportCustomSections');
+const { EXTRA_KEYS: STORED_EXTRA_KEYS, INTERIM_KEY, UNTITLED_SECTION, orderSections } = require('./reportCustomSections');
+const EXTRA_KEYS = STORED_EXTRA_KEYS.filter((cle) => cle !== INTERIM_KEY);
 const { aDuContenu } = require('./reportRichText');
 const { estPersonnalise, ouvrirRapport, fermerRapport, sectionsVides } = require('./reportRenduModele');
 const { geometrie } = require('./reportGeometrie');
@@ -162,6 +163,14 @@ function extraBlocks(d, cle) {
   return null;
 }
 
+function drawInterimChanges(doc, d, A) {
+  const blocs = extraBlocks(d, INTERIM_KEY);
+  if (!blocs) return;
+  doc.addPage(); doc.y = geoDe(doc).TOP;
+  definirSection(doc, null);
+  blocEtiquette(doc, d, INTERIM_KEY, propre(d.sectionTitles?.[INTERIM_KEY] || UNTITLED_SECTION, d.styleBlocs), blocs, A, { repere: true, wrap: true });
+}
+
 function drawExtraSections(doc, d, num, A) {
   const present = [...CLES_SECTIONS, ...EXTRA_KEYS.filter((cle) => extraBlocks(d, cle))];
   let n = num;
@@ -224,7 +233,7 @@ function drawCover(doc, d, A) {
   let y = TY + titleH + 10;
   doc.fillColor(A).font(FMB).fontSize(13).text(d.caseData.case_number || '', MX, y, { lineBreak: false });
   y += 20;
-  doc.fillColor(FAINT).font(F).fontSize(11).text("Rapport d'analyse forensique numérique", MX, y, { lineBreak: false });
+  doc.fillColor(FAINT).font(F).fontSize(11).text(`Rapport d'analyse forensique numérique${d.interimNumber ? ` · Rapport d'étape ${d.interimNumber}` : ''}`, MX, y, { lineBreak: false });
   y += 28;
 
   // severity ribbon
@@ -1276,6 +1285,7 @@ function renderModele(doc, d, A, contenu, passe) {
   const sections = sectionsDuModele(contenu);
   const dExec = d.blocs ? { ...d, blocs: { ...d.blocs, executive_summary: [] } } : d;
   if (dExec.distribution) dExec.distribution = { ...d.distribution, removedSections: d.distribution.removedSections.filter((k) => k !== 'executive_summary') };
+  drawInterimChanges(doc, d, A);
   drawExecutive(doc, sections.some((s) => s.cle === 'executive_summary') ? dExec : d, A);
 
   let n = 2;
@@ -1339,6 +1349,7 @@ function rendreUnePasse(doc, donnees, passe) {
 
   if (!mesure) drawCover(doc, d, A);
   reserverSommaire(doc, passe);
+  drawInterimChanges(doc, d, A);
   drawExecutive(doc, d, A);
 
   let n = 2;

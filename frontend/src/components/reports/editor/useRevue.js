@@ -120,6 +120,7 @@ export default function useRevue({ caseId = null, socket = null, userId = null }
   return {
     revue,
     statut,
+    revision: revue?.revision,
     chargement: etat.chargement,
     erreur: etat.erreur,
     recharger,

@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { libelleSection } from '../editor/sections';
-import { REPORT_KEYS, TEMPLATE_KEYS, customSections, storedTemplateSections } from './customSections';
+import { EXTRA_KEYS, TEMPLATE_KEYS, customSections, interimSections, storedTemplateSections } from './customSections';
 
 const NONE = {};
 const Titles = createContext({ titles: NONE, templateTitles: NONE });
-const EXTRA = new Set([...REPORT_KEYS, ...TEMPLATE_KEYS]);
+const EXTRA = new Set(EXTRA_KEYS);
 
-export const readSectionTitles = (doc) => Object.fromEntries([...customSections(doc), ...storedTemplateSections(doc)].map(({ key, title }) => [key, title]));
+export const readSectionTitles = (doc) => Object.fromEntries([...customSections(doc), ...storedTemplateSections(doc), ...interimSections(doc)].map(({ key, title }) => [key, title]));
 
 export function useSectionTitles(doc) {
   const [titles, setTitles] = useState(() => readSectionTitles(doc));

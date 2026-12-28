@@ -2,7 +2,7 @@ import * as Y from 'yjs';
 import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
 import { FRAGMENT, schemaRapport } from './collab/richTextSchema.js';
 import { texteVersContenu } from './collab/texteVersContenu.js';
-import { REPORT_KEYS, TEMPLATE_KEYS } from './sections/customSections';
+import { EXTRA_KEYS } from './sections/customSections';
 import { lienSur } from '../../utils/safeUrl.js';
 import { extraireSources } from '../../utils/notebookSource.js';
 
@@ -178,5 +178,5 @@ export function optionsDeGeneration({ aiEnabled, templateId, sections, audience,
 }
 
 export function hasRestrictedContent(doc) {
-  return Boolean(doc) && [...CLES_NARRATIF, ...REPORT_KEYS, ...TEMPLATE_KEYS].some((key) => fragmentDe(doc, key).toArray().some((n) => n.nodeName === 'restrictedPassage'));
+  return Boolean(doc) && [...CLES_NARRATIF, ...EXTRA_KEYS].some((key) => fragmentDe(doc, key).toArray().some((n) => n.nodeName === 'restrictedPassage'));
 }

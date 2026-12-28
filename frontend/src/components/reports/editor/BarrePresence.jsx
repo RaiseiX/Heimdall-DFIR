@@ -1,11 +1,11 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SECTIONS_EDITEUR } from './sections';
-import { REPORT_KEYS, TEMPLATE_KEYS } from '../sections/customSections';
+import { EXTRA_KEYS } from '../sections/customSections';
 import { useSectionLabel } from '../sections/sectionTitles';
 import { nomSur, teinteSure } from './curseur';
 
-const KNOWN = new Set([...SECTIONS_EDITEUR, ...REPORT_KEYS, ...TEMPLATE_KEYS]);
+const KNOWN = new Set([...SECTIONS_EDITEUR, ...EXTRA_KEYS]);
 
 export function lireAutres(awareness) {
   if (!awareness) return [];

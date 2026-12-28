@@ -32,8 +32,10 @@ import MemoryUploadPanel from '../components/upload/MemoryUploadPanel';
 import ReportTemplateModal from '../components/reports/ReportTemplateModal';
 import ExportRelecture from '../components/reports/relecture/ExportRelecture';
 import VerificationFinale from '../components/reports/VerificationFinale';
-import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, libelleurDuModele, preparerFinale, confirmationDe, resumeDepuisDetails } from '../components/reports/reportGeneration';
+import { lancerGeneration, telechargerRapport, cleAvertissementIa, messageDiffusion, optionsDiffusion, isFinal, INTERIM, INTERIM_BLOCKED, SECTION_REFUSED, libelleurDuModele, preparerFinale, confirmationDe, resumeDepuisDetails } from '../components/reports/reportGeneration';
 import DiffusionRapport from '../components/reports/DiffusionRapport';
+import useInterim from '../components/reports/interim/useInterim';
+import useRevue from '../components/reports/editor/useRevue';
 import usePseudonyms from '../components/reports/pseudonyms/usePseudonyms';
 import PseudonymTable from '../components/reports/pseudonyms/PseudonymTable';
 import PseudonymConfirmDialog from '../components/reports/pseudonyms/PseudonymConfirmDialog';
@@ -409,6 +411,8 @@ export default function CaseDetailPage({ user }) {
   const [reportFilename, setReportFilename] = useState(null);
   const reportTlp = useReportTlp(reportDoc);
   const pseudonyms = usePseudonyms(id, exportTarget.audience);
+  const interim = useInterim(id, useRevue({ caseId: id }).revision);
+  const interimBlocked = (reportDiffusion === INTERIM && INTERIM_BLOCKED.includes(interim.section)) || (isFinal(reportDiffusion) && SECTION_REFUSED.includes(interim.section));
   const [pseudonymTable, setPseudonymTable] = useState(false);
   const [pseudonymCheck, setPseudonymCheck] = useState(null);
   // Any answer carrying an older ticket is for a target or a case the user has left.
@@ -939,6 +943,7 @@ export default function CaseDetailPage({ user }) {
         return;
       }
       if (res.code === 'pseudonym_choice_required' || res.code === 'pseudonyms_empty') pseudonyms.reload();
+      if (run.diffusion === INTERIM) interim.reload();
       if (res.code === 'audience_not_approved') setRefusedAudience(run.target.audience);
       if (res.erreur) setReportLive((l) => ({ ...l, version: l.version + 1 }));
       setReportId(res.reportId);
@@ -1041,7 +1046,7 @@ export default function CaseDetailPage({ user }) {
   const startExport = (target, diffusion) => {
     exportTicket.current += 1;
     const run = { target, diffusion, pseudonymize: pseudonyms.requested, pseudonyms: null, ticket: exportTicket.current, annex: null, confirmation: null, verification: null };
-    if (diffusion === 'finale') checkFinalExport(run);
+    if (isFinal(diffusion)) checkFinalExport(run);
     else checkDraftRemoval(run);
   };
 
@@ -1062,7 +1067,7 @@ export default function CaseDetailPage({ user }) {
     const { run } = removalDialog;
     setRemovalDialog(null);
     const next = { ...run, annex: digest };
-    if (next.diffusion === 'finale' && next.verification && !next.confirmation) {
+    if (isFinal(next.diffusion) && next.verification && !next.confirmation) {
       const { reportsAPI: rAPI } = await import('../utils/api');
       await continueFinalExport(rAPI, next);
       return;
@@ -2171,6 +2176,7 @@ export default function CaseDetailPage({ user }) {
                     <Suspense fallback={<Spinner />}>
                     <ReportWritingPane
                       caseId={id}
+                      interim={interim.last && { ...interim.last, section: interim.section, line: interim.line, reload: interim.reload }}
                       doc={reportDoc}
                       awareness={reportAwareness}
                       obsolete={reportObsolete}
@@ -2212,7 +2218,7 @@ export default function CaseDetailPage({ user }) {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 14 }}>
                   <button
                     onClick={demanderGeneration}
-                    disabled={generating || checkingExport || parsedCount === 0}
+                    disabled={generating || checkingExport || interimBlocked || parsedCount === 0}
                     aria-describedby={parsedCount === 0 ? 'fl-report-aucune-preuve' : undefined}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6,
@@ -2231,6 +2237,7 @@ export default function CaseDetailPage({ user }) {
                       valeur={reportDiffusion}
                       onChange={setReportDiffusion}
                       desactive={generating || checkingExport}
+                      interim={interim}
                       refusedAudience={refusedAudience && refusedAudience === exportTarget.audience ? refusedAudience : null}
                     />
                   </SectionTitlesProvider>
@@ -2250,7 +2257,7 @@ export default function CaseDetailPage({ user }) {
                 {parsedCount === 0 && (
                   <p id="fl-report-aucune-preuve" className="fl-redac-aide-generation">{t('casedetail.report_aucune_preuve')}</p>
                 )}
-                {reportDiffusion === 'finale' && <p className="fl-redac-aide-generation">{t('casedetail.report_diffusion.finale_aide')}</p>}
+                {isFinal(reportDiffusion) && <p className="fl-redac-aide-generation">{t('casedetail.report_diffusion.finale_aide')}</p>}
                 {reportError && <Alert message={reportError} style={{ marginTop: 10 }} />}
                 {reportAiWarning && <Alert variant="warn" message={reportAiWarning} style={{ marginTop: 10 }} />}
                 {reportDone && (

@@ -33,16 +33,17 @@ import useStyleModele from './style/useStyleModele';
 import useSectionsModele from './style/useSectionsModele';
 import EtatModele from './style/EtatModele';
 import ReperesPage from './style/ReperesPage';
-import { addSection, moveSection, removeSection, renameSection, setTemplateTitle, titleKey, cleanTitle, REPORT_KEYS, TEMPLATE_KEYS } from './sections/customSections';
+import { addSection, moveSection, removeSection, renameSection, setTemplateTitle, titleKey, cleanTitle, EXTRA_KEYS, TEMPLATE_KEYS } from './sections/customSections';
 import { buildPlan, movableKeys } from './sections/sectionPlan';
 import { usePublishTemplateTitles, useSectionLabel } from './sections/sectionTitles';
+import InterimPanel from './interim/InterimPanel';
 import './sections/sections.css';
 import './style/modeleRapport.css';
 
 const DUREE_MESSAGE_MS = 7000;
-const ALL_KEYS = [...SECTIONS_EDITEUR, ...REPORT_KEYS, ...TEMPLATE_KEYS];
+const ALL_KEYS = [...SECTIONS_EDITEUR, ...EXTRA_KEYS];
 
-export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry, peutChoisirModele = false, onEditeurs = null, apiRef = null }) {
+export default function ReportSectionsEditor({ caseId = null, doc, etat, awareness = null, obsolete = false, blocage = null, onRetry, peutChoisirModele = false, onEditeurs = null, apiRef = null, interim = null }) {
   const { t } = useTranslation();
   const k = useCallback((cle) => t(`casedetail.redaction.${cle}`), [t]);
   const ke = useCallback((cle, o) => t(`casedetail.redaction.editeur.${cle}`, o), [t]);
@@ -625,6 +626,7 @@ export default function ReportSectionsEditor({ caseId = null, doc, etat, awarene
             <button type="button" className="fl-redac-action" onClick={sectionsModele.recharger}>{ke('reessayer')}</button>
           </div>
         )}
+        {interim && doc && <InterimPanel caseId={caseId} doc={doc} last={interim} editable={structureEditable} onMessage={annoncer} />}
         {(plan ? plan.ordre : SECTIONS_EDITEUR.map((cle) => ({ type: 'reliee', cle }))).map((entree) => (
           entree.type === 'fixe' ? (
             <section key={entree.cle} className="fl-redac-section fl-redac-section-fixe" data-section-fixe={entree.cle} aria-labelledby={`fixe-${entree.cle}`}>

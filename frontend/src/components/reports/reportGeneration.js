@@ -2,7 +2,14 @@ import { planDuModele, titresDuPlan } from './style/planModele';
 import { SECTIONS_EDITEUR } from './editor/sections';
 import { isTargeted, serverFilename } from './exportTarget';
 
-const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale', 'audience_not_approved', 'invalid_target', 'tlp_below_report', 'target_requires_draft', 'invalid_annex_confirmation', 'annex_items_unconfirmed', 'pseudonyms_empty', 'residual_names', 'pseudonyms_unconfirmed', 'pseudonym_choice_required'];
+const CODES_DIFFUSION = ['passages_ia_non_valides', 'sections_obligatoires_vides', 'diffusion_sans_brouillon', 'diffusion_invalide', 'verification_delai', 'revue_non_approuvee', 'suggestions_en_attente', 'outrepasser_interdit_finale', 'audience_not_approved', 'invalid_target', 'tlp_below_report', 'target_requires_draft', 'invalid_annex_confirmation', 'annex_items_unconfirmed', 'pseudonyms_empty', 'residual_names', 'pseudonyms_unconfirmed', 'pseudonym_choice_required', 'interim_section_missing', 'interim_section_outdated', 'interim_section_exposed', 'interim_section_too_long', 'interim_number_taken'];
+
+export const INTERIM = 'interim';
+export const INTERIM_BLOCKED = ['missing', 'outdated', 'exposed', 'too_long'];
+// These two refusals concern every final report that prints the section.
+export const SECTION_REFUSED = ['exposed', 'too_long'];
+// An interim report goes through every check of a final one.
+export const isFinal = (diffusion) => diffusion === 'finale' || diffusion === INTERIM;
 
 const listeDeCles = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
@@ -29,6 +36,7 @@ export async function lancerGeneration(api, caseId, opts, messageDefaut) {
     let sections = listeDeCles(corps?.details?.sections);
     if (corps?.code === 'revue_non_approuvee' && typeof corps.details?.raison === 'string') sections = [corps.details.raison];
     if (corps?.code === 'suggestions_en_attente' && Number.isInteger(corps.details?.n)) sections = [String(corps.details.n)];
+    if (corps?.code === 'interim_section_exposed' && typeof corps.details?.line === 'string') sections = [corps.details.line];
     return {
       reportId: null,
       termine: false,
@@ -61,12 +69,13 @@ export function messageDiffusion(t, code, sections, libelle) {
     const n = Number((sections || [])[0]);
     return t(cle, { n, count: n });
   }
+  if (code === 'interim_section_exposed') return t(cle, { line: (sections || [])[0] || '…' });
   return t(cle, { sections: (sections || []).map(libelle).join(', ') });
 }
 
 export function optionsDiffusion(opts, { diffusion, confirmation, annexConfirmation, pseudonymConfirmation } = {}) {
-  const choix = diffusion === 'finale' ? 'finale' : 'brouillon';
-  const sortie = { ...opts, diffusion: choix };
+  const choix = isFinal(diffusion) ? 'finale' : 'brouillon';
+  const sortie = { ...opts, diffusion: choix, ...(diffusion === INTERIM ? { interim: true } : {}) };
   if (choix === 'finale' && confirmation) sortie.confirmation_verification = confirmation;
   if (annexConfirmation) sortie.annex_items_confirmation = annexConfirmation;
   if (choix === 'finale' && pseudonymConfirmation) sortie.pseudonym_confirmation = pseudonymConfirmation;

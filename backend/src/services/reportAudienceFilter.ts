@@ -8,7 +8,7 @@ import {
 import type { ExportTarget } from './reportAudienceModel';
 import { PAGE_MARGIN_KEYS } from './reportPageMargins';
 import {
-  ALL_SECTION_KEYS, EXTRA_KEYS, SECTION_ORDER_META, cleanLabel, hasCalloutTitle, readSectionOrder, sectionTitleKey,
+  ALL_SECTION_KEYS, EXTRA_KEYS, INTERIM_KEY, INTERIM_SOURCE_META, SECTION_ORDER_META, cleanLabel, hasCalloutTitle, readSectionOrder, sectionTitleKey,
 } from './reportCustomSections';
 
 export interface RemovedPassage { section: string; position: number }
@@ -133,6 +133,7 @@ export function filterReportDoc(ydoc: Uint8Array, target: ExportTarget): FilterR
         const title = titleOf(section);
         if (typeof title === 'string' && !withheld.has(section)) settings.set(sectionTitleKey(section), title);
       }
+      if (meta.has(INTERIM_SOURCE_META) && !withheld.has(INTERIM_KEY)) settings.set(INTERIM_SOURCE_META, meta.get(INTERIM_SOURCE_META));
       const order = readSectionOrder(meta.get(SECTION_ORDER_META))?.filter((key) => !withheld.has(key));
       if (order && order.length > 0) settings.set(SECTION_ORDER_META, order.join(','));
     });
