@@ -299,7 +299,7 @@ const isCalloutTitle = (item: any): boolean =>
   item.parentSub === 'title' && item.parent instanceof Y.XmlElement && item.parent.nodeName === CALLOUT_NODE;
 
 const textValue = (item: any): string => {
-  const value = item?.content?.arr?.[0];
+  const value = item?.content?.arr?.at(-1);
   return typeof value === 'string' ? value : '';
 };
 

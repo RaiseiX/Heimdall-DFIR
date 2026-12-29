@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { cleAutorisee, validerFeuille } from './modeleCarte';
+import { createStructLocator, hasMalformedDeletes, storedStart } from './yjsStructLocator';
 
 export type ResultatUpdate = { ok: true; cles: string[] } | { ok: false; raison: string };
 
@@ -13,49 +14,24 @@ interface Position { racine: string; sub: string | null }
 
 export function validerUpdateModele(doc: Y.Doc, octets: Uint8Array, options: { assets: Set<string> }): ResultatUpdate {
   let structs: any[];
+  let deletes: Map<number, { clock: number; len: number }[]>;
   try {
-    structs = Y.decodeUpdate(octets).structs as any[];
+    const decoded = Y.decodeUpdate(octets);
+    structs = decoded.structs as any[];
+    deletes = (decoded.ds as any).clients;
   } catch {
     return { ok: false, raison: 'decodage' };
   }
 
   let total = 0;
-  const index = new Map<number, any[]>();
   for (const s of structs) {
     if (!(s instanceof Y.Item) && !(s instanceof Y.GC)) return { ok: false, raison: 'struct' };
     total += s.length;
     if (total > ITEMS_MAX) return { ok: false, raison: 'items' };
-    const liste = index.get(s.id.client);
-    if (liste) liste.push(s);
-    else index.set(s.id.client, [s]);
   }
-  for (const liste of index.values()) liste.sort((a, b) => a.id.clock - b.id.clock);
 
-  const enUpdate = (id: { client: number; clock: number }): any | null => {
-    const liste = index.get(id.client);
-    if (!liste) return null;
-    let bas = 0;
-    let haut = liste.length - 1;
-    while (bas <= haut) {
-      const milieu = (bas + haut) >> 1;
-      const s = liste[milieu];
-      if (id.clock < s.id.clock) haut = milieu - 1;
-      else if (id.clock >= s.id.clock + s.length) bas = milieu + 1;
-      else return s;
-    }
-    return null;
-  };
-
-  const localiser = (id: { client: number; clock: number }): any | null => {
-    const local = enUpdate(id);
-    if (local) return local;
-    try {
-      if (Y.getState(doc.store, id.client) > id.clock) return Y.getItem(doc.store, id as any);
-    } catch {
-      return null;
-    }
-    return null;
-  };
+  const localiser = createStructLocator(doc, structs, octets);
+  if (!localiser || hasMalformedDeletes(deletes)) return { ok: false, raison: 'structure' };
 
   const positions = new Map<any, Position | null>();
 
@@ -96,6 +72,11 @@ export function validerUpdateModele(doc: Y.Doc, octets: Uint8Array, options: { a
     const contenu: any = s.content;
     const position = positionDe(s);
     if (!position) return { ok: false, raison: 'parent' };
+    const stored = storedStart(doc, s);
+    if (stored) {
+      const current = positionDe(stored);
+      if (current?.racine !== position.racine || current.sub !== position.sub) return { ok: false, raison: 'structure' };
+    }
     if (position.racine !== RACINE_MODELE) return { ok: false, raison: 'racine' };
     if (position.sub === null) return { ok: false, raison: 'racine' };
     if (!cleAutorisee(position.sub)) return { ok: false, raison: 'cle' };

@@ -13,6 +13,7 @@ import { blocAnalyseValide, copieBlocAnalyse, estTypeAnalyse, ANALYSES_DOC_MAX, 
 import type { BlocAnalyse } from './reportAnalysesModele';
 import { PASSAGE_NODE, TLP_META_KEY, audienceMetaKey, isValidAudienceList, isTlpLevel, arePassageAttributesValid } from './reportAudienceModel';
 import { PAGE_MARGIN_KEYS, isPageMargin } from './reportPageMargins';
+import { createStructLocator, deletesUnknownContent, hasMalformedDeletes, storedStart } from './yjsStructLocator';
 
 export type OperationException = { section: string; op: 'pose' | 'retrait'; valeur: string; raison?: string };
 
@@ -237,41 +238,9 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     return { ok: false, raison: 'decodage' };
   }
 
-  const index = new Map<number, any[]>();
-  for (const s of structs) {
-    if (s instanceof Y.Item || s instanceof Y.GC) {
-      const liste = index.get(s.id.client);
-      if (liste) liste.push(s);
-      else index.set(s.id.client, [s]);
-    }
-  }
-  for (const liste of index.values()) liste.sort((a, b) => a.id.clock - b.id.clock);
-
-  const enUpdate = (id: { client: number; clock: number }): any | null => {
-    const liste = index.get(id.client);
-    if (!liste) return null;
-    let bas = 0;
-    let haut = liste.length - 1;
-    while (bas <= haut) {
-      const milieu = (bas + haut) >> 1;
-      const s = liste[milieu];
-      if (id.clock < s.id.clock) haut = milieu - 1;
-      else if (id.clock >= s.id.clock + s.length) bas = milieu + 1;
-      else return s;
-    }
-    return null;
-  };
-
-  const localiser = (id: { client: number; clock: number }): any | null => {
-    const local = enUpdate(id);
-    if (local) return local;
-    try {
-      if (Y.getState(doc.store, id.client) > id.clock) return Y.getItem(doc.store, id as any);
-    } catch {
-      return null;
-    }
-    return null;
-  };
+  const localiser = createStructLocator(doc, structs, octets);
+  if (!localiser || hasMalformedDeletes(suppressions)) return { ok: false, raison: 'structure' };
+  if (deletesUnknownContent(doc, structs, suppressions)) return { ok: false, raison: 'unknown_deletion' };
 
   const ignoreesExistantes = (): Set<string> => {
     const present = new Set<string>();
@@ -339,7 +308,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     if (typeof item.parent === 'string') return { racine: item.parent, pere: null, sub: item.parentSub ?? null };
     const pere = localiser(item.parent);
     if (!pere) return null;
-    if (!(pere instanceof Y.Item)) return 'gc';
+    if (!(pere instanceof Y.Item) || pere.content instanceof Y.ContentDeleted) return 'gc';
     return { racine: null, pere, sub: item.parentSub ?? null };
   };
 
@@ -389,21 +358,46 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
     return !!info && info !== 'gc' && info.pere === null;
   };
 
+  const samePosition = (a: Position, b: Position): boolean => {
+    if (a === null || b === null || a === 'gc' || b === 'gc') return a === b;
+    return a.racine === b.racine && a.pere === b.pere && a.sub === b.sub;
+  };
+
+  const touchErasedAttribute = (owner: any): ResultatValidation | null => {
+    const name = owner?.content instanceof Y.ContentType && owner.content.type instanceof Y.XmlElement ? owner.content.type.nodeName : null;
+    if (name === 'mention') toucher(owner);
+    else if (name === PASSAGE_NODE) touchPassage(owner);
+    else if (name === 'image') toucherImage(owner);
+    else if (name === 'blocSource' || name === 'blocAnalyse') {
+      if (ctx?.suggestionSeule === true) return { ok: false, raison: 'bloc_interdit_suggestion' };
+      if (name === 'blocSource') toucherBloc(owner);
+      else toucherAnalyse(owner);
+    }
+    return null;
+  };
+
   const verifierAttribut = (nomNoeud: string, cle: string, contenu: any): boolean => {
     const regles = ATTRIBUTS[nomNoeud];
     if (!regles || !Object.prototype.hasOwnProperty.call(regles, cle)) return false;
-    if (!Array.isArray(contenu.arr) || contenu.arr.length !== 1) return false;
-    return regles[cle](contenu.arr[0]);
+    // Yjs groups successive values of one key when a client resends its missing edits.
+    return Array.isArray(contenu.arr) && contenu.arr.length > 0 && contenu.arr.every((value: unknown) => regles[cle](value));
   };
 
   for (const s of structs) {
     if (!(s instanceof Y.Item)) continue;
     const contenu: any = s.content;
-    if (contenu instanceof Y.ContentDeleted) continue;
-
     const info = infoDe(s);
+    const stored = storedStart(doc, s);
+    if (stored && !samePosition(info, infoDe(stored))) return { ok: false, raison: 'structure' };
     if (info === 'gc') continue;
     if (!info) return { ok: false, raison: 'parent introuvable' };
+
+    if (contenu instanceof Y.ContentDeleted) {
+      // On an attribute, a deleted struct replaces the current value, so it is checked like a deletion.
+      const refusal = info.sub === null ? null : touchErasedAttribute(info.pere);
+      if (refusal) return refusal;
+      continue;
+    }
 
     if (profondeur(s) > PROFONDEUR_MAX) return { ok: false, raison: 'profondeur' };
 
@@ -414,7 +408,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
           return { ok: false, raison: 'meta' };
         }
         const arr = contenu.arr;
-        if (!Array.isArray(arr) || arr.length !== 1 || !VALEURS_META[info.sub](arr[0])) {
+        if (!Array.isArray(arr) || arr.length === 0 || !arr.every((value) => VALEURS_META[info.sub as string](value))) {
           return { ok: false, raison: 'meta' };
         }
         continue;
@@ -424,7 +418,7 @@ function validerBase(doc: Y.Doc, octets: Uint8Array, ctx?: ContexteValidation): 
           return { ok: false, raison: 'relecture' };
         }
         const arr = contenu.arr;
-        if (!Array.isArray(arr) || arr.length !== 1 || arr[0] !== true) return { ok: false, raison: 'relecture' };
+        if (!Array.isArray(arr) || arr.length === 0 || arr.some((value) => value !== true)) return { ok: false, raison: 'relecture' };
         if (ignorees === null) ignorees = ignoreesExistantes();
         ignorees.add(info.sub);
         if (ignorees.size > IGNOREES_MAX) return { ok: false, raison: 'relecture' };
