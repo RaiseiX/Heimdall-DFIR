@@ -27,6 +27,7 @@ const { createUpdateQueue } = require('./updateQueue');
 
 const PROTOCOLE_RAPPORT = 4;
 const CLIENTS_MAX_PAR_UPDATE = 8;
+const UNKNOWN_DELETION_RETRIES = 10;
 const TAILLE_MAX_UPDATE = 1_000_000;
 const TAILLE_MAX_AWARENESS = 8_000;
 const AWARENESS_MAX_PAR_SECONDE = 20;
@@ -342,6 +343,7 @@ function encoderAwareness(clientId, clock, etat) {
 function brancherRapport({ socket, pool, registre, presence, guard, user, logger = null, retirer = null }) {
   const abonnements = new Set();
   const awaitingRejoin = new Map();
+  const unknownDeletions = new Map();
   const nonConfirmees = new Set();
   let dernierAuditMention = null;
   let dernierAuditImage = null;
@@ -613,6 +615,13 @@ function brancherRapport({ socket, pool, registre, presence, guard, user, logger
       if (!abonnements.has(caseId) || !dansLaSalle(caseId)) return;
       if (slot.expired) return;
       const verdict = validerUpdateRapport(doc, octets, contexte);
+      // After a crash, an editor can delete text that its author has not resent yet, so a few new attempts are allowed.
+      const attempts = verdict.raison === 'unknown_deletion' ? (unknownDeletions.get(caseId) ?? 0) + 1 : 0;
+      unknownDeletions.set(caseId, attempts);
+      if (attempts > 0 && attempts <= UNKNOWN_DELETION_RETRIES) {
+        requireRejoin(caseId);
+        return;
+      }
       if (!verdict.ok) {
         if (logger) logger.warn('[report] update refused', { caseId, userId: user.id, raison: verdict.raison });
         if (verdict.raison === 'suggestion') {
