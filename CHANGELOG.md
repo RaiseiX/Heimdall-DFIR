@@ -77,6 +77,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 
 ### Fixed
 
+- **Report edits resent after a disconnection** — changing the same setting twice while offline, such as the alignment of a paragraph, made the server refuse everything sent on reconnection, and the editor switched to read-only. Each value is now checked and the edits are accepted.
 - **Headings in the report editor** — with a template that sets no style of its own, such as the built-in one, headings inside a section looked like plain text. They now use the sizes printed in the PDF: 13, 11.5 and 10 points, in bold, over 9.5-point text.
 - **Template editor crash when typing a section title**: typing in the title or fixed text of a section, in the Structure tab, no longer breaks the page.
 - **Template edits resent after a rate limit**: when several people can edit a template, changes made during a rate limit or a reconnection were refused if the same field had changed more than once, and the editor closed the session. They are now accepted, and every value is still checked.
@@ -103,6 +104,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 
 ### Security
 
+- **Forged edits in shared report and template editing** — the server looked up the parent of an edited item in the received update before the stored document, while the document always wins when the update is applied. A user allowed to edit a report could therefore send a forged update whose content skipped the allow-list, the check that images, mentions and blocks belong to the case, and the audit. The check now follows the exact order in which an update is applied, and refuses updates that are inconsistent, incomplete or empty in places, delete content that does not exist yet, or could make the document impossible to save. Report templates had the same flaw.
 - **Development tools up to date** — `vite` moves to 6, `vitest` to 3, and `handlebars`, `brace-expansion`, `browserslist`, `postcss` and `source-map-js` are refreshed in the lock files. These packages are not shipped in the application. Frontend Dependabot alerts: 13 → 6, none high left. Backend: 17 → 13, none critical left. Two critical alerts remain on `vitest` and `tinypool`: their fix requires `vitest` 5, a major version not yet decided.
 - **Logging and query parsing up to date** — `morgan` moves to 1.12.1: a quote or line separator slipped into a field supplied by the client, such as the user-agent, can no longer distort a log line. `qs` moves to 6.17.1, forced by an `overrides` because Express required the 6.15 series. Backend `npm audit`: 13 → 11 alerts, `qs` and `morgan` no longer listed.
 - **Protobuf and XML parsing up to date** — `protobufjs` moves to 7.6.6 and `fast-xml-parser` to 5.12.1, used by the `minio` client to read S3 responses. Two transitive packages are added (`anynum`, `is-unsafe`). Backend `npm audit`: 11 → 9 alerts.
