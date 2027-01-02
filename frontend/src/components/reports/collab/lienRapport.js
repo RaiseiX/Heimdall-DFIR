@@ -1,5 +1,5 @@
 import Link from '@tiptap/extension-link';
-import { lienSur } from '../../../utils/safeUrl.js';
+import { lienSur, newReportLink } from '../../../utils/safeUrl.js';
 
 const REL = 'noopener noreferrer nofollow';
 
@@ -15,7 +15,7 @@ export const LienRapport = Link.extend({
       linkOnPaste: false,
       protocols: [],
       HTMLAttributes: { rel: REL },
-      isAllowedUri: (href) => sur(href),
+      isAllowedUri: (href) => newReportLink(href) !== null,
     };
   },
   addAttributes() {
@@ -29,7 +29,7 @@ export const LienRapport = Link.extend({
     delete attributs.target;
     delete attributs.class;
     delete attributs.title;
-    if (this.options.isAllowedUri(href, {}) && sur(href)) {
+    if (sur(href)) {
       const propre = lienSur(href);
       attributs.href = propre;
       if (/^https?:/i.test(propre)) attributs.target = '_blank';

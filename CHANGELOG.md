@@ -74,6 +74,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — Semantic Ve
 - **Content security policy** — Traefik allows `frame-src 'self' blob:` to show the embedded PDF preview; only files created by the page itself can be displayed there.
 - **Report templates reserved for team leads and administrators** — creating, editing, archiving or deleting a template requires the team lead or administrator role; an analyst can still choose one, but no longer sees these commands. Deleting a template now archives it (its revisions and past exports stay readable). An author without this role can no longer edit their own template.
 - **Migrations without a date prefix** — migration files lose their `YYYYMMDDHHMMSS_` prefix (`case_ai_provider.sql` instead of `20261209120000_case_ai_provider.sql`); their content is unchanged and their order comes only from `db/migrations.manifest`. `db/migrate.sh` and `start.ps1` first rename the names already recorded in `schema_migrations`, so an installed database replays nothing, and both refuse a migration file that still carries a date prefix. The 0.10.0 notes below keep the names those files had when that version shipped.
+- **Links in reports** — a new link must start with `https://` or open a case page in Heimdall (`/cases/...`); `http://` addresses and other internal paths are refused in the link dialog and stay plain text in pasted, imported or AI text. Links already written are kept, so drafts and archived versions do not change.
+- **Report export code** — the export route (1,157 lines) is split into six services, the rich text module (842 lines) into four files, and the section editor (838 lines) hands two parts over to hooks. Exports made from the editor give the same result.
+
+### Removed
+
+- **Reports from text sent straight to the API** — `POST /api/reports/:caseId/generate` now requires `use_draft: true` and answers 400 `draft_required` otherwise. The old call produced a PDF with no saved version, audience or approval; the interface had stopped using it. The rendering code it needed is gone.
 
 ### Fixed
 

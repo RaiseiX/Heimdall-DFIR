@@ -1,4 +1,4 @@
-import { lienSur } from '../../../utils/safeUrl.js';
+import { newReportLink } from '../../../utils/safeUrl.js';
 
 const LIEN = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
@@ -12,7 +12,7 @@ function enLigne(ligne) {
   LIEN.lastIndex = 0;
   let m = LIEN.exec(ligne);
   while (m) {
-    const href = lienSur(m[2]);
+    const href = newReportLink(m[2]);
     if (href) {
       if (m.index > curseur) noeuds.push(texte(ligne.slice(curseur, m.index)));
       noeuds.push(texte(m[1], [{ type: 'link', attrs: { href } }]));

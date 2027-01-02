@@ -78,7 +78,6 @@ function donneesApercu(contenu) {
     iaNonValidee: {},
     narrativeOrigine: 'analyste',
     narrativeModel: null,
-    analystNotes: null,
     sources: [],
     activeSections: sectionsActives(contenu),
     org: 'Organisation Exemple',

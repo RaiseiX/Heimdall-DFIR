@@ -27,3 +27,11 @@ export function lienSur(valeur, { autoriserRelatif = true } = {}) {
   }
   return null;
 }
+
+const NEW_LINK = /^(?:https:\/\/|\/cases\/)/;
+
+// Existing links are still displayed with lienSur; only what gets written follows the stricter rule.
+export function newReportLink(value) {
+  const href = lienSur(value);
+  return href !== null && NEW_LINK.test(href) ? href : null;
+}

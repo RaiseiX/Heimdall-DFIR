@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { lienSur } from '../../../utils/safeUrl';
+import { newReportLink } from '../../../utils/safeUrl';
 
 export default function DialogueLien({ valeur = '', lienActif = false, ancre = null, onValider, onAnnuler, onRetirer }) {
   const { t } = useTranslation();
@@ -11,7 +11,7 @@ export default function DialogueLien({ valeur = '', lienActif = false, ancre = n
   const champ = useRef(null);
 
   const adresse = saisie.trim();
-  const sure = adresse ? lienSur(adresse) : null;
+  const sure = adresse ? newReportLink(adresse) : null;
   const refusee = adresse !== '' && sure === null;
 
   useEffect(() => {

@@ -24,7 +24,8 @@ import FicheIndicateur from './FicheIndicateur';
 import FicheLien from './FicheLien';
 import SelecteurSource from './SelecteurSource';
 import { ResolutionLiens } from './resolutionLiens';
-import { poserSource, ajouterRefs, retirerRef, retirerSource, marquerVerifie, liensSur, cleRefs, REFS_MAX } from '../collab/lienSource';
+import useSourceLinks from './useSourceLinks';
+import useFloatingBars from './useFloatingBars';
 import { TONES } from '../collab/calloutTones.js';
 import CustomSectionControls, { SectionTitleField } from '../sections/CustomSectionControls';
 import './source.css';
@@ -50,20 +51,6 @@ import { restrictionLabel } from '../collab/restriction.js';
 import { refreshPassages } from '../collab/restrictedPassage.js';
 import './restriction.css';
 import './suggestion.css';
-
-const DELAI_SURVOL_MS = 150;
-const DELAI_MASQUE_MS = 280;
-const RECT_NUL = { top: 0, bottom: 0, left: 0, width: 0 };
-
-function rectDe(editor, from, to) {
-  try {
-    const a = editor.view.coordsAtPos(from);
-    const b = editor.view.coordsAtPos(to);
-    return { top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom), left: a.left, width: Math.max(0, b.right - a.left) };
-  } catch {
-    return RECT_NUL;
-  }
-}
 
 function ancreCurseur(editor) {
   const rect = () => {
@@ -95,27 +82,6 @@ function memeMention(a, b) {
     && a.rect.top === b.rect.top && a.rect.left === b.rect.left;
 }
 
-function tableDe(editor) {
-  try {
-    const { node } = editor.view.domAtPos(editor.state.selection.from);
-    const el = node.nodeType === 1 ? node : node.parentElement;
-    return el && el.closest ? el.closest('table') : null;
-  } catch {
-    return null;
-  }
-}
-
-function imageDe(editor) {
-  try {
-    const { selection } = editor.state;
-    if (!selection.node || selection.node.type.name !== 'image') return null;
-    const el = editor.view.nodeDOM(selection.from);
-    return el && el.nodeType === 1 ? el : null;
-  } catch {
-    return null;
-  }
-}
-
 function portesEntree(e) {
   const types = e.dataTransfer && e.dataTransfer.types;
   return Boolean(types) && Array.prototype.includes.call(types, TYPE_ENTREE);
@@ -135,27 +101,12 @@ export default function SectionEditeur({
   const listeId = `${id}-slash`;
   const mentionListeId = `${id}-mention`;
   const [etat, setEtat] = useState({ mots: 0, ia: 0, blocs: 0 });
-  const [cible, setCible] = useState(null);
-  const [bulle, setBulle] = useState(null);
   const [slash, setSlash] = useState(null);
   const [mention, setMention] = useState(null);
   const [filtreMention, setFiltreMention] = useState('tous');
   const [fiche, setFiche] = useState(null);
   const [ficheInd, setFicheInd] = useState(null);
-  const [ficheLien, setFicheLien] = useState(null);
-  const [selecteur, setSelecteur] = useState(null);
-  const [etatLiens, setEtatLiens] = useState({ erreur: null, chargement: false, n: 0 });
-  const [tableEl, setTableEl] = useState(null);
-  const [imageEl, setImageEl] = useState(null);
   const [depot, setDepot] = useState(false);
-  const minuteurSurvol = useRef(null);
-  const minuteurMasque = useRef(null);
-  const barreIa = useRef(null);
-  const zoneBulle = useRef(null);
-  const zoneTable = useRef(null);
-  const zoneImage = useRef(null);
-  const bulleFermee = useRef(null);
-  const bulleVisible = useRef(false);
   const rappels = useRef({});
   const decalages = useRef({ figures: 0, tableaux: 0, notes: 0, titres: false });
   decalages.current = { figures: decalageFigures, tableaux: decalageTableaux, notes: decalageNotes, titres: titresNumerotes };
@@ -183,7 +134,6 @@ export default function SectionEditeur({
     etiquettesLiens: { rev: t('liens.statut_a_reverifier'), inconnue: t('liens.statut_inconnu'), sources: (n) => t('liens.appel_sources', { count: n }) },
     etiquettes: { modifiee: km('statut_modifiee'), supprimee: km('statut_supprimee'), introuvable: km('statut_introuvable'), hors_dossier: km('statut_hors_dossier') },
   };
-  bulleVisible.current = Boolean(bulle);
 
   const extensions = useMemo(() => {
     const liste = extensionsRapport({
@@ -285,8 +235,8 @@ export default function SectionEditeur({
           return reponse.data;
         },
         etiquettes: () => rappels.current.etiquettesLiens,
-        surEtat: (e) => setEtatLiens(e),
-        onClic: (info) => { setFicheInd(null); setFiche(null); setFicheLien(info); },
+        surEtat: (e) => rappels.current.sourceLinks.setLinkState(e),
+        onClic: (info) => { setFicheInd(null); setFiche(null); rappels.current.sourceLinks.openCard(info); },
       }));
     }
     return liste;
@@ -305,12 +255,7 @@ export default function SectionEditeur({
       },
       handleDrop: (view, event) => portesEntree(event),
       handleKeyDown: (view, event) => {
-        if (event.key === 'Escape' && bulleVisible.current) {
-          const { from, to } = view.state.selection;
-          bulleFermee.current = `${from}:${to}`;
-          setBulle(null);
-          return true;
-        }
+        if (event.key === 'Escape' && rappels.current.floatingBars.dismissOnEscape(view)) return true;
         const mod = event.ctrlKey || event.metaKey;
         if (mod && !event.altKey && !event.shiftKey && typeof event.key === 'string' && event.key.toLowerCase() === 'k') {
           event.preventDefault();
@@ -327,23 +272,12 @@ export default function SectionEditeur({
     },
   }, [extensions]);
 
-  useEffect(() => {
-    if (!editor || !ficheLien) return undefined;
-    const pos = ficheLien.pos;
-    const synchroniser = () => {
-      if (editor.isDestroyed) return;
-      const plage = liensSur(editor.state, pos);
-      if (!plage) {
-        setFicheLien(null);
-        return;
-      }
-      setFicheLien((courante) => (courante && cleRefs(courante.refs) === cleRefs(plage.refs) && courante.from === plage.from && courante.to === plage.to
-        ? courante
-        : { ...courante, refs: plage.refs, from: plage.from, to: plage.to }));
-    };
-    editor.on('transaction', synchroniser);
-    return () => { editor.off('transaction', synchroniser); };
-  }, [editor, ficheLien === null, ficheLien && ficheLien.pos]);
+  const floatingBars = useFloatingBars({ editor, editable });
+  const sourceLinks = useSourceLinks({ editor, editable, onMessage });
+  rappels.current.floatingBars = floatingBars;
+  rappels.current.sourceLinks = sourceLinks;
+  const { cible, bulle, tableEl, imageEl } = floatingBars;
+  const { ficheLien, selecteur } = sourceLinks;
 
   useEffect(() => {
     rafraichirIndicateurs(editor);
@@ -401,120 +335,24 @@ export default function SectionEditeur({
     return () => { editor.off('transaction', maj); };
   }, [editor]);
 
-  useEffect(() => () => {
-    clearTimeout(minuteurSurvol.current);
-    clearTimeout(minuteurMasque.current);
-  }, []);
-
-  const montrer = useCallback((plages, rect, origine) => {
-    clearTimeout(minuteurMasque.current);
-    setCible({ plages, rect, origine });
-  }, []);
-
-  const planifierMasque = useCallback(() => {
-    clearTimeout(minuteurSurvol.current);
-    clearTimeout(minuteurMasque.current);
-    minuteurMasque.current = setTimeout(() => {
-      setCible((c) => (c && c.origine === 'survol' ? null : c));
-    }, DELAI_MASQUE_MS);
-  }, []);
-
-  useEffect(() => {
-    if (!editor) return undefined;
-    const dansBarres = (el) => Boolean(el) && ([barreIa, zoneBulle, zoneTable, zoneImage].some((r) => r.current && r.current.contains(el)) || Boolean(el.closest && el.closest('.fl-redac-menu, .fl-redac-surlignage')));
-    const majTable = () => {
-      if (editor.isDestroyed) return;
-      if (editable && !editor.isFocused) return;
-      const table = editable && editor.isActive('table') ? tableDe(editor) : null;
-      setTableEl((precedent) => (precedent === table ? precedent : table));
-      const image = editable ? imageDe(editor) : null;
-      setImageEl((precedent) => (precedent === image ? precedent : image));
-    };
-    const suivre = () => {
-      if (editor.isDestroyed) return;
-      majTable();
-      if (!editable || !editor.isFocused) {
-        setCible((c) => (c && c.origine === 'selection' ? null : c));
-        if (!dansBarres(document.activeElement)) setBulle(null);
-        return;
-      }
-      const { selection } = editor.state;
-      const { from, to, empty } = selection;
-      if (empty) {
-        setBulle(null);
-        bulleFermee.current = null;
-        const plages = plagesIa(editor, from, to);
-        if (plages.length) montrer(plages, rectDe(editor, plages[0].from, plages[plages.length - 1].to), 'selection');
-        else setCible((c) => (c && c.origine === 'selection' ? null : c));
-        return;
-      }
-      setCible((c) => (c && c.origine === 'selection' ? null : c));
-      const marque = `${from}:${to}`;
-      if (bulleFermee.current && bulleFermee.current !== marque) bulleFermee.current = null;
-      const eligible = !selection.node && !selection.$anchorCell && !editor.isActive('codeBlock');
-      if (!eligible || bulleFermee.current === marque) setBulle(null);
-      else setBulle({ rect: rectDe(editor, from, to) });
-    };
-    const surBlur = ({ event }) => {
-      const vers = event && event.relatedTarget;
-      if (dansBarres(vers)) return;
-      setCible((c) => (c && c.origine === 'selection' ? null : c));
-      setBulle(null);
-      setTableEl(null);
-      setImageEl(null);
-    };
-    editor.on('selectionUpdate', suivre);
-    editor.on('transaction', majTable);
-    editor.on('focus', suivre);
-    editor.on('blur', surBlur);
-    return () => {
-      editor.off('selectionUpdate', suivre);
-      editor.off('transaction', majTable);
-      editor.off('focus', suivre);
-      editor.off('blur', surBlur);
-    };
-  }, [editor, editable, montrer]);
-
   useEffect(() => {
     if (!editable) {
-      setCible(null);
-      setBulle(null);
-      setTableEl(null);
-      setImageEl(null);
       setSlash(null);
       setMention(null);
-      setSelecteur(null);
     }
   }, [editable]);
-
-  const surSurvol = (e) => {
-    if (!editable || !editor || editor.isDestroyed) return;
-    const passage = e.target.closest ? e.target.closest('.fl-ia-non-validee') : null;
-    if (!passage || !editor.state.selection.empty) return;
-    clearTimeout(minuteurSurvol.current);
-    minuteurSurvol.current = setTimeout(() => {
-      if (!passage.isConnected || editor.isDestroyed) return;
-      const pos = editor.view.posAtDOM(passage, 0);
-      const plages = plagesIa(editor, pos, pos);
-      if (plages.length) montrer(plages, passage.getBoundingClientRect(), 'survol');
-    }, DELAI_SURVOL_MS);
-  };
-
-  const surSortie = (e) => {
-    if (e.target.closest && e.target.closest('.fl-ia-non-validee')) planifierMasque();
-  };
 
   const valider = () => {
     if (!cible) return;
     validerPlages(editor, cible.plages);
-    setCible(null);
+    floatingBars.hidePassage();
     onMessage({ texte: k('ia_valide') });
   };
 
   const retirer = () => {
     if (!cible) return;
     const annuler = retirerPlages(editor, cible.plages);
-    setCible(null);
+    floatingBars.hidePassage();
     onMessage({
       texte: k('ia_retire'),
       annuler: () => {
@@ -526,7 +364,7 @@ export default function SectionEditeur({
 
   const toutValider = () => {
     validerIa(editor, { toutLaSection: true });
-    setCible(null);
+    floatingBars.hidePassage();
     onMessage({ texte: k('ia_section_validee', { section: libelle }) });
   };
 
@@ -536,33 +374,10 @@ export default function SectionEditeur({
     onMessage({ texte: k('ia_valide') });
   };
 
-  const fermerBulle = (rendre) => {
-    const { from, to } = editor.state.selection;
-    bulleFermee.current = `${from}:${to}`;
-    setBulle(null);
-    if (rendre) editor.view.focus();
-  };
+  const focusEditor = () => { editor.view.focus(); };
 
-  const fermerTable = () => { editor.view.focus(); };
-
-  const fermerImage = () => { editor.view.focus(); };
-
-  const sortieFocusBulle = (e) => {
-    const vers = e.relatedTarget;
-    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers))) return;
-    setBulle(null);
-  };
-
-  const sortieFocusTable = (e) => {
-    const vers = e.relatedTarget;
-    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers) || (vers.closest && vers.closest('.fl-redac-menu, .fl-redac-surlignage')))) return;
-    setTableEl(null);
-  };
-
-  const sortieFocusImage = (e) => {
-    const vers = e.relatedTarget;
-    if (vers && (e.currentTarget.contains(vers) || editor.view.dom.contains(vers) || (vers.closest && vers.closest('.fl-redac-dialogue')))) return;
-    setImageEl(null);
+  const openSourcePicker = () => {
+    if (sourceLinks.ouvrirSelecteur()) floatingBars.hideSelectionBar();
   };
 
   const choixSlash = (commande) => {
@@ -572,72 +387,6 @@ export default function SectionEditeur({
 
   const fermerFiche = useCallback(() => { setFiche(null); }, []);
   const fermerFicheInd = useCallback(() => { setFicheInd(null); }, []);
-  const fermerFicheLien = useCallback(() => { setFicheLien(null); }, []);
-  const fermerSelecteur = useCallback(() => { setSelecteur(null); }, []);
-
-  const lireLien = useCallback((r) => {
-    const stockage = editor && !editor.isDestroyed ? editor.storage.resolutionLiens : null;
-    return stockage ? stockage.lire(r) : null;
-  }, [editor]);
-
-  const plageFiche = () => (ficheLien ? liensSur(editor.state, ficheLien.pos) : null);
-
-  const verifierLien = (r, courante) => {
-    const ok = marquerVerifie(editor, plageFiche(), r, courante);
-    onMessage({ texte: ok ? t('liens.msg_verifie') : t('liens.msg_refuse') });
-  };
-
-  const retirerRefLien = (r) => {
-    const ok = retirerRef(editor, plageFiche(), r);
-    onMessage({ texte: ok ? t('liens.msg_source_retiree') : t('liens.msg_refuse') });
-  };
-
-  const retirerLien = () => {
-    const ok = retirerSource(editor, plageFiche());
-    setFicheLien(null);
-    onMessage({ texte: ok ? t('liens.msg_retiree') : t('liens.msg_refuse') });
-  };
-
-  const ajouterLien = () => {
-    const plage = plageFiche();
-    if (!plage) return;
-    setSelecteur({ mode: 'ajouter', from: plage.from, to: plage.to, texte: null, existantes: plage.refs, rect: ficheLien.rect });
-    setFicheLien(null);
-  };
-
-  const ouvrirSelecteur = () => {
-    const { from, to } = editor.state.selection;
-    if (!(from < to)) return;
-    const plage = liensSur(editor.state, from);
-    const dedans = plage && plage.from <= from && to <= plage.to;
-    setBulle(null);
-    setFicheLien(null);
-    setSelecteur({
-      mode: dedans ? 'ajouter' : 'poser',
-      from: dedans ? plage.from : from,
-      to: dedans ? plage.to : to,
-      texte: editor.state.doc.textBetween(from, to, '\n', '\n'),
-      existantes: dedans ? plage.refs : [],
-      rect: rectDe(editor, from, to),
-    });
-  };
-
-  const relierSelecteur = (refs) => {
-    const courant = selecteur;
-    setSelecteur(null);
-    if (!courant || editor.isDestroyed) return;
-    let ok = false;
-    let limite = false;
-    if (courant.mode === 'poser') {
-      ok = editor.state.doc.textBetween(courant.from, courant.to, '\n', '\n') === courant.texte && poserSource(editor, courant.from, courant.to, refs);
-    } else {
-      const plage = liensSur(editor.state, courant.from + 1);
-      ok = Boolean(plage) && ajouterRefs(editor, plage, refs);
-      if (!ok && plage && new Set([...plage.refs, ...refs].map((r) => `${r.t}\u0000${r.id}`)).size > REFS_MAX) limite = true;
-    }
-    editor.view.focus();
-    onMessage({ texte: ok ? t('liens.msg_ajoutee') : t(limite ? 'liens.msg_max' : 'liens.msg_refuse') });
-  };
 
   const poserExceptionFiche = (valeur, raison) => {
     if (!ficheInd) return false;
@@ -734,7 +483,7 @@ export default function SectionEditeur({
           <button type="button" className="fl-redac-action" onClick={toutValider}>{k('tout_valider')}</button>
         )}
       </div>
-      <div className="fl-redac-section-corps" id={zoneId} hidden={!ouvert} onMouseOver={surSurvol} onMouseOut={surSortie}>
+      <div className="fl-redac-section-corps" id={zoneId} hidden={!ouvert} onMouseOver={floatingBars.surSurvol} onMouseOut={floatingBars.surSortie}>
         <span className="sr-only" id={consigneId}>{consigne}</span>
         {templateTitle && (
           <p className="fl-section-starter" data-template-title>
@@ -751,23 +500,23 @@ export default function SectionEditeur({
         )}
         {doc && editor && <EditorContent editor={editor} />}
         {cible && editable && (
-          <div ref={barreIa}>
-            <PassageIa rect={cible.rect} onValider={valider} onRetirer={retirer} onEntrer={() => clearTimeout(minuteurMasque.current)} onSortir={planifierMasque} />
+          <div ref={floatingBars.barreIa}>
+            <PassageIa rect={cible.rect} onValider={valider} onRetirer={retirer} onEntrer={floatingBars.keepPassage} onSortir={floatingBars.planifierMasque} />
           </div>
         )}
         {bulle && editable && editor && (
-          <div ref={zoneBulle} onBlur={sortieFocusBulle}>
-            <BulleSelection editor={editor} rect={bulle.rect} onValider={validerSelection} onLien={onLien} onSource={caseId ? ouvrirSelecteur : undefined} onFermer={fermerBulle} onRestrict={onRestrict ? (anchor) => onRestrict({ editor, anchor }) : null} restrictReason={revue.estRelecteur ? t('casedetail.redaction.restriction.notice.reviewer') : ''} />
+          <div ref={floatingBars.zoneBulle} onBlur={floatingBars.sortieFocusBulle}>
+            <BulleSelection editor={editor} rect={bulle.rect} onValider={validerSelection} onLien={onLien} onSource={caseId ? openSourcePicker : undefined} onFermer={floatingBars.fermerBulle} onRestrict={onRestrict ? (anchor) => onRestrict({ editor, anchor }) : null} restrictReason={revue.estRelecteur ? t('casedetail.redaction.restriction.notice.reviewer') : ''} />
           </div>
         )}
         {tableEl && editable && editor && (
-          <div ref={zoneTable} onBlur={sortieFocusTable}>
-            <BarreTableau editor={editor} table={tableEl} onFermer={fermerTable} />
+          <div ref={floatingBars.zoneTable} onBlur={floatingBars.sortieFocusTable}>
+            <BarreTableau editor={editor} table={tableEl} onFermer={focusEditor} />
           </div>
         )}
         {imageEl && editable && editor && (
-          <div ref={zoneImage} onBlur={sortieFocusImage}>
-            <BarreImage editor={editor} image={imageEl} onFermer={fermerImage} />
+          <div ref={floatingBars.zoneImage} onBlur={floatingBars.sortieFocusImage}>
+            <BarreImage editor={editor} image={imageEl} onFermer={focusEditor} />
           </div>
         )}
         {slash && editable && (
@@ -806,13 +555,13 @@ export default function SectionEditeur({
             fiche={ficheLien}
             caseId={caseId}
             editable={Boolean(editable)}
-            lire={lireLien}
-            etat={etatLiens}
-            onFermer={fermerFicheLien}
-            onMarquerVerifie={verifierLien}
-            onAjouter={ajouterLien}
-            onRetirerLien={retirerLien}
-            onRetirerRef={retirerRefLien}
+            lire={sourceLinks.lireLien}
+            etat={sourceLinks.etatLiens}
+            onFermer={sourceLinks.fermerFicheLien}
+            onMarquerVerifie={sourceLinks.verifierLien}
+            onAjouter={sourceLinks.ajouterLien}
+            onRetirerLien={sourceLinks.retirerLien}
+            onRetirerRef={sourceLinks.retirerRefLien}
           />
         )}
         {selecteur && editable && editor && caseId && (
@@ -820,8 +569,8 @@ export default function SectionEditeur({
             caseId={caseId}
             rect={selecteur.rect}
             existantes={selecteur.existantes}
-            onRelier={relierSelecteur}
-            onFermer={fermerSelecteur}
+            onRelier={sourceLinks.relierSelecteur}
+            onFermer={sourceLinks.fermerSelecteur}
           />
         )}
         {fiche && (

@@ -188,25 +188,6 @@ function drawExtraSections(doc, d, num, A) {
   return n;
 }
 
-// AI / highlight callout box.
-function callout(doc, title, text, A) {
-  const { MX, CW } = geoDe(doc);
-  if (!text) return;
-  doc.font(F).fontSize(9.5);
-  const inset = 12;
-  const h = doc.heightOfString(String(text), { width: CW - inset * 2 - 4, lineGap: 1.5 }) + 34;
-  ensure(doc, h + 8);
-  const y = doc.y;
-  doc.save();
-  doc.roundedRect(MX, y, CW, h, 7).fillColor(A).fillOpacity(0.05).fill();
-  doc.fillOpacity(1).roundedRect(MX, y, CW, h, 7).lineWidth(0.8).strokeColor(A).strokeOpacity(0.3).stroke();
-  doc.strokeOpacity(1).rect(MX, y + 6, 3, h - 12).fillColor(A).fill();
-  doc.fillColor(A).font(FB).fontSize(8).text(String(title).toUpperCase(), MX + inset, y + 11, { characterSpacing: 0.6 });
-  doc.fillColor(INK).font(F).fontSize(9.5).text(String(text), MX + inset, y + 24, { width: CW - inset * 2 - 4, lineGap: 1.5, align: 'justify' });
-  doc.restore();
-  doc.y = y + h + 10;
-}
-
 // ── Cover ────────────────────────────────────────────────────────────────────
 
 function drawCover(doc, d, A) {
@@ -493,13 +474,8 @@ function drawExecutive(doc, d, A) {
   }
 
   // AI executive summary (the rest of the AI narrative lives in the dedicated "Analyse IA" section)
-  if (d.blocs) {
-    if (blocsDe(d, 'executive_summary')) {
-      blocEtiquette(doc, d, 'executive_summary', libellesNarratif(d.narrativeOrigine).synthese, d.blocs.executive_summary, A);
-      avertissementIa(doc, d);
-    }
-  } else if (d.aiNarrative?.executive_summary) {
-    callout(doc, libellesNarratif(d.narrativeOrigine).synthese, d.aiNarrative.executive_summary, A);
+  if (blocsDe(d, 'executive_summary')) {
+    blocEtiquette(doc, d, 'executive_summary', libellesNarratif(d.narrativeOrigine).synthese, d.blocs.executive_summary, A);
     avertissementIa(doc, d);
   }
   if (isRemovedSection(d, 'executive_summary')) removedSectionLine(doc);
@@ -793,50 +769,23 @@ function drawEvidence(doc, d, num, A) {
 // ── Consolidated AI analysis (ties every AI-generated part together) ─────────
 
 function drawAiAnalysis(doc, d, num, A) {
-  const { MX, TOP } = geoDe(doc);
-  const ai = d.aiNarrative;
-  if (d.blocs) {
-    const blocParts = [
-      ['Découvertes principales', 'key_findings'],
-      ['Analyse des indicateurs (IOC)', 'ioc_analysis'],
-      ["Techniques & chaîne d'attaque (ATT&CK)", 'mitre_analysis'],
-      ['Déroulé chronologique', 'timeline_narrative'],
-    ].filter(([, cle]) => blocsDe(d, cle) || isRemovedSection(d, cle));
-    if (!blocParts.length) return false;
-    doc.addPage(); doc.y = TOP;
-    const lib = libellesNarratif(d.narrativeOrigine);
-    sectionTitle(doc, num, lib.titre, A);
-    para(doc, lib.intro, { color: FAINT, size: 8.5 });
-    avertissementIa(doc, d);
-    doc.y += 6;
-    for (const [label, cle] of blocParts) {
-      if (isRemovedSection(d, cle)) removedSectionLine(doc);
-      else blocEtiquette(doc, d, cle, label, d.blocs[cle], A);
-    }
-    return true;
-  }
-  if (!ai) return false;
+  const { TOP } = geoDe(doc);
   const parts = [
-    ['Découvertes principales', ai.key_findings],
-    ['Analyse des indicateurs (IOC)', ai.ioc_analysis],
-    ["Techniques & chaîne d'attaque (ATT&CK)", ai.mitre_analysis],
-    ['Déroulé chronologique', ai.timeline_narrative],
-  ].filter(([, txt]) => txt && String(txt).trim());
+    ['Découvertes principales', 'key_findings'],
+    ['Analyse des indicateurs (IOC)', 'ioc_analysis'],
+    ["Techniques & chaîne d'attaque (ATT&CK)", 'mitre_analysis'],
+    ['Déroulé chronologique', 'timeline_narrative'],
+  ].filter(([, cle]) => blocsDe(d, cle) || isRemovedSection(d, cle));
   if (!parts.length) return false;
   doc.addPage(); doc.y = TOP;
-  const libelles = libellesNarratif(d.narrativeOrigine);
-  sectionTitle(doc, num, libelles.titre, A);
-  para(doc, libelles.intro, { color: FAINT, size: 8.5 });
+  const lib = libellesNarratif(d.narrativeOrigine);
+  sectionTitle(doc, num, lib.titre, A);
+  para(doc, lib.intro, { color: FAINT, size: 8.5 });
   avertissementIa(doc, d);
   doc.y += 6;
-  for (const [label, txt] of parts) {
-    ensure(doc, 40);
-    // accent tick + label, then justified body
-    const ly = doc.y;
-    doc.save().rect(MX, ly + 1, 3, 9).fillColor(A).fill().restore();
-    doc.font(FB).fontSize(8.5).fillColor(A).text(String(label).toUpperCase(), MX + 9, ly, { characterSpacing: 0.5, lineBreak: false });
-    doc.y = ly + 15;
-    para(doc, txt, { color: INK, size: 9.5, gap: 14 });
+  for (const [label, cle] of parts) {
+    if (isRemovedSection(d, cle)) removedSectionLine(doc);
+    else blocEtiquette(doc, d, cle, label, d.blocs[cle], A);
   }
   return true;
 }
@@ -845,26 +794,11 @@ function drawAiAnalysis(doc, d, num, A) {
 
 function drawNotes(doc, d, num, A) {
   const { TOP } = geoDe(doc);
-  if (d.blocs) {
-    if (isRemovedSection(d, 'analyst_note')) removedSectionLine(doc);
-    if (!Array.isArray(d.noteBlocs) || !d.noteBlocs.length) return false;
-    doc.addPage(); doc.y = TOP;
-    sectionTitle(doc, num, "Note de l'analyste", A);
-    blocEtiquette(doc, d, 'analyst_note', "Commentaire de l'analyste", d.noteBlocs, A);
-    return true;
-  }
-  const raw = d.analystNotes;
-  let items = [];
-  if (typeof raw === 'string') { if (raw.trim()) items = [{ title: null, text: raw.trim() }]; }
-  else if (Array.isArray(raw)) {
-    items = raw
-      .map(x => typeof x === 'string' ? { title: null, text: x } : { title: x && x.title, text: x && (x.text || x.note) })
-      .filter(x => x.text && String(x.text).trim());
-  }
-  if (!items.length) return false;
+  if (isRemovedSection(d, 'analyst_note')) removedSectionLine(doc);
+  if (!Array.isArray(d.noteBlocs) || !d.noteBlocs.length) return false;
   doc.addPage(); doc.y = TOP;
   sectionTitle(doc, num, "Note de l'analyste", A);
-  for (const it of items) callout(doc, it.title || "Commentaire de l'analyste", it.text, A);
+  blocEtiquette(doc, d, 'analyst_note', "Commentaire de l'analyste", d.noteBlocs, A);
   return true;
 }
 
@@ -1393,11 +1327,10 @@ function rendreUnePasse(doc, donnees, passe) {
   if (sec.has('evidence') || sec.has('custody')) { if (drawEvidence(doc, d, n, A)) n++; }
 
   if (isRemovedSection(d, 'recommendations')) removedSectionLine(doc);
-  if (d.blocs ? blocsDe(d, 'recommendations') : d.aiNarrative?.recommendations) {
+  if (blocsDe(d, 'recommendations')) {
     doc.addPage(); doc.y = TOP;
     sectionTitle(doc, n, 'Recommandations', A);
-    if (d.blocs) blocEtiquette(doc, d, 'recommendations', libellesNarratif(d.narrativeOrigine).remediation, d.blocs.recommendations, A);
-    else callout(doc, libellesNarratif(d.narrativeOrigine).remediation, d.aiNarrative.recommendations, A);
+    blocEtiquette(doc, d, 'recommendations', libellesNarratif(d.narrativeOrigine).remediation, d.blocs.recommendations, A);
     avertissementIa(doc, d);
     n++;
   }
