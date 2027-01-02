@@ -181,15 +181,4 @@ async function generateNarrative(caseCtx, model, binding, planBrut) {
   return out;
 }
 
-// Sanitize an analyst-edited narrative coming from the request body.
-function sanitizeNarrative(input) {
-  if (!input || typeof input !== 'object') return null;
-  const out = {};
-  let any = false;
-  for (const f of FIELDS) {
-    if (input[f] != null && String(input[f]).trim()) { out[f] = String(input[f]).slice(0, NARRATIF_MAX); any = true; }
-  }
-  return any ? out : null;
-}
-
-module.exports = { planDuModele, FIELDS, CARNET_MAX, NARRATIF_MAX, erreurPublique, isAvailable, buildContext, generateNarrative, sanitizeNarrative, extraitDuCarnet };
+module.exports = { planDuModele, FIELDS, CARNET_MAX, NARRATIF_MAX, erreurPublique, isAvailable, buildContext, generateNarrative, extraitDuCarnet };
