@@ -193,7 +193,7 @@ async function ecrireSections(req, caseId, userId, modele, propositions, { force
           ignorees.push(cle);
           continue;
         }
-        ecrireBlocs(fragment, marquerIa(texteVersBlocs(texte), modele ?? ''));
+        ecrireBlocs(fragment, marquerIa(texteVersBlocs(texte, { newLinks: true }), modele ?? ''));
         remplies.push(cle);
       }
       if (remplies.length > 0) {
